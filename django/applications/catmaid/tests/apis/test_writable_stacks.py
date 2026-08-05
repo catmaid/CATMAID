@@ -1,0 +1,294 @@
+# -*- coding: utf-8 -*-
+
+import gzip
+import json
+import os
+import struct
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyn5
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from guardian.shortcuts import assign_perm
+
+from catmaid.control.writable_stack import (decode_n5_block,
+        get_writable_stack_path, label_mode)
+from catmaid.fields import Double3D, Integer3D
+from catmaid.models import (Project, ProjectStack, Stack, User,
+        WritableStack, WritableStackShare)
+
+from .common import CatmaidApiTestCase
+
+
+def encode_n5_block(data, dtype):
+    """Encode a block (axes x, y, z) like n5-wasm does it for gzip datasets."""
+    header = struct.pack('>HH', 0, data.ndim) + \
+            struct.pack(f'>{data.ndim}I', *data.shape)
+    payload = np.asarray(data, dtype=np.dtype(dtype).newbyteorder('>')) \
+            .transpose().tobytes()
+    return header + gzip.compress(payload)
+
+
+@override_settings(MEDIA_ROOT=Path(tempfile.TemporaryDirectory().name))
+class WritableStacksApiTests(CatmaidApiTestCase):
+
+    def setUp(self):
+        super().setUp()
+        # A small stack with three scale levels
+        self.stack = Stack.objects.create(title='Painting test stack',
+                dimension=Integer3D(20, 12, 3), resolution=Double3D(4, 4, 40),
+                downsample_factors=[Integer3D(1, 1, 1), Integer3D(2, 2, 1),
+                                    Integer3D(4, 4, 1)])
+        ProjectStack.objects.create(project_id=self.test_project_id,
+                                    stack=self.stack)
+
+    def create_writable_stack(self, dtype=None, block_size=(4, 4, 1)):
+        metadata = {'block_size': list(block_size)}
+        if dtype:
+            metadata['dtype'] = dtype
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/', {
+            'stack_id': self.stack.id,
+            'name': 'Test painting',
+            'metadata': json.dumps(metadata),
+        })
+        self.assertStatus(response)
+        return json.loads(response.content.decode('utf-8'))
+
+    def write(self, ws_id, scale_level, blocks, dtype='uint32'):
+        """Blocks are tuples of grid position, etag, data and mask."""
+        data = {
+            'scale_level': scale_level,
+            'blocks': json.dumps([{'grid_position': list(b[0]), 'etag': b[1]}
+                                  for b in blocks]),
+        }
+        for i, (_, _, block, mask) in enumerate(blocks):
+            data[f'block{i}'] = SimpleUploadedFile(f'block{i}', encode_n5_block(block, dtype))
+            data[f'mask{i}'] = SimpleUploadedFile(f'mask{i}', encode_n5_block(mask, 'uint8'))
+        return self.client.post(f'/{self.test_project_id}/writable-stacks/{ws_id}/blocks', data)
+
+    def read_level(self, ws, level):
+        root = get_writable_stack_path(ws['path'])
+        dataset = pyn5.open(root, f'volumes/main/s{level}', ws['metadata']['dtype'].upper(), True)
+        attrs = json.load(open(os.path.join(root, f'volumes/main/s{level}', 'attributes.json')))
+        return dataset.read_ndarray([0, 0, 0], attrs['dimensions'])
+
+    def test_label_mode(self):
+        values = np.array([
+            [1, 1, 2, 3],  # Most frequent wins
+            [0, 0, 5, 5],  # Ties prefer non-zero labels
+            [7, 0, 3, 0],  # ... and then the smaller label
+            [0, 9, 9, 4],  # Invalid values don't count
+        ], dtype=np.uint32)
+        valid = np.array([
+            [True, True, True, True],
+            [True, True, True, True],
+            [True, True, True, True],
+            [True, False, False, True],
+        ])
+        self.assertEqual([1, 5, 0, 4], label_mode(values, valid).tolist())
+
+    def test_decode_n5_block(self):
+        data = np.arange(24, dtype=np.uint64).reshape((4, 3, 2)) * 2**40
+        decoded = decode_n5_block(encode_n5_block(data, 'uint64'), 'uint64',
+                                  {'type': 'gzip'}, 24)
+        self.assertTrue(np.array_equal(data, decoded))
+        with self.assertRaises(ValueError):
+            decode_n5_block(encode_n5_block(data, 'uint64'), 'uint64',
+                            {'type': 'gzip'}, 12)
+
+    def test_create_writable_stack(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+
+        self.assertEqual('uint32', ws['metadata']['dtype'])
+        self.assertEqual(8, len(ws['metadata']['labels']))
+        self.assertEqual({'value': '1', 'name': 'Label 1', 'color': '#e6194b'},
+                         ws['metadata']['labels'][0])
+        self.assertTrue(ws['is_owner'])
+        self.assertEqual([], ws['shared_with'])
+
+        root = get_writable_stack_path(ws['path'])
+        root_attrs = json.load(open(os.path.join(root, 'attributes.json')))
+        self.assertEqual([[1, 1, 1], [2, 2, 1], [4, 4, 1]], root_attrs['downsamplingFactors'])
+        for level, dims in enumerate([[20, 12, 3], [10, 6, 3], [5, 3, 3]]):
+            attrs = json.load(open(os.path.join(root, f'volumes/main/s{level}', 'attributes.json')))
+            self.assertEqual(dims, attrs['dimensions'])
+            self.assertEqual([4, 4, 1], attrs['blockSize'])
+            self.assertEqual('uint32', attrs['dataType'])
+            self.assertEqual('gzip', attrs['compression']['type'])
+
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/',
+                                   {'stack_id': self.stack.id})
+        self.assertStatus(response)
+        listed = json.loads(response.content.decode('utf-8'))
+        self.assertEqual([ws['id']], [w['id'] for w in listed])
+
+        # Unsupported data types are rejected
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/', {
+            'stack_id': self.stack.id,
+            'name': 'Float painting',
+            'metadata': json.dumps({'dtype': 'float32'}),
+        })
+        self.assertEqual(400, response.status_code)
+
+    def test_write_blocks_and_scale_levels(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+
+        # Paint label 7 into a 2x2 square at x 2-3 and y 2-3 of block (0, 0, 1)
+        # on scale level zero.
+        block = np.zeros((4, 4, 1), dtype=np.uint32)
+        block[2:4, 2:4, 0] = 7
+        mask = (block != 0).astype(np.uint8)
+        response = self.write(ws['id'], 0, [((0, 0, 1), None, block, mask)])
+        self.assertStatus(response)
+        result = json.loads(response.content.decode('utf-8'))
+        self.assertEqual(4, result['n_changed_voxels'])
+        written = {(b['scale_level'], *b['grid_position']): b['etag'] for b in result['blocks']}
+        # The block itself and the changed block of scale level one. Scale
+        # level two doesn't change (see below).
+        self.assertEqual({(0, 0, 0, 1), (1, 0, 0, 1)}, set(written.keys()))
+
+        s0 = self.read_level(ws, 0)
+        self.assertEqual(4, (s0 == 7).sum())
+        self.assertTrue(np.all(s0[2:4, 2:4, 1] == 7))
+        s1 = self.read_level(ws, 1)
+        self.assertEqual([[7]], s1[1:2, 1:2, 1].reshape(1, 1).tolist())
+        self.assertEqual(1, (s1 == 7).sum())
+        s2 = self.read_level(ws, 2)
+        # The 2x2 group of s1 voxels has one 7 and three zeros: the most
+        # frequent value wins.
+        self.assertEqual(0, s2.sum())
+
+        # Served blocks have the returned state as ETag
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/volumes/main/s0/0/0/1'
+        response = self.client.get(url)
+        self.assertStatus(response, code=200)
+        self.assertEqual(written[(0, 0, 0, 1)], response['ETag'])
+        self.assertEqual('private, no-cache', response['Cache-Control'])
+        response = self.client.get(url, HTTP_IF_NONE_MATCH=written[(0, 0, 0, 1)])
+        self.assertEqual(304, response.status_code)
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/volumes/main/s0/1/1/1')
+        self.assertEqual(404, response.status_code)
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/../../secret')
+        self.assertEqual(404, response.status_code)
+
+        # Writing with a stale state fails and writes nothing
+        block[0, 0, 0] = 3
+        mask[0, 0, 0] = 1
+        response = self.write(ws['id'], 0, [((0, 0, 1), None, block, mask)])
+        self.assertEqual(409, response.status_code)
+        error = json.loads(response.content.decode('utf-8'))
+        self.assertEqual('BlockStateMatchingError', error['type'])
+        self.assertEqual([{'scale_level': 0, 'grid_position': [0, 0, 1],
+                           'etag': written[(0, 0, 0, 1)]}], error['meta']['stale_blocks'])
+        self.assertEqual(0, (self.read_level(ws, 0) == 3).sum())
+
+        # Only masked voxels are written: the zeros outside the mask don't
+        # overwrite the existing label.
+        block = np.zeros((4, 4, 1), dtype=np.uint32)
+        block[0, 0, 0] = 3
+        mask = np.zeros((4, 4, 1), dtype=np.uint8)
+        mask[0, 0, 0] = 1
+        response = self.write(ws['id'], 0, [((0, 0, 1), written[(0, 0, 0, 1)], block, mask)])
+        self.assertStatus(response)
+        s0 = self.read_level(ws, 0)
+        self.assertEqual(4, (s0 == 7).sum())
+        self.assertEqual(3, s0[0, 0, 1])
+
+        # Painting on scale level one also updates the finer level zero and the
+        # coarser level two.
+        etag_s1 = self.client.get(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/volumes/main/s1/0/0/1')['ETag']
+        block = np.zeros((4, 4, 1), dtype=np.uint32)
+        block[2:4, 2:4, 0] = 9
+        mask = (block != 0).astype(np.uint8)
+        response = self.write(ws['id'], 1, [((0, 0, 1), etag_s1, block, mask)])
+        self.assertStatus(response)
+        s0 = self.read_level(ws, 0)
+        self.assertTrue(np.all(s0[4:8, 4:8, 1] == 9))
+        self.assertEqual(16, (s0 == 9).sum())
+        s2 = self.read_level(ws, 2)
+        self.assertEqual(9, s2[1, 1, 1])
+
+    def test_uint64_labels(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack(dtype='uint64')
+        label = 2**63 + 5
+        block = np.zeros((4, 4, 1), dtype=np.uint64)
+        block[1, 2, 0] = label
+        mask = (block != 0).astype(np.uint8)
+        response = self.write(ws['id'], 0, [((1, 1, 0), None, block, mask)], 'uint64')
+        self.assertStatus(response)
+        self.assertEqual(label, int(self.read_level(ws, 0)[5, 6, 0]))
+
+        # Label values are stored as strings
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/', {
+            'labels': json.dumps([{'value': str(label), 'name': 'Big', 'color': '#ff0000'}]),
+        })
+        self.assertStatus(response)
+        updated = json.loads(response.content.decode('utf-8'))
+        self.assertEqual([{'value': str(label), 'name': 'Big', 'color': '#ff0000'}],
+                         updated['metadata']['labels'])
+
+    def test_sharing(self):
+        owner = User.objects.get(username='test2')
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_browse', other, project)
+        assign_perm('can_annotate', other, project)
+
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        file_url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/attributes.json'
+
+        self.fake_authentication(username='test1')
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/')
+        self.assertEqual([], json.loads(response.content.decode('utf-8')))
+        self.assertEqual(403, self.client.get(file_url).status_code)
+
+        self.fake_authentication()
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/shares',
+                                    {'user_ids': [other.id, owner.id]})
+        self.assertStatus(response)
+        self.assertEqual([other.id], json.loads(response.content.decode('utf-8'))['shared_with'])
+        self.assertTrue(WritableStackShare.objects.filter(writable_stack_id=ws['id'],
+                                                          user=other).exists())
+
+        self.fake_authentication(username='test1')
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/')
+        listed = json.loads(response.content.decode('utf-8'))
+        self.assertEqual([ws['id']], [w['id'] for w in listed])
+        self.assertFalse(listed[0]['is_owner'])
+        self.assertEqual('test2', listed[0]['owner'])
+        self.assertNotIn('shared_with', listed[0])
+        self.assertStatus(self.client.get(file_url))
+
+        # Shared writable stacks can't be changed by others
+        block = np.ones((4, 4, 1), dtype=np.uint32)
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, block, block.astype(np.uint8))])
+        self.assertEqual(403, response.status_code)
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/',
+                                    {'name': 'Taken'})
+        self.assertEqual(403, response.status_code)
+        response = self.client.delete(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/')
+        self.assertEqual(403, response.status_code)
+
+        # Unsharing removes access again
+        self.fake_authentication()
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/shares',
+                                    {'user_ids': []})
+        self.assertStatus(response)
+        self.fake_authentication(username='test1')
+        self.assertEqual(403, self.client.get(file_url).status_code)
+
+        # Deleting removes the N5 data
+        self.fake_authentication()
+        root = get_writable_stack_path(ws['path'])
+        self.assertTrue(os.path.isdir(root))
+        response = self.client.delete(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/')
+        self.assertStatus(response)
+        self.assertFalse(os.path.exists(root))
+        self.assertFalse(WritableStack.objects.filter(id=ws['id']).exists())

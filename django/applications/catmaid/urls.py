@@ -18,7 +18,8 @@ from catmaid.control import (authentication, user, group, log, message, client,
         classification, notifications, roi, clustering, volume, noop,
         useranalytics, user_evaluation, search, graphexport, transaction,
         graph2, circles, analytics, review, wiringdiagram, object, sampler,
-        similarity, nat, origin, point, landmarks, project_token, pointcloud, pointset)
+        similarity, nat, origin, point, landmarks, project_token, pointcloud, pointset,
+        writable_stack)
 
 from catmaid.history import record_request_action as record_view
 from catmaid.views import CatmaidView
@@ -142,8 +143,15 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/stacks$', stack.stacks),
     re_path(r'^(?P<project_id>\d+)/stack/(?P<stack_id>\d+)/info$', stack.stack_info),
     re_path(r'^(?P<project_id>\d+)/stack/(?P<stack_id>\d+)/groups$', stack.stack_groups),
-    re_path(r'^(?P<project_id>\d+)/writable-stacks/$', stack.WritableStackListView.as_view()),
-    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/write-block$', cropping.write_block),
+]
+
+# Writable stacks (painting layers)
+urlpatterns += [
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/$', writable_stack.WritableStackList.as_view()),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/$', writable_stack.WritableStackDetail.as_view()),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/shares$', writable_stack.WritableStackShares.as_view()),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/blocks$', writable_stack.write_blocks),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
 ]
 
 # General stack group access

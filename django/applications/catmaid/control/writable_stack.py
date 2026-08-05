@@ -1,0 +1,958 @@
+# -*- coding: utf-8 -*-
+"""Writable stacks are user owned N5 datasets that are linked to a reference
+stack. Users paint labels into them with the painting tool. Clients read
+blocks through `serve_writable_stack_file()` and send changed blocks to
+`write_blocks()`, which updates all scale levels.
+
+Each block has a state identifier: the ETag of its file, a hash of its
+content. Writes have to provide the state identifiers of the blocks they are
+based on and fail if a block changed in the meantime.
+"""
+
+import datetime
+import fcntl
+import hashlib
+import itertools
+import json
+import logging
+import math
+import os
+import secrets
+import shutil
+import struct
+import zlib
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import numpy as np
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import connection, transaction
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+
+from rest_framework.decorators import api_view
+from rest_framework.views import APIView
+
+from catmaid.control.authentication import (requires_user_role,
+        PermissionError)
+from catmaid.control.common import ConfigurationError, get_request_list
+from catmaid.models import (Project, Stack, StackMirror, UserRole,
+        WritableStack, WritableStackShare)
+from catmaid.state import StateMatchingError
+
+
+logger = logging.getLogger(__name__)
+
+n5_writing_enabled = True
+try:
+    import pyn5
+except ImportError:
+    n5_writing_enabled = False
+    logger.info('CATMAID was unable to find the pyn5 library, which is an '
+                'optional dependency. Writable stacks will therefore be disabled.')
+
+
+# Data types labels can be painted with
+SUPPORTED_DTYPES = ('uint8', 'uint16', 'uint32', 'uint64')
+DEFAULT_DTYPE = 'uint32'
+DEFAULT_BLOCK_SIZE = [256, 256, 1]
+DEFAULT_DATASET = 'volumes/main'
+DEFAULT_COMPRESSION = {'type': 'gzip', 'level': -1}
+# Labels that new writable stacks start with, colors from Sasha Trubetskoy's
+# list of distinct colors.
+DEFAULT_LABEL_COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4',
+                        '#42d4f4', '#f032e6', '#bfef45']
+
+# Big endian numpy types for N5 data types
+N5_DTYPES = {
+    'uint8': '>u1', 'uint16': '>u2', 'uint32': '>u4', 'uint64': '>u8',
+    'int8': '>i1', 'int16': '>i2', 'int32': '>i4', 'int64': '>i8',
+    'float32': '>f4', 'float64': '>f8',
+}
+
+# Namespace of the PostgreSQL advisory locks that serialize block writes of
+# a writable stack: the first characters of "N5", 0x4e35.
+ADVISORY_LOCK_NAMESPACE = 0x4e35
+
+# The maximum number of blocks a single write request can contain
+MAX_BLOCKS_PER_WRITE = 64
+
+# A block of a scale level: (level, x, y, z)
+BlockKey = Tuple[int, int, int, int]
+
+
+def block_key(level: int, grid_position) -> BlockKey:
+    x, y, z = [int(c) for c in grid_position]
+    return (int(level), x, y, z)
+
+
+class BlockStateMatchingError(StateMatchingError):
+    """Some blocks of a write request changed since the client read them.
+    Nothing has been written. The `meta` field lists the stale blocks with
+    their current state identifiers.
+    """
+    status_code = 409
+
+    def __init__(self, message, stale_blocks):
+        super().__init__(message, stale_blocks)
+        self.meta = {'stale_blocks': stale_blocks}
+
+
+def get_writable_stack_path(stack_path) -> str:
+    return os.path.join(settings.MEDIA_ROOT,
+                        settings.MEDIA_WRITABLE_STACK_SUBDIRECTORY,
+                        stack_path)
+
+
+def make_etag(data: bytes) -> str:
+    """The state identifier of a block (or any other file) is a hash of its
+    content, so that it changes with every write.
+    """
+    return '"{}"'.format(hashlib.blake2b(data, digest_size=16).hexdigest())
+
+
+def normalize_etag(etag: Optional[str]) -> Optional[str]:
+    """Compare ETags independent of weak markers, which e.g. compressing
+    middleware adds. An empty state identifier means the block doesn't exist.
+    """
+    if not etag:
+        return None
+    if etag.startswith('W/'):
+        etag = etag[2:]
+    return etag
+
+
+def read_locked(path: str) -> Optional[bytes]:
+    """Read a file with a shared lock, so that a block isn't read while
+    rust-n5 writes it (which takes an exclusive lock). Return None if the file
+    doesn't exist.
+    """
+    try:
+        with open(path, 'rb') as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            try:
+                return f.read()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+
+
+def decode_n5_block(data: bytes, dtype: str, compression: Dict[str, Any],
+                    max_num_elements: int) -> np.ndarray:
+    """Decode a block in the N5 block format (header and compressed data, like
+    n5-wasm encodes it) into an array whose axes are the N5 dimensions (x, y,
+    z). Only default mode blocks are supported.
+    """
+    if len(data) < 4:
+        raise ValueError('Block data is too short')
+    mode, ndim = struct.unpack_from('>HH', data, 0)
+    if mode != 0:
+        raise ValueError(f'Unsupported N5 block mode: {mode}')
+    if ndim != 3:
+        raise ValueError(f'Expected three-dimensional block, got {ndim} dimensions')
+    size = struct.unpack_from(f'>{ndim}I', data, 4)
+    num_elements = math.prod(size)
+    if num_elements > max_num_elements:
+        raise ValueError(f'Block size {size} is larger than the dataset block size')
+
+    np_dtype = np.dtype(N5_DTYPES[dtype])
+    expected_length = num_elements * np_dtype.itemsize
+    payload = data[4 + 4 * ndim:]
+    compression_type = compression.get('type', 'raw')
+    if compression_type == 'gzip':
+        # Accept gzip and zlib streams, but don't decompress more data than a
+        # block can have.
+        decompressor = zlib.decompressobj(47)
+        payload = decompressor.decompress(payload, expected_length + 1)
+    elif compression_type != 'raw':
+        raise ValueError(f'Unsupported N5 compression: {compression_type}')
+    if len(payload) != expected_length:
+        raise ValueError(f'Expected {expected_length} bytes of block data, '
+                         f'got {len(payload)}')
+
+    # N5 stores the first dimension fastest, i.e. the reversed shape in C order.
+    return np.frombuffer(payload, dtype=np_dtype).reshape(size[::-1]) \
+            .transpose().astype(np_dtype.newbyteorder('='))
+
+
+def label_mode(values: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """For each row, return the most frequent of its valid values. Ties are
+    broken in favor of non-zero (non-background) labels and then the smaller
+    label. The front-end (CATMAID.PaintingLayer.labelMode) uses the same
+    rules, so that both compute the same downsampled data.
+    """
+    n_rows, n_cols = values.shape
+    counts = np.empty((n_rows, n_cols), dtype=np.int64)
+    for j in range(n_cols):
+        counts[:, j] = ((values == values[:, j:j+1]) & valid).sum(axis=1)
+    counts[~valid] = -1
+
+    best = values[:, 0].copy()
+    best_count = counts[:, 0].copy()
+    for j in range(1, n_cols):
+        v = values[:, j]
+        c = counts[:, j]
+        v_nonzero = v != 0
+        best_nonzero = best != 0
+        better = (c > best_count) | ((c == best_count) & (
+            (v_nonzero & ~best_nonzero) |
+            ((v_nonzero == best_nonzero) & (v < best))))
+        best[better] = v[better]
+        best_count[better] = c[better]
+    return best
+
+
+class ScaleLevel:
+
+    def __init__(self, index, path, attributes, factors):
+        self.index = index
+        self.path = path
+        self.dims = np.array(attributes['dimensions'], dtype=np.int64)
+        self.block_size = np.array(attributes['blockSize'], dtype=np.int64)
+        self.dtype = attributes['dataType'].lower()
+        self.compression = attributes.get('compression', {'type': 'raw'})
+        # Absolute downsampling factors relative to scale level zero
+        self.factors = np.array(factors, dtype=np.int64)
+
+    def num_blocks(self) -> np.ndarray:
+        return -(-self.dims // self.block_size)
+
+
+class LabelVolume:
+    """Block-wise access to all scale levels of the N5 dataset of a writable
+    stack. Blocks are read and written with pyn5 (rust-n5). Changed blocks are
+    kept in memory until `flush()` writes them.
+    """
+
+    def __init__(self, root: str, dataset: str):
+        self.root = root
+        self.dataset = dataset
+        self.levels: List[ScaleLevel] = []
+
+        root_attributes = self._read_json(os.path.join(root, 'attributes.json')) or {}
+        root_factors = root_attributes.get('downsamplingFactors') or []
+        for n in itertools.count():
+            path = f'{dataset}/s{n}' if dataset else f's{n}'
+            attributes = self._read_json(os.path.join(root, path, 'attributes.json'))
+            if attributes is None:
+                break
+            factors = attributes.get('downsamplingFactors')
+            if factors is None:
+                factors = root_factors[n] if n < len(root_factors) else [2**n, 2**n, 1]
+            self.levels.append(ScaleLevel(n, path, attributes, factors))
+        if not self.levels:
+            raise ValueError(f'No scale levels found in dataset {dataset}')
+
+        self._datasets: Dict[int, Any] = {}
+        self._blocks: Dict[BlockKey, np.ndarray] = {}
+        self._dirty: Set[BlockKey] = set()
+
+    @staticmethod
+    def _read_json(path):
+        data = read_locked(path)
+        return None if data is None else json.loads(data)
+
+    def _dataset(self, level: int):
+        ds = self._datasets.get(level)
+        if ds is None:
+            lvl = self.levels[level]
+            ds = pyn5.open(self.root, lvl.path, lvl.dtype.upper(), False)
+            self._datasets[level] = ds
+        return ds
+
+    def block_path(self, level: int, grid_position) -> str:
+        return os.path.join(self.root, self.levels[level].path,
+                            *[str(int(c)) for c in grid_position])
+
+    def block_etag(self, level: int, grid_position) -> Optional[str]:
+        data = read_locked(self.block_path(level, grid_position))
+        return None if data is None else make_etag(data)
+
+    def is_valid_block(self, level: int, grid_position) -> bool:
+        if level < 0 or level >= len(self.levels) or len(grid_position) != 3:
+            return False
+        pos = np.array(grid_position, dtype=np.int64)
+        return bool(np.all(pos >= 0) and np.all(pos < self.levels[level].num_blocks()))
+
+    def _block_region(self, level: int, grid_position) -> Tuple[np.ndarray, np.ndarray]:
+        """Offset and size of a block, clipped to the dataset dimensions."""
+        lvl = self.levels[level]
+        offset = np.array(grid_position, dtype=np.int64) * lvl.block_size
+        size = np.minimum(lvl.block_size, lvl.dims - offset)
+        return offset, size
+
+    def block(self, level: int, grid_position) -> np.ndarray:
+        """A full size block (x, y, z), zero padded beyond the dataset
+        dimensions. Missing blocks are all zero.
+        """
+        key = block_key(level, grid_position)
+        block = self._blocks.get(key)
+        if block is None:
+            lvl = self.levels[level]
+            block = np.zeros(lvl.block_size, dtype=np.dtype(lvl.dtype))
+            offset, size = self._block_region(level, grid_position)
+            data = self._dataset(level).read_ndarray(offset.tolist(), size.tolist())
+            block[:size[0], :size[1], :size[2]] = data
+            self._blocks[key] = block
+        return block
+
+    def get_voxels(self, level: int, coords: np.ndarray) -> np.ndarray:
+        """Values at voxel coordinates (N x 3) within the dataset."""
+        lvl = self.levels[level]
+        values = np.zeros(len(coords), dtype=np.dtype(lvl.dtype))
+        if len(coords) == 0:
+            return values
+        block_coords = coords // lvl.block_size
+        unique_blocks, inverse = np.unique(block_coords, axis=0, return_inverse=True)
+        inverse = inverse.reshape(-1)
+        for i, grid_position in enumerate(unique_blocks):
+            selection = inverse == i
+            local = coords[selection] - grid_position * lvl.block_size
+            block = self.block(level, grid_position)
+            values[selection] = block[local[:, 0], local[:, 1], local[:, 2]]
+        return values
+
+    def set_voxels(self, level: int, coords: np.ndarray, values: np.ndarray):
+        """Set values at voxel coordinates (N x 3) within the dataset."""
+        if len(coords) == 0:
+            return
+        lvl = self.levels[level]
+        block_coords = coords // lvl.block_size
+        unique_blocks, inverse = np.unique(block_coords, axis=0, return_inverse=True)
+        inverse = inverse.reshape(-1)
+        for i, grid_position in enumerate(unique_blocks):
+            selection = inverse == i
+            local = coords[selection] - grid_position * lvl.block_size
+            block = self.block(level, grid_position)
+            block[local[:, 0], local[:, 1], local[:, 2]] = values[selection]
+            self._dirty.add(block_key(level, grid_position))
+
+    def apply_masked_block(self, level: int, grid_position, data: np.ndarray,
+                           mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Set the voxels of a block where mask is non-zero to the values in
+        data. Both are full size blocks. Return the coordinates and values of
+        voxels whose value changed.
+        """
+        block = self.block(level, grid_position)
+        offset, size = self._block_region(level, grid_position)
+        in_bounds = np.zeros(block.shape, dtype=bool)
+        in_bounds[:size[0], :size[1], :size[2]] = True
+        changed = (mask != 0) & in_bounds & (block != data)
+        local = np.argwhere(changed)
+        values = data[changed].astype(block.dtype)
+        if len(local):
+            block[changed] = values
+            self._dirty.add(block_key(level, grid_position))
+        return local + offset, values
+
+    def _clip(self, level: int, coords: np.ndarray, values: np.ndarray):
+        inside = np.all((coords >= 0) & (coords < self.levels[level].dims), axis=1)
+        return coords[inside], values[inside]
+
+    def _ratio(self, coarse: int, fine: int) -> np.ndarray:
+        """Integer downsampling factors between two scale levels."""
+        a = self.levels[coarse].factors
+        b = self.levels[fine].factors
+        if np.any(a % b != 0):
+            raise ValueError(f'Downsampling factors of scale level {coarse} '
+                             f'aren\'t multiples of the ones of scale level {fine}')
+        return a // b
+
+    def propagate(self, level: int, coords: np.ndarray, values: np.ndarray):
+        """Update all other scale levels after voxels of a scale level have
+        changed. Finer levels get the new value in the whole region of each
+        changed voxel. Coarser levels are recomputed with label_mode() from
+        the next finer level, one level after the other.
+        """
+        if len(coords) == 0:
+            return
+
+        for fine in range(level - 1, -1, -1):
+            ratio = self._ratio(level, fine)
+            offsets = np.stack(np.meshgrid(*[np.arange(r) for r in ratio],
+                                           indexing='ij'), axis=-1).reshape(-1, 3)
+            fine_coords = (coords[:, None, :] * ratio + offsets[None, :, :]).reshape(-1, 3)
+            fine_values = np.repeat(values, len(offsets))
+            self.set_voxels(fine, *self._clip(fine, fine_coords, fine_values))
+
+        changed = coords
+        for coarse in range(level + 1, len(self.levels)):
+            ratio = self._ratio(coarse, coarse - 1)
+            coarse_coords = np.unique(changed // ratio, axis=0)
+            coarse_coords, _ = self._clip(coarse, coarse_coords, coarse_coords[:, 0])
+            if len(coarse_coords) == 0:
+                break
+            offsets = np.stack(np.meshgrid(*[np.arange(r) for r in ratio],
+                                           indexing='ij'), axis=-1).reshape(-1, 3)
+            group = (coarse_coords[:, None, :] * ratio + offsets[None, :, :]).reshape(-1, 3)
+            valid = np.all(group < self.levels[coarse - 1].dims, axis=1)
+            group_values = np.zeros(len(group), dtype=np.dtype(self.levels[coarse - 1].dtype))
+            group_values[valid] = self.get_voxels(coarse - 1, group[valid])
+            new_values = label_mode(group_values.reshape(len(coarse_coords), -1),
+                                    valid.reshape(len(coarse_coords), -1))
+            old_values = self.get_voxels(coarse, coarse_coords)
+            differs = new_values != old_values
+            if not np.any(differs):
+                break
+            changed = coarse_coords[differs]
+            self.set_voxels(coarse, changed, new_values[differs])
+
+    def flush(self) -> List[Tuple[int, List[int]]]:
+        """Write all changed blocks with pyn5 and return their keys."""
+        written = []
+        for key in sorted(self._dirty):
+            level, grid_position = key[0], list(key[1:])
+            offset, size = self._block_region(level, grid_position)
+            block = self._blocks[key]
+            region = np.asfortranarray(block[:size[0], :size[1], :size[2]])
+            self._dataset(level).write_ndarray(offset.tolist(), region, 0)
+            written.append((level, grid_position))
+        self._dirty.clear()
+        return written
+
+
+def default_downsample_factors(stack: Stack) -> List[List[int]]:
+    """Like the front-end, assume factor two downsampling in X and Y if a
+    stack doesn't define its scale levels.
+    """
+    mirrors = StackMirror.objects.filter(stack=stack)
+    min_size = min([min(m.tile_width, m.tile_height) for m in mirrors] or [0])
+    max_dim = max(stack.dimension.x - 1, stack.dimension.y - 1)
+    max_s = max(0, math.ceil(math.log2(max_dim / min_size))) \
+            if min_size > 0 and max_dim > 0 else 0
+    return [[2**s, 2**s, 1] for s in range(max_s + 1)]
+
+
+def create_label_n5(full_path: str, stack: Stack, dataset: str, dtype: str,
+                    block_size: List[int], resolution: List[float]):
+    """Create an empty N5 container with one dataset per scale level of the
+    reference stack.
+    """
+    if stack.downsample_factors:
+        downsample_factors = [[int(f.x), int(f.y), int(f.z)] for f in stack.downsample_factors]
+    else:
+        downsample_factors = default_downsample_factors(stack)
+
+    dimensions = [stack.dimension.x, stack.dimension.y, stack.dimension.z]
+    root_attributes = {
+        "n5": "2.1.3",
+        "pixelResolution": {
+            "unit": "nm",
+            "dimensions": resolution,
+        },
+        "downsamplingFactors": downsample_factors,
+    }
+    os.makedirs(full_path)
+    with open(os.path.join(full_path, 'attributes.json'), 'w') as f:
+        json.dump(root_attributes, f)
+
+    for n, factors in enumerate(downsample_factors):
+        level_dims = [max(1, int(d / f)) for d, f in zip(dimensions, factors)]
+        scale_path = os.path.join(full_path, dataset, f's{n}')
+        os.makedirs(scale_path)
+        with open(os.path.join(scale_path, 'attributes.json'), 'w') as f:
+            json.dump({
+                "dataType": dtype,
+                "compression": DEFAULT_COMPRESSION,
+                "blockSize": block_size,
+                "dimensions": level_dims,
+                "pixelResolution": {
+                    "unit": "nm",
+                    "dimensions": [r * f for r, f in zip(resolution, factors)],
+                },
+                "downsamplingFactors": factors,
+            }, f)
+
+
+def default_labels() -> List[Dict[str, Any]]:
+    return [{'value': str(n + 1), 'name': f'Label {n + 1}', 'color': color}
+            for n, color in enumerate(DEFAULT_LABEL_COLORS)]
+
+
+def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
+    """Labels are stored with their value as string, because uint64 values
+    don't fit into JSON numbers.
+    """
+    if not isinstance(labels, list):
+        raise ValueError('Labels have to be a list')
+    max_value = np.iinfo(np.dtype(dtype)).max if dtype in SUPPORTED_DTYPES else 2**64 - 1
+    result = []
+    seen = set()
+    for label in labels:
+        if not isinstance(label, dict):
+            raise ValueError('Each label needs to be an object')
+        try:
+            value = int(str(label.get('value')))
+        except ValueError:
+            raise ValueError(f'Invalid label value: {label.get("value")}')
+        if value < 1 or value > max_value:
+            raise ValueError(f'Label values need to be between 1 and {max_value}')
+        if value in seen:
+            raise ValueError(f'Label value {value} is used more than once')
+        seen.add(value)
+        result.append({
+            'value': str(value),
+            'name': str(label.get('name') or f'Label {value}'),
+            'color': str(label.get('color') or '#ffffff'),
+        })
+    return result
+
+
+def writable_stack_info(writable_stack: WritableStack, user: User,
+                        shares=None) -> Dict[str, Any]:
+    info = {
+        'id': writable_stack.id,
+        'user_id': writable_stack.user_id,
+        'owner': writable_stack.user.username,
+        'project_id': writable_stack.project_id,
+        'stack_id': writable_stack.stack_id,
+        'name': writable_stack.name,
+        'path': writable_stack.path,
+        'filetype': writable_stack.filetype,
+        'metadata': writable_stack.metadata,
+        'creation_time': writable_stack.creation_time.isoformat(),
+        'edition_time': writable_stack.edition_time.isoformat(),
+        'is_owner': writable_stack.user_id == user.id,
+    }
+    # Only owners see whom a writable stack is shared with.
+    if writable_stack.user_id == user.id:
+        if shares is None:
+            shares = list(writable_stack.shares.values_list('user_id', flat=True))
+        info['shared_with'] = sorted(shares)
+    return info
+
+
+def get_owned_writable_stack(user: User, project_id, writable_stack_id) -> WritableStack:
+    writable_stack = get_object_or_404(WritableStack, pk=writable_stack_id,
+                                       project_id=project_id)
+    if writable_stack.user_id != user.id:
+        raise PermissionError('Only the owner of a writable stack can change it')
+    return writable_stack
+
+
+def get_readable_writable_stack(user: User, project_id, writable_stack_id) -> WritableStack:
+    writable_stack = get_object_or_404(WritableStack, pk=writable_stack_id,
+                                       project_id=project_id)
+    if writable_stack.user_id != user.id and not user.is_superuser and \
+            not writable_stack.shares.filter(user_id=user.id).exists():
+        raise PermissionError('This writable stack isn\'t shared with you')
+    return writable_stack
+
+
+class WritableStackList(APIView):
+    """Access to writable stacks."""
+
+    @method_decorator(requires_user_role([UserRole.Browse, UserRole.Annotate]))
+    def get(self, request:HttpRequest, project_id) -> JsonResponse:
+        """List the writable stacks of the current user in this project and
+        the ones other users shared with them.
+        ---
+        parameters:
+        - name: project_id
+          description: Project of the writable stacks
+          type: integer
+          paramType: path
+          required: true
+        - name: stack_id
+          description: Only list writable stacks for this reference stack
+          type: integer
+          paramType: query
+          required: false
+        """
+        writable_stacks = WritableStack.objects.filter(project_id=project_id) \
+            .filter(user_id=request.user.id) | \
+            WritableStack.objects.filter(project_id=project_id,
+                                         shares__user_id=request.user.id)
+        stack_id = request.query_params.get('stack_id')
+        if stack_id is not None:
+            writable_stacks = writable_stacks.filter(stack_id=int(stack_id))
+        writable_stacks = writable_stacks.distinct().select_related('user') \
+            .order_by('name', 'id')
+
+        shares: Dict[int, List[int]] = {}
+        for ws_id, user_id in WritableStackShare.objects.filter(
+                writable_stack__user_id=request.user.id,
+                writable_stack__project_id=project_id).values_list(
+                        'writable_stack_id', 'user_id'):
+            shares.setdefault(ws_id, []).append(user_id)
+
+        return JsonResponse([writable_stack_info(ws, request.user, shares.get(ws.id, []))
+                             for ws in writable_stacks], safe=False)
+
+    @method_decorator(requires_user_role(UserRole.Annotate))
+    def post(self, request:HttpRequest, project_id) -> JsonResponse:
+        """Create a new writable stack for a reference stack. It is an empty N5
+        dataset with the dimensions and scale levels of the reference stack.
+        ---
+        parameters:
+        - name: project_id
+          description: Project of the writable stack
+          type: integer
+          paramType: path
+          required: true
+        - name: stack_id
+          description: The reference stack
+          type: integer
+          paramType: form
+          required: true
+        - name: name
+          description: Name of the new writable stack
+          type: string
+          paramType: form
+          required: true
+        - name: metadata
+          description: |
+            Optional JSON object with "dtype" (uint8, uint16, uint32 (default)
+            or uint64), "block_size" (default [256, 256, 1]) and "labels".
+          type: string
+          paramType: form
+          required: false
+        """
+        if not n5_writing_enabled:
+            raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
+
+        project = get_object_or_404(Project, pk=project_id)
+
+        stack_id_param = request.data.get('stack_id')
+        if stack_id_param is None:
+            raise ValueError('Need stack_id parameter')
+        stack = get_object_or_404(Stack, pk=int(stack_id_param))
+
+        name = request.data.get('name', None)
+        if not name:
+            raise ValueError('Need name parameter')
+
+        metadata_param = request.data.get('metadata', None)
+        metadata = json.loads(metadata_param) if metadata_param else {}
+        if not isinstance(metadata, dict):
+            raise ValueError('The metadata parameter has to be a JSON object')
+
+        dtype = str(metadata.get('dtype') or DEFAULT_DTYPE).lower()
+        if dtype not in SUPPORTED_DTYPES:
+            raise ValueError(f'Unsupported data type: {dtype}, use one of: '
+                             f'{", ".join(SUPPORTED_DTYPES)}')
+
+        block_size = metadata.get('block_size') or DEFAULT_BLOCK_SIZE
+        if not isinstance(block_size, list) or len(block_size) != 3 or \
+                any(not isinstance(b, int) or b < 1 or b > 1024 for b in block_size):
+            raise ValueError('The block size needs to be three integers between 1 and 1024')
+
+        labels = validate_labels(metadata['labels'], dtype) \
+                if 'labels' in metadata else default_labels()
+
+        resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
+        metadata = {
+            'dataset': DEFAULT_DATASET,
+            'dtype': dtype,
+            'compression': DEFAULT_COMPRESSION,
+            'block_size': block_size,
+            'dataset_size': [stack.dimension.x, stack.dimension.y, stack.dimension.z],
+            'resolution': resolution,
+            'voxel_offset': [0, 0, 0],
+            'labels': labels,
+            'last_update_time': datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+        }
+
+        with transaction.atomic():
+            writable_stack = WritableStack.objects.create(
+                    user_id=request.user.id,
+                    project_id=project.id,
+                    stack_id=stack.id,
+                    name=name,
+                    path='',
+                    filetype='n5',
+                    metadata=metadata)
+
+            # Store per project. The random part keeps the location from
+            # being guessed, in case the media folder is publicly served.
+            filename = f'{project.id}-{stack.id}-{request.user.id}-' \
+                       f'{writable_stack.id}-{secrets.token_hex(8)}.n5'
+            writable_stack.path = f'{project.id}/{filename}'
+            writable_stack.save()
+
+            create_label_n5(get_writable_stack_path(writable_stack.path), stack,
+                            metadata['dataset'], dtype, block_size, resolution)
+
+        writable_stack.refresh_from_db()
+        return JsonResponse(writable_stack_info(writable_stack, request.user))
+
+
+class WritableStackDetail(APIView):
+
+    @method_decorator(requires_user_role([UserRole.Browse, UserRole.Annotate]))
+    def get(self, request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+        """Get a writable stack of the current user or one shared with them.
+        """
+        writable_stack = get_readable_writable_stack(request.user, project_id,
+                                                     writable_stack_id)
+        return JsonResponse(writable_stack_info(writable_stack, request.user))
+
+    @method_decorator(requires_user_role(UserRole.Annotate))
+    def post(self, request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+        """Rename a writable stack or update its labels. Only the owner can do
+        this.
+        ---
+        parameters:
+        - name: name
+          description: The new name
+          type: string
+          paramType: form
+          required: false
+        - name: labels
+          description: |
+            JSON list of label objects with "value", "name" and "color".
+            Replaces all existing labels.
+          type: string
+          paramType: form
+          required: false
+        """
+        writable_stack = get_owned_writable_stack(request.user, project_id,
+                                                  writable_stack_id)
+        name = request.data.get('name')
+        if name is not None:
+            if not name:
+                raise ValueError('The name can\'t be empty')
+            writable_stack.name = name
+        labels = request.data.get('labels')
+        if labels is not None:
+            writable_stack.metadata['labels'] = validate_labels(json.loads(labels),
+                    writable_stack.metadata.get('dtype', DEFAULT_DTYPE))
+        writable_stack.save()
+        writable_stack.refresh_from_db()
+        return JsonResponse(writable_stack_info(writable_stack, request.user))
+
+    @method_decorator(requires_user_role(UserRole.Annotate))
+    def delete(self, request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+        """Delete a writable stack and its N5 data. Only the owner can do
+        this.
+        """
+        writable_stack = get_owned_writable_stack(request.user, project_id,
+                                                  writable_stack_id)
+        full_path = os.path.realpath(get_writable_stack_path(writable_stack.path))
+        base_path = os.path.realpath(get_writable_stack_path(''))
+        writable_stack.delete()
+        # Only remove N5 folders inside the writable stack folder
+        if writable_stack.path and full_path.startswith(base_path + os.sep) \
+                and os.path.isdir(full_path):
+            shutil.rmtree(full_path)
+        return JsonResponse({
+            'deleted': True,
+            'id': int(writable_stack_id),
+        })
+
+
+class WritableStackShares(APIView):
+
+    @method_decorator(requires_user_role(UserRole.Annotate))
+    def post(self, request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+        """Set the users a writable stack is shared with. They can display it,
+        but not change it. Only the owner can do this.
+        ---
+        parameters:
+        - name: user_ids
+          description: All users the writable stack should be shared with.
+          type: array
+          items:
+            type: integer
+          paramType: form
+          required: false
+        """
+        writable_stack = get_owned_writable_stack(request.user, project_id,
+                                                  writable_stack_id)
+        user_ids = set(get_request_list(request.data, 'user_ids', [], map_fn=int))
+        user_ids.discard(writable_stack.user_id)
+        known_ids = set(User.objects.filter(id__in=user_ids).values_list('id', flat=True))
+        unknown = user_ids - known_ids
+        if unknown:
+            raise ValueError(f'Unknown users: {", ".join(map(str, sorted(unknown)))}')
+
+        with transaction.atomic():
+            existing = set(writable_stack.shares.values_list('user_id', flat=True))
+            writable_stack.shares.filter(user_id__in=existing - user_ids).delete()
+            WritableStackShare.objects.bulk_create([
+                WritableStackShare(writable_stack=writable_stack, user_id=user_id)
+                for user_id in sorted(user_ids - existing)])
+
+        return JsonResponse(writable_stack_info(writable_stack, request.user))
+
+
+@requires_user_role([UserRole.Browse, UserRole.Annotate])
+def serve_writable_stack_file(request:HttpRequest, project_id, writable_stack_id,
+                              path) -> HttpResponse:
+    """Serve a file of the N5 container of a writable stack, if the user owns
+    it or it is shared with them. Responses have an ETag with the content hash,
+    which is the state identifier of blocks. Browsers have to revalidate
+    cached responses.
+    """
+    writable_stack = get_readable_writable_stack(request.user, project_id,
+                                                 writable_stack_id)
+    root = os.path.realpath(get_writable_stack_path(writable_stack.path))
+    full_path = os.path.realpath(os.path.join(root, path))
+    if full_path != root and not full_path.startswith(root + os.sep):
+        return HttpResponse(status=404)
+
+    if os.path.isdir(full_path):
+        # Groups exist, but have no content.
+        return HttpResponse(b'', content_type='text/plain')
+
+    data = read_locked(full_path)
+    if data is None:
+        return HttpResponse(status=404)
+
+    etag = make_etag(data)
+    if_none_match = [normalize_etag(e.strip()) for e in
+                     request.headers.get('If-None-Match', '').split(',')]
+    if etag in if_none_match:
+        response = HttpResponse(status=304)
+    else:
+        content_type = 'application/json' if full_path.endswith('.json') \
+                else 'application/octet-stream'
+        response = HttpResponse(data, content_type=content_type)
+    response['ETag'] = etag
+    response['Cache-Control'] = 'private, no-cache'
+    return response
+
+
+@api_view(['POST'])
+@requires_user_role(UserRole.Annotate)
+def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+    """Write changed voxels of blocks of one scale level and update all other
+    scale levels accordingly.
+
+    Each block is sent as file in the N5 block format (`block<i>`), together
+    with a uint8 N5 block (`mask<i>`) in which non-zero values mark the voxels
+    to write. Other voxels keep their current value. Both are full size blocks
+    of the scale level, encoded like the dataset (e.g. by n5-wasm).
+
+    The write fails with status 409 (BlockStateMatchingError), if the state
+    identifier (ETag) of any of the blocks doesn't match its current one, and
+    nothing is written then. The response lists the new state identifiers of
+    all written blocks of all scale levels.
+    ---
+    parameters:
+    - name: scale_level
+      description: Scale level of the blocks
+      type: integer
+      paramType: form
+      required: true
+    - name: blocks
+      description: |
+        JSON list of objects with the "grid_position" ([x, y, z]) and the
+        "etag" (state identifier, null for blocks that don't exist yet) of each
+        block. The data of the i-th block is the file block<i> and its mask
+        is the file mask<i>.
+      type: string
+      paramType: form
+      required: true
+    """
+    if not n5_writing_enabled:
+        raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
+
+    writable_stack = get_owned_writable_stack(request.user, project_id,
+                                              writable_stack_id)
+
+    scale_level = request.POST.get('scale_level')
+    if scale_level is None:
+        raise ValueError('Need parameter "scale_level"')
+    scale_level = int(scale_level)
+
+    blocks = json.loads(request.POST.get('blocks', '[]'))
+    if not isinstance(blocks, list) or not blocks:
+        raise ValueError('Need parameter "blocks" with a list of blocks')
+    if len(blocks) > MAX_BLOCKS_PER_WRITE:
+        raise ValueError(f'At most {MAX_BLOCKS_PER_WRITE} blocks can be written at once')
+
+    root = get_writable_stack_path(writable_stack.path)
+    dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
+
+    with transaction.atomic():
+        # Serialize all writes into this writable stack, also across processes.
+        cursor = connection.cursor()
+        cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)',
+                       (ADVISORY_LOCK_NAMESPACE, writable_stack.id))
+
+        volume = LabelVolume(root, dataset)
+        if scale_level < 0 or scale_level >= len(volume.levels):
+            raise ValueError(f'Invalid scale level: {scale_level}')
+        level = volume.levels[scale_level]
+        max_num_elements = int(np.prod(level.block_size))
+
+        decoded = []
+        stale = []
+        seen = set()
+        for i, block_info in enumerate(blocks):
+            grid_position = [int(c) for c in block_info.get('grid_position', [])]
+            if not volume.is_valid_block(scale_level, grid_position):
+                raise ValueError(f'Invalid block position: {grid_position}')
+            if tuple(grid_position) in seen:
+                raise ValueError(f'Block {grid_position} is listed more than once')
+            seen.add(tuple(grid_position))
+
+            current_etag = volume.block_etag(scale_level, grid_position)
+            if normalize_etag(block_info.get('etag')) != current_etag:
+                stale.append({
+                    'scale_level': scale_level,
+                    'grid_position': grid_position,
+                    'etag': current_etag,
+                })
+                continue
+
+            block_file = request.FILES.get(f'block{i}')
+            mask_file = request.FILES.get(f'mask{i}')
+            if not block_file or not mask_file:
+                raise ValueError(f'Need files block{i} and mask{i}')
+            data = decode_n5_block(block_file.read(), level.dtype,
+                                   level.compression, max_num_elements)
+            mask = decode_n5_block(mask_file.read(), 'uint8',
+                                   level.compression, max_num_elements)
+            if not np.array_equal(data.shape, level.block_size) or \
+                    not np.array_equal(mask.shape, level.block_size):
+                raise ValueError(f'Block {grid_position} and its mask need to have '
+                                 f'the block size {level.block_size.tolist()}')
+            decoded.append((grid_position, data, mask))
+
+        if stale:
+            raise BlockStateMatchingError('Some blocks were changed in the '
+                    'meantime and nothing was written', stale)
+
+        changed_coords = []
+        changed_values = []
+        for grid_position, data, mask in decoded:
+            coords, values = volume.apply_masked_block(scale_level,
+                                                       grid_position, data, mask)
+            changed_coords.append(coords)
+            changed_values.append(values)
+        coords = np.concatenate(changed_coords)
+        values = np.concatenate(changed_values)
+        volume.propagate(scale_level, coords, values)
+        written = volume.flush()
+
+        result_blocks = {}
+        for level_index, grid_position in written:
+            result_blocks[(level_index, *grid_position)] = {
+                'scale_level': level_index,
+                'grid_position': grid_position,
+                'etag': volume.block_etag(level_index, grid_position),
+            }
+        # Report the state of all sent blocks, also if nothing changed.
+        for grid_position, _, _ in decoded:
+            key = (scale_level, *grid_position)
+            if key not in result_blocks:
+                result_blocks[key] = {
+                    'scale_level': scale_level,
+                    'grid_position': grid_position,
+                    'etag': volume.block_etag(scale_level, grid_position),
+                }
+
+        if written:
+            writable_stack.metadata['last_update_time'] = \
+                    datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
+            writable_stack.save()
+
+    return JsonResponse({
+        'n_changed_voxels': int(len(coords)),
+        'blocks': list(result_blocks.values()),
+    })

@@ -6,6 +6,24 @@ included in this changelog.
 
 ### Additions
 
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/`,
+  `POST /{project_id}/writable-stacks/{writable_stack_id}/`,
+  `DELETE /{project_id}/writable-stacks/{writable_stack_id}/`:
+  Get, rename/change the labels of, and delete a writable stack (painting
+  layer). Only owners can change and delete writable stacks.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/shares`:
+  Set the users a writable stack is shared with.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`:
+  Write N5 blocks of one scale level of a writable stack, with a mask of the
+  voxels to write and the state identifier (ETag) of each block. Other scale
+  levels are updated. Fails with status 409 if a block changed in the meantime.
+
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/n5/{path}`:
+  The N5 container of a writable stack, for its owner and users it is shared
+  with. The ETag of a block is its state identifier.
+
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).
   The neuron is by default only deleted if the skeleton was the only model of
@@ -13,6 +31,17 @@ included in this changelog.
   neurons are also deleted, if they are modeled by multiple skeletons.
 
 ### Modifications
+
+- `GET /{project_id}/writable-stacks/`:
+  Also lists writable stacks other users shared with the current user (instead
+  of all writable stacks of the project), optionally only for one stack
+  (`stack_id`). New fields: `owner`, `is_owner`, `shared_with` (only for
+  owners) and the creation and edition time.
+
+- `POST /{project_id}/writable-stacks/`:
+  The default data type is now uint32 (supported: uint8, uint16, uint32,
+  uint64), blocks are gzip compressed and new writable stacks have default
+  labels.
 
 - `GET /apis/schema/`:
   The API is now described by an OpenAPI 3 schema (YAML, or JSON with the
@@ -43,7 +72,8 @@ None.
 
 ### Removals
 
-None.
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/write-block`:
+  Replaced by `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`.
 
 
 ## 2026.05.06

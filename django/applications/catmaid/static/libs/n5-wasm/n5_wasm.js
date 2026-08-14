@@ -291,6 +291,22 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbg_vecdatablockfloat32_free(ptr, 0);
         }
         /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockfloat32_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
+        }
+        /**
          * @returns {Float32Array}
          */
         get_data() {
@@ -346,6 +362,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Float32Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockfloat32_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockFLOAT32Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockFLOAT32.prototype[Symbol.dispose] = VecDataBlockFLOAT32.prototype.free;
     exports.VecDataBlockFLOAT32 = VecDataBlockFLOAT32;
@@ -366,6 +412,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockfloat64_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockfloat64_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Float64Array}
@@ -423,6 +485,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Float64Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArrayF64ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 8, 8); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockfloat64_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockFLOAT64Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockFLOAT64.prototype[Symbol.dispose] = VecDataBlockFLOAT64.prototype.free;
     exports.VecDataBlockFLOAT64 = VecDataBlockFLOAT64;
@@ -443,6 +535,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockint16_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockint16_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Int16Array}
@@ -500,6 +608,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Int16Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 2, 2); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockint16_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockINT16Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockINT16.prototype[Symbol.dispose] = VecDataBlockINT16.prototype.free;
     exports.VecDataBlockINT16 = VecDataBlockINT16;
@@ -520,6 +658,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockint32_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockint32_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Int32Array}
@@ -577,6 +731,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Int32Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockint32_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockINT32Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockINT32.prototype[Symbol.dispose] = VecDataBlockINT32.prototype.free;
     exports.VecDataBlockINT32 = VecDataBlockINT32;
@@ -597,6 +781,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockint64_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockint64_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {BigInt64Array}
@@ -654,6 +854,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {BigInt64Array | bigint[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray64ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 8, 8); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockint64_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockINT64Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockINT64.prototype[Symbol.dispose] = VecDataBlockINT64.prototype.free;
     exports.VecDataBlockINT64 = VecDataBlockINT64;
@@ -674,6 +904,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockint8_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockint8_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Int8Array}
@@ -731,6 +977,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Int8Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockint8_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockINT8Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockINT8.prototype[Symbol.dispose] = VecDataBlockINT8.prototype.free;
     exports.VecDataBlockINT8 = VecDataBlockINT8;
@@ -751,6 +1027,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockuint16_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockuint16_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Uint16Array}
@@ -808,6 +1100,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Uint16Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 2, 2); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockuint16_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockUINT16Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockUINT16.prototype[Symbol.dispose] = VecDataBlockUINT16.prototype.free;
     exports.VecDataBlockUINT16 = VecDataBlockUINT16;
@@ -828,6 +1150,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockuint32_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockuint32_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Uint32Array}
@@ -885,6 +1223,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Uint32Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockuint32_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockUINT32Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockUINT32.prototype[Symbol.dispose] = VecDataBlockUINT32.prototype.free;
     exports.VecDataBlockUINT32 = VecDataBlockUINT32;
@@ -905,6 +1273,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockuint64_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockuint64_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {BigUint64Array}
@@ -962,6 +1346,36 @@ let wasm_bindgen = (function(exports) {
             wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
             return v1;
         }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {BigUint64Array | bigint[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray64ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 8, 8); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockuint64_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockUINT64Finalization.register(this, this.__wbg_ptr, this);
+            return this;
+        }
     }
     if (Symbol.dispose) VecDataBlockUINT64.prototype[Symbol.dispose] = VecDataBlockUINT64.prototype.free;
     exports.VecDataBlockUINT64 = VecDataBlockUINT64;
@@ -982,6 +1396,22 @@ let wasm_bindgen = (function(exports) {
         free() {
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_vecdatablockuint8_free(ptr, 0);
+        }
+        /**
+         * Serialize this block in the N5 block format (header and
+         * compressed data), using the compression of the dataset.
+         * @param {DatasetAttributes} data_attrs
+         * @returns {Uint8Array}
+         */
+        encode(data_attrs) {
+            _assertClass(data_attrs, DatasetAttributes);
+            const ret = wasm.vecdatablockuint8_encode(this.__wbg_ptr, data_attrs.__wbg_ptr);
+            if (ret[3]) {
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+            return v1;
         }
         /**
          * @returns {Uint8Array}
@@ -1038,6 +1468,36 @@ let wasm_bindgen = (function(exports) {
             var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
             wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
             return v1;
+        }
+        /**
+         * Create a block from data in N5 order (first dimension varies
+         * fastest), e.g. to encode it with `encode()`.
+         * @param {Uint32Array | number[]} size
+         * @param {BigUint64Array | bigint[]} grid_position
+         * @param {Uint8Array | number[]} data
+         */
+        constructor(size, grid_position, data) {
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passArray32ToWasm0(size, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray64ToWasm0(grid_position, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+                throw e;
+            }
+            const ret = wasm.vecdatablockuint8_new(ptr0, len0, ptr1, len1, ptr2, len2);
+            if (ret[2]) {
+                throw takeFromExternrefTable0(ret[1]);
+            }
+            this.__wbg_ptr = ret[0];
+            VecDataBlockUINT8Finalization.register(this, this.__wbg_ptr, this);
+            return this;
         }
     }
     if (Symbol.dispose) VecDataBlockUINT8.prototype[Symbol.dispose] = VecDataBlockUINT8.prototype.free;
@@ -1479,7 +1939,7 @@ let wasm_bindgen = (function(exports) {
                 return ret;
             },
             __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 44, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 46, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen_65ff5b04df9805f0___convert__closures_____invoke___wasm_bindgen_65ff5b04df9805f0___JsValue__core_baca83fae015be32___result__Result_____wasm_bindgen_65ff5b04df9805f0___JsError___true_);
                 return ret;
             },
@@ -1829,9 +2289,44 @@ let wasm_bindgen = (function(exports) {
         return real;
     }
 
+    function passArray16ToWasm0(arg, malloc) {
+        const ptr = malloc(arg.length * 2, 2) >>> 0;
+        getUint16ArrayMemory0().set(arg, ptr / 2);
+        WASM_VECTOR_LEN = arg.length;
+        return ptr;
+    }
+
+    function passArray32ToWasm0(arg, malloc) {
+        const ptr = malloc(arg.length * 4, 4) >>> 0;
+        getUint32ArrayMemory0().set(arg, ptr / 4);
+        WASM_VECTOR_LEN = arg.length;
+        return ptr;
+    }
+
     function passArray64ToWasm0(arg, malloc) {
         const ptr = malloc(arg.length * 8, 8) >>> 0;
         getBigUint64ArrayMemory0().set(arg, ptr / 8);
+        WASM_VECTOR_LEN = arg.length;
+        return ptr;
+    }
+
+    function passArray8ToWasm0(arg, malloc) {
+        const ptr = malloc(arg.length * 1, 1) >>> 0;
+        getUint8ArrayMemory0().set(arg, ptr / 1);
+        WASM_VECTOR_LEN = arg.length;
+        return ptr;
+    }
+
+    function passArrayF32ToWasm0(arg, malloc) {
+        const ptr = malloc(arg.length * 4, 4) >>> 0;
+        getFloat32ArrayMemory0().set(arg, ptr / 4);
+        WASM_VECTOR_LEN = arg.length;
+        return ptr;
+    }
+
+    function passArrayF64ToWasm0(arg, malloc) {
+        const ptr = malloc(arg.length * 8, 8) >>> 0;
+        getFloat64ArrayMemory0().set(arg, ptr / 8);
         WASM_VECTOR_LEN = arg.length;
         return ptr;
     }

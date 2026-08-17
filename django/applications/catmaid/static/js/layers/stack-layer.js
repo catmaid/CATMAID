@@ -326,9 +326,10 @@
         mirrorData.tile_width || defaultData.tile_width, false);
     var tileHeight = dialog.appendField("Tile height", "customMirrorTileHeight",
         mirrorData.tile_height || defaultData.tile_height, false);
+    var tileSourceTypes = Object.values(CATMAID.TileSources.TileSourceMap).filter(x => !x.internal);
     var tileSrcType = dialog.appendChoice("Tile source type", "customMirrorTileSrcType",
-        Object.values(CATMAID.TileSources.TileSourceMap).map(x => `${x.id}: ${x.name}`),
-        Object.keys(CATMAID.TileSources.TileSourceMap),
+        tileSourceTypes.map(x => `${x.id}: ${x.name}`),
+        tileSourceTypes.map(x => x.id),
         mirrorData.tile_source_type || defaultData.tile_source_type);
     tileSrcType.style.width = 'auto';
 

@@ -36,9 +36,7 @@
         this.initCache();
         this.reinitTiles();
 
-        if (this.tileSource.dataType().endsWith('64')) {
-          CATMAID.warn('64 bit data is not yet directly renderable, rendering as 16-bpc RGBA');
-        }
+        this._checkDataType(this.tileSource.dataType());
 
         let numStackLevels = this.stack.downsample_factors.length;
         let numSourceLevels = this.tileSource.numScaleLevels();
@@ -74,6 +72,15 @@
       this._previewContainer = null;
       this._previewSprites = [];
       this._preview = null;
+    }
+
+    /**
+     * Warn about data types that can't be shown as they are.
+     */
+    _checkDataType(dtype) {
+      if (dtype.endsWith('64')) {
+        CATMAID.warn('64 bit data is not yet directly renderable, rendering as 16-bpc RGBA');
+      }
     }
 
     unregister() {

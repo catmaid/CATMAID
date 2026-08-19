@@ -67,6 +67,19 @@
   CATMAID.StateMatchingError.prototype.constructor = CATMAID.StateMatchingError;
 
   /**
+   * Image blocks changed on the server since they were read, e.g. when writing
+   * into a writable stack. `staleBlocks` lists them with their current state
+   * identifiers.
+   */
+  CATMAID.BlockStateMatchingError = function(message, detail, meta) {
+    CATMAID.StateMatchingError.call(this, message, detail);
+    this.staleBlocks = (meta && meta.stale_blocks) || [];
+  };
+
+  CATMAID.BlockStateMatchingError.prototype = Object.create(CATMAID.StateMatchingError.prototype);
+  CATMAID.BlockStateMatchingError.prototype.constructor = CATMAID.BlockStateMatchingError;
+
+  /**
    * An error type to indicate an unsuccesful location lookup.
    */
   CATMAID.LocationLookupError = function(message, detail) {

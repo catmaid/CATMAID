@@ -146,6 +146,29 @@ div.toolbar div.box label select {
   margin-left: 0.5em;
 }
 
+/* painting tool */
+
+div.toolbar div.painting-tool-controls p > * {
+  margin-right: 0.5em;
+}
+
+div.toolbar div.painting-tool-controls input[type=number] {
+  width: 4em;
+}
+
+.painting-label-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+  border: 1px solid #555;
+}
+
+.painting-save-state[data-state="error"],
+.painting-save-state[data-state="conflict"] {
+  color: #c00;
+}
+
 
 /* menu */
 

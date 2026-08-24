@@ -281,11 +281,12 @@
   };
 
   /**
-   * Make status information available through the front-ends status bar.
+   * Make status information available through the front-ends status bar. An
+   * optional CSS color can be passed in to highlight the message.
    */
-  CATMAID.status = function(msg)
+  CATMAID.status = function(msg, color)
   {
-    CATMAID.statusBar.replaceLast(msg);
+    CATMAID.statusBar.replaceLast(msg, color);
   };
 
    /**

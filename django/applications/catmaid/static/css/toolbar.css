@@ -164,11 +164,6 @@ div.toolbar div.painting-tool-controls input[type=number] {
   border: 1px solid #555;
 }
 
-.painting-save-state[data-state="error"],
-.painting-save-state[data-state="conflict"] {
-  color: #c00;
-}
-
 
 /* menu */
 

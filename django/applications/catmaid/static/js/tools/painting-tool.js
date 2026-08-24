@@ -304,9 +304,11 @@
       if (!editor) return Promise.resolve();
       let oldEditor = editor;
       editor = null;
-      oldEditor.off(CATMAID.WritableStackEditor.EVENT_STATE_CHANGED, updateSaveState);
+      // Keep reporting the save state until the last changes are saved.
       return oldEditor.destroy()
-        .catch(CATMAID.handleError);
+        .catch(CATMAID.handleError)
+        .finally(() => oldEditor.off(CATMAID.WritableStackEditor.EVENT_STATE_CHANGED,
+            updateSaveState));
     };
 
     /**
@@ -583,7 +585,7 @@
               queuePaint(() => layer.labelAtVoxel(voxel).then(value => {
                 if (value === undefined) return;
                 if (value == 0) {
-                  CATMAID.msg('Background', 'No label at this location');
+                  CATMAID.status('No label at this location');
                   return;
                 }
                 this.setActiveLabel(value);
@@ -648,31 +650,34 @@
       bindings.set(stackViewer, {view, handlers});
     };
 
+    /**
+     * Show the save state of a writable stack editor in the status bar. This
+     * is called in the context of the editor.
+     */
     var updateSaveState = function(state, numUnsavedBlocks) {
-      let status = document.getElementById('paint-save-state');
-      if (!status) return;
-      let text;
+      let text, color;
       switch (state) {
         case CATMAID.WritableStackEditor.STATE_SAVED:
-          text = 'Saved';
+          text = 'saved';
           break;
         case CATMAID.WritableStackEditor.STATE_UNSAVED:
           text = `${numUnsavedBlocks} unsaved block(s)`;
           break;
         case CATMAID.WritableStackEditor.STATE_SAVING:
-          text = 'Saving…';
+          text = 'saving…';
           break;
         case CATMAID.WritableStackEditor.STATE_ERROR:
-          text = 'Saving failed, will retry';
+          text = 'saving failed, will retry';
+          color = '#c00';
           break;
         case CATMAID.WritableStackEditor.STATE_CONFLICT:
-          text = 'Conflict, some changes reset';
+          text = 'conflict, some changes reset';
+          color = '#c00';
           break;
         default:
-          text = '';
+          return;
       }
-      status.textContent = text;
-      status.dataset.state = state;
+      CATMAID.status(`Painting layer "${this.writableStack.name}": ${text}`, color);
     };
 
     /**
@@ -783,19 +788,10 @@
               PaintingTool.Settings.set('overwrite', event.target.checked, 'session')
                 .catch(CATMAID.handleError);
             });
-
-        let saveState = document.createElement('span');
-        saveState.id = 'paint-save-state';
-        saveState.classList.add('painting-save-state');
-        saveState.title = 'Painted blocks are saved shortly after painting';
-        p.appendChild(saveState);
       }
 
       buttonContainer.insertAdjacentElement('afterend', container);
 
-      if (editor) {
-        updateSaveState(editor.state, editor.numUnsavedBlocks());
-      }
       this.updateInteractionModeSelection();
     };
 

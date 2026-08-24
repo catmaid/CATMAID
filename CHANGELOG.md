@@ -19,6 +19,13 @@
   with WebGL layers. Users who switched WebGL layers off themselves keep their
   setting.
 
+- Painting layers (writable stacks) are now served by CATMAID itself, with
+  permission checks, from `/<project-id>/writable-stacks/<id>/n5/`. Web servers
+  don't need to serve the `writable_stacks` folder in `MEDIA_ROOT` anymore and
+  shouldn't, so that painting layers that aren't shared stay private. Writing
+  painting layers needs the optional pyn5 dependency
+  (`django/requirements-optional.txt`).
+
 ### Features and enhancements
 
 Graph Widget 2:
@@ -80,6 +87,35 @@ Graph Widget 2:
 - Node filters: the neuron arbors loaded for node filters are kept until the
   neurons are loaded again (e.g. with Refresh). Changing filter rules doesn't
   load them again, unless a rule needs data that wasn't loaded yet.
+
+
+Painting tool:
+
+- Painting layers store labels of a configurable data type: uint32 (default),
+  uint64, uint16 or uint8. Each painting layer has predefined labels with names
+  and colors (Labels… in the tool bar), and any other label value can be
+  entered. Ctrl+click picks the label under the cursor.
+
+- Brushes can be circles or squares of a configurable size (in voxels of the
+  shown scale level, `[` and `]` change it) or a fill, which replaces the
+  connected area of the clicked label in the visible part of a section. Erase
+  mode (E) paints the background. If "Overwrite" is unchecked, only unlabeled
+  voxels are painted.
+
+- Painting works on the scale level that is shown. Painted blocks are encoded
+  by n5-wasm and saved shortly after painting. The back-end writes them with
+  rust-n5 (pyn5) and updates all other scale levels: finer levels get the label
+  in the whole area of a painted voxel, coarser levels use the most frequent
+  label of the voxels they cover. The front-end shows these changes right away.
+
+- Each block has a state identifier (a hash of its data, sent as ETag). Writes
+  fail if a block was changed elsewhere in the meantime (e.g. in another
+  browser tab), and the local changes of this block are reset.
+
+- The new Painting layers widget lists your painting layers and the ones others
+  shared with you. Painting layers can be shown in stack viewers of their stack,
+  shared with other users (who can display, but not change them), renamed and
+  deleted.
 
 Selection widget:
 

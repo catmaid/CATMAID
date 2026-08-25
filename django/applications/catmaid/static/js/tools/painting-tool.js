@@ -43,6 +43,9 @@
     let writableStacks = new Map();
     // The active label value (string), per writable stack.
     let activeLabels = new Map();
+    // The brush type and size picked since the tool was activated. Until
+    // then, the defaults from the settings are used.
+    let brush = null;
     // Painting requests run one after the other.
     let paintQueue = Promise.resolve();
 
@@ -165,27 +168,50 @@
     };
 
     this.getBrush = function() {
-      return {
-        type: PaintingTool.Settings.session.brush_type,
-        size: PaintingTool.Settings.session.brush_size,
-      };
+      if (!brush) {
+        brush = {
+          type: PaintingTool.Settings.session.brush_type,
+          size: PaintingTool.Settings.session.brush_size,
+        };
+      }
+      return Object.assign({}, brush);
+    };
+
+    /**
+     * Store the last used value of a setting as default for this user and
+     * project, if enabled.
+     */
+    let rememberLastUsed = function(key, value) {
+      if (PaintingTool.Settings.session.remember_last_used) {
+        PaintingTool.Settings.set(key, value, 'session')
+          .catch(CATMAID.handleError);
+      }
     };
 
     this.setBrushType = function(type) {
-      PaintingTool.Settings.set('brush_type', type, 'session')
-        .then(() => this.refreshToolbar())
-        .catch(CATMAID.handleError);
+      brush = Object.assign(this.getBrush(), {type: type});
+      rememberLastUsed('brush_type', type);
+      this.refreshToolbar();
     };
 
     this.setBrushSize = function(size) {
-      size = Math.max(1, Math.min(PaintingTool.MAX_BRUSH_SIZE, Math.round(size)));
-      PaintingTool.Settings.set('brush_size', size, 'session')
-        .then(() => {
-          let field = document.getElementById('paint-brush-size');
-          if (field) field.value = size;
-          if (activePaintingLayer) activePaintingLayer.drawCursor();
-        })
-        .catch(CATMAID.handleError);
+      size = PaintingTool.clampBrushSize(size);
+      brush = Object.assign(this.getBrush(), {size: size});
+      rememberLastUsed('brush_size', size);
+      let field = document.getElementById('paint-brush-size');
+      if (field) field.value = size;
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    /**
+     * Forget the brush and labels picked since the tool was activated and use
+     * the defaults from the settings again.
+     */
+    this.reloadDefaults = function() {
+      brush = null;
+      activeLabels.clear();
+      this.refreshToolbar();
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
     };
 
     this.getEditor = function() {
@@ -222,14 +248,36 @@
     this.getActiveLabel = function() {
       let value = activeLabels.get(activeWritableStackId);
       if (value === undefined) {
-        let labels = getLabels();
-        value = labels.length > 0 ? labels[0].value : '1';
+        value = getDefaultLabel();
       }
       return value;
     };
 
+    /**
+     * The default label from the settings, if it is valid for the active
+     * writable stack. Otherwise its first predefined label or 1.
+     */
+    let getDefaultLabel = function() {
+      let value = PaintingTool.Settings.session.label;
+      if (value !== '' && value !== null && value !== undefined) {
+        let dtype = getDtype();
+        try {
+          let parsed = BigInt(CATMAID.WritableStack.parseLabelValue(value, dtype));
+          if (parsed > BigInt(0) && parsed <= CATMAID.WritableStack.maxLabelValue(dtype)) {
+            return String(value);
+          }
+        } catch (error) {
+          // Ignore invalid defaults
+        }
+      }
+      let labels = getLabels();
+      return labels.length > 0 ? labels[0].value : '1';
+    };
+
     this.setActiveLabel = function(value) {
-      activeLabels.set(activeWritableStackId, String(value));
+      value = String(value);
+      activeLabels.set(activeWritableStackId, value);
+      rememberLastUsed('label', value);
       this.refreshToolbar();
     };
 
@@ -768,17 +816,17 @@
         }
 
         // Brush
-        let brush = this.getBrush();
+        let currentBrush = this.getBrush();
         p.appendChild(CATMAID.DOM.createSelectElement('Brush', [
             {title: 'Circle', value: CATMAID.PaintingLayer.BRUSH_CIRCLE},
             {title: 'Square', value: CATMAID.PaintingLayer.BRUSH_SQUARE},
             {title: 'Fill', value: CATMAID.PaintingLayer.BRUSH_FILL},
           ], "Brush type. Fill replaces the connected area of the clicked label in the visible part of the section.",
-          brush.type, event => this.setBrushType(event.target.value)));
+          currentBrush.type, event => this.setBrushType(event.target.value)));
 
         let sizeField = CATMAID.DOM.createNumericField('paint-brush-size', 'Size',
             'Brush diameter in voxels of the shown scale level ([ and ] change it)',
-            brush.size, undefined, event => this.setBrushSize(Number(event.target.value)),
+            currentBrush.size, undefined, event => this.setBrushSize(Number(event.target.value)),
             4, undefined, false, 1, 1, PaintingTool.MAX_BRUSH_SIZE);
         p.appendChild(sizeField);
 
@@ -955,6 +1003,19 @@
 
   PaintingTool.MAX_BRUSH_SIZE = 200;
 
+  PaintingTool.clampBrushSize = function(size) {
+    return Math.max(1, Math.min(PaintingTool.MAX_BRUSH_SIZE, Math.round(size)));
+  };
+
+  /**
+   * Whether the passed in string is a valid default label: empty or a
+   * positive integer that fits into uint64.
+   */
+  PaintingTool.isValidDefaultLabel = function(value) {
+    return value === '' || (/^[1-9][0-9]*$/.test(value) &&
+        BigInt(value) <= CATMAID.WritableStack.maxLabelValue('uint64'));
+  };
+
   PaintingTool.Settings = new CATMAID.Settings(
       'painting-tool',
       {
@@ -965,6 +1026,14 @@
           },
           brush_size: {
             default: 5
+          },
+          // Empty: the first predefined label of a painting layer.
+          label: {
+            default: ''
+          },
+          // Store the last used brush, size and label as defaults.
+          remember_last_used: {
+            default: true
           },
           overwrite: {
             default: true

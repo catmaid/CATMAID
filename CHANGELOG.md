@@ -102,6 +102,11 @@ Painting tool:
   mode (E) paints the background. If "Overwrite" is unchecked, only unlabeled
   voxels are painted.
 
+- The last used brush, brush size and label are stored as defaults for the
+  next time the painting tool is used. The Settings widget has a new "Painting
+  tool" section to change these defaults, also for whole projects, and to turn
+  off storing the last used values.
+
 - Painting works on the scale level that is shown. Painted blocks are encoded
   by n5-wasm and saved shortly after painting. The back-end writes them with
   rust-n5 (pyn5) and updates all other scale levels: finer levels get the label

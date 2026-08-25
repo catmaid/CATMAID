@@ -2376,6 +2376,102 @@
       dsTracingWarnings.append(skeletonLengthWarning);
     };
 
+    /**
+     * Adds painting tool settings to the given container.
+     */
+    var addPaintingToolSettings = function(container)
+    {
+      var ds = CATMAID.DOM.addSettingsContainer(container, "Painting tool");
+      var settings = CATMAID.PaintingTool.Settings;
+
+      // Let an active painting tool use changed defaults.
+      var updateTool = function() {
+        return settings.load().then(function() {
+          var tool = project ? project.getTool() : null;
+          if (tool instanceof CATMAID.PaintingTool) {
+            tool.reloadDefaults();
+          }
+        });
+      };
+      var set = function(key, value) {
+        return settings.set(key, value, SETTINGS_SCOPE)
+          .then(updateTool)
+          .catch(CATMAID.handleError);
+      };
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Default brush",
+              {'Circle': CATMAID.PaintingLayer.BRUSH_CIRCLE,
+               'Square': CATMAID.PaintingLayer.BRUSH_SQUARE,
+               'Fill': CATMAID.PaintingLayer.BRUSH_FILL},
+              "The brush the painting tool starts with.",
+              function() {
+                set('brush_type', this.value);
+              },
+              settings[SETTINGS_SCOPE].brush_type),
+          settings,
+          'brush_type',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createNumericInputSetting(
+              "Default brush size",
+              settings[SETTINGS_SCOPE].brush_size,
+              1,
+              "The brush diameter in voxels of the shown scale level the " +
+              "painting tool starts with.",
+              function() {
+                var size = CATMAID.PaintingTool.clampBrushSize(Number(this.value));
+                if (Number.isNaN(size)) {
+                  CATMAID.warn("No valid number");
+                  return;
+                }
+                this.value = size;
+                set('brush_size', size);
+              },
+              1),
+          settings,
+          'brush_size',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createInputSetting(
+              "Default label",
+              settings[SETTINGS_SCOPE].label,
+              "The label value the painting tool starts with on painting " +
+              "layers you didn't paint on yet. If empty or too large for the " +
+              "data type of a painting layer, its first predefined label is used.",
+              function() {
+                var value = this.value.trim();
+                if (!CATMAID.PaintingTool.isValidDefaultLabel(value)) {
+                  CATMAID.warn("Labels need to be positive integers (up to 2^64 - 1)");
+                  return;
+                }
+                set('label', value);
+              },
+              "First label of the layer"),
+          settings,
+          'label',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createCheckboxSetting(
+              "Save last brush, size and label as default",
+              settings[SETTINGS_SCOPE].remember_last_used,
+              "If enabled, the brush, brush size and label you last used in " +
+              "the painting tool are stored as your defaults for this project.",
+              function() {
+                set('remember_last_used', this.checked);
+              }),
+          settings,
+          'remember_last_used',
+          SETTINGS_SCOPE));
+    };
+
     var addPublicationSettings = function(container) {
       var ds = CATMAID.DOM.addSettingsContainer(container, "Publication");
       var defaultPublicationAnnotationsChange = function() {
@@ -2758,6 +2854,7 @@
       addStackLayerSettings(space);
       addGridSettings(space);
       addTracingSettings(space);
+      addPaintingToolSettings(space);
       if (CATMAID.hasPermission(project.id, 'can_administer')) {
         addPublicationSettings(space);
       }

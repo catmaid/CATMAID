@@ -251,6 +251,10 @@ Miscellaneous:
 
 ### Bug fixes
 
+- Clicking or dragging in a stack viewer takes the focus away from input fields
+  again, e.g. the X or Z field in the tool bar. Before, the field kept the
+  focus and received key presses, so that e.g. `+` and `-` didn't zoom.
+
 - Neuron Dendrogram: the SVG export shows the dendrogram again. In current
   browsers, all nodes and links were drawn on top of each other. Each node and
   link now keeps its own colors in the file, also for highlighted and

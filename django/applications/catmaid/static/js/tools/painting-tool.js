@@ -624,6 +624,10 @@
 
       var handlers = {
         pointerdown: e => {
+          // Painting prevents the default action, so the focus has to be taken
+          // away from e.g. the brush size field explicitly. Otherwise, it would
+          // receive keys like + and - (zoom).
+          CATMAID.ui.catchFocus();
           var mouseButton = CATMAID.ui.getMouseButton(e);
           if (mouseButton === 1 && this.isPainting()) {
             let [x, y] = viewPosition(e);

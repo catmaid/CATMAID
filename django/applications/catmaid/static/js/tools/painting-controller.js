@@ -1,0 +1,959 @@
+(function(CATMAID) {
+
+  "use strict";
+
+  /**
+    * Return a unique name for the painting layer of a given stack viewer.
+    */
+  var getPaintingLayerName = function(stackViewer) {
+    return "PaintingLayer" + stackViewer.getId();
+  };
+
+  /**
+   * Paints labels into writable stacks (painting layers) of the current user.
+   * It manages the painting layer of one stack viewer at a time, its pointer
+   * bindings, the editor of the active writable stack and the brush and labels
+   * used. Tools use it to offer painting, e.g. the painting tool and the
+   * tracing tool.
+   *
+   * @param {Object} options
+   *   navigator:     Navigator whose mouse catcher is used while a painting
+   *                  layer is active. Pointer buttons that don't paint pan
+   *                  with it.
+   *   buttonName:    ID of the tool's button, for navigator.register().
+   *   resetBindings: Function, called with the active stack viewer if no
+   *                  painting layer is active, to restore the tool's own
+   *                  pointer bindings.
+   *   mode:          (optional) Initial interaction mode, default: MOVE.
+   */
+  function PaintingController(options) {
+    const navigator = options.navigator;
+    const buttonName = options.buttonName;
+    const resetBindings = options.resetBindings;
+
+    // Currently selected mode;
+    let currentMode = options.mode || PaintingController.MODES.MOVE;
+    // Painting canvas layer of the active stack viewer
+    let activePaintingLayer = null;
+    // Layer that shows the active writable stack
+    let activeDataLayer = null;
+    // The writable stack whose data layer the controller added (rather than
+    // e.g. the painting layers widget), to remove it when another one is
+    // activated.
+    let addedDataLayerId = null;
+    // Stack viewer that is painted in
+    let activeStackViewer = null;
+    // ID of the currently active writable stack
+    let activeWritableStackId = null;
+    // Editor of the active writable stack
+    let editor = null;
+    // Map stacks to its mouse handlers
+    let bindings = new Map();
+    // Information whether  drawing is currently happening
+    let isDrawing = false;
+    // The writable stacks of the current user for the active stack viewer's
+    // primary stack.
+    let writableStacks = new Map();
+    // The active label value (string), per writable stack.
+    let activeLabels = new Map();
+    // The brush type and size picked since the controller was created. Until
+    // then, the defaults from the settings are used.
+    let brush = null;
+    // Painting requests run one after the other.
+    let paintQueue = Promise.resolve();
+
+    const actions = [];
+
+    /**
+     * Actions with key shortcuts for painting. Those with buttons can be
+     * shown in a tool bar.
+     */
+    this.getActions = function () {
+      return actions;
+    };
+
+    actions.push(new CATMAID.Action({
+      helpText: "Switch to painting mode (<kbd>Ctrl</kbd>+click picks the label under the cursor)",
+      keyShortcuts: { "P": [ "p" ] },
+      buttonName: "paint",
+      buttonID: 'paint_button_paint',
+      run: () => {
+        this.setInteractionMode(PaintingController.MODES.PAINT);
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Switch to erase mode: paint the background label",
+      keyShortcuts: { "E": [ "e" ] },
+      buttonName: "erase",
+      buttonID: 'paint_button_erase',
+      run: () => {
+        this.setInteractionMode(PaintingController.MODES.ERASE);
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Add a new painting layer to the current stack",
+      keyShortcuts: { "N": [ "n" ] },
+      buttonName: "new_writable_stack",
+      buttonID: "paint_button_new_writable_stack",
+      run: e => {
+        if (!CATMAID.mayEdit()) {
+          CATMAID.warn('You need edit permissions to create painting layers');
+          return false;
+        }
+        this.addWritableStack();
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Decrease the brush size",
+      keyShortcuts: { "[": [ "[" ] },
+      run: e => {
+        this.setBrushSize(this.getBrush().size - 1);
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Increase the brush size",
+      keyShortcuts: { "]": [ "]" ] },
+      run: e => {
+        this.setBrushSize(this.getBrush().size + 1);
+        return true;
+      }
+    }));
+
+    const keyToAction = CATMAID.getKeyToActionMap(actions);
+
+    /**
+     * Run the painting action for a key press, if any. Return whether the key
+     * press was handled.
+     */
+    this.handleKeyPress = function(e) {
+      let keyAction = CATMAID.UI.getMappedKeyAction(keyToAction, e);
+      if (keyAction) {
+        return keyAction.run(e);
+      }
+      return false;
+    };
+
+    /**
+     * Set current interaction mode: move, paint or erase.
+     */
+    this.setInteractionMode = function(mode) {
+      let oldMode = currentMode;
+      currentMode = mode;
+      if (oldMode !== currentMode) {
+        this.trigger(
+            PaintingController.EVENT_INTERACTION_MODE_CHANGED, currentMode, oldMode);
+      }
+      if (activePaintingLayer) {
+        activePaintingLayer.drawCursor();
+      }
+    };
+
+    this.getInteractionMode = function() {
+      return currentMode;
+    };
+
+    /**
+     * Whether pointer drags paint (or erase), rather than pan.
+     */
+    this.isPainting = function() {
+      return currentMode === PaintingController.MODES.PAINT ||
+          currentMode === PaintingController.MODES.ERASE;
+    };
+
+    this.getBrush = function() {
+      if (!brush) {
+        brush = {
+          type: PaintingController.Settings.session.brush_type,
+          size: PaintingController.Settings.session.brush_size,
+        };
+      }
+      return Object.assign({}, brush);
+    };
+
+    /**
+     * Store the last used value of a setting as default for this user and
+     * project, if enabled.
+     */
+    let rememberLastUsed = function(key, value) {
+      if (PaintingController.Settings.session.remember_last_used) {
+        PaintingController.Settings.set(key, value, 'session')
+          .catch(CATMAID.handleError);
+      }
+    };
+
+    this.setBrushType = function(type) {
+      brush = Object.assign(this.getBrush(), {type: type});
+      rememberLastUsed('brush_type', type);
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    this.setBrushSize = function(size) {
+      size = PaintingController.clampBrushSize(size);
+      brush = Object.assign(this.getBrush(), {size: size});
+      rememberLastUsed('brush_size', size);
+      this.trigger(PaintingController.EVENT_BRUSH_SIZE_CHANGED, size);
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    /**
+     * Forget the brush and labels picked so far and use the defaults from the
+     * settings again.
+     */
+    this.reloadDefaults = function() {
+      brush = null;
+      activeLabels.clear();
+      this.trigger(PaintingController.EVENT_CHANGED);
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    this.getEditor = function() {
+      return editor;
+    };
+
+    this.getStackViewer = function() {
+      return activeStackViewer;
+    };
+
+    /**
+     * The writable stacks of the current user for the primary stack of the
+     * stack viewer.
+     */
+    this.getWritableStacks = function() {
+      return Array.from(writableStacks.values());
+    };
+
+    /**
+     * Return the ID of the presently active writable stack (if any).
+     */
+    this.getActiveWritableStackId = function() {
+      return activeWritableStackId;
+    };
+
+    /**
+     * Return the presently active writable stack (if any).
+     */
+    this.getActiveWritableStack = function() {
+      return activeWritableStackId ? writableStacks.get(activeWritableStackId) : null;
+    };
+
+    /**
+     * The predefined labels of the active writable stack.
+     */
+    this.getLabels = function() {
+      let ws = writableStacks.get(activeWritableStackId);
+      return (ws && ws.metadata.labels) || [];
+    };
+
+    /**
+     * The label data type of the active writable stack.
+     */
+    this.getDtype = function() {
+      let ws = writableStacks.get(activeWritableStackId);
+      return (ws && ws.metadata.dtype) || 'uint32';
+    };
+
+    /**
+     * The active label value as string.
+     */
+    this.getActiveLabel = function() {
+      let value = activeLabels.get(activeWritableStackId);
+      if (value === undefined) {
+        value = getDefaultLabel();
+      }
+      return value;
+    };
+
+    /**
+     * The default label from the settings, if it is valid for the active
+     * writable stack. Otherwise its first predefined label or 1.
+     */
+    let getDefaultLabel = () => {
+      let value = PaintingController.Settings.session.label;
+      if (value !== '' && value !== null && value !== undefined) {
+        let dtype = this.getDtype();
+        try {
+          let parsed = BigInt(CATMAID.WritableStack.parseLabelValue(value, dtype));
+          if (parsed > BigInt(0) && parsed <= CATMAID.WritableStack.maxLabelValue(dtype)) {
+            return String(value);
+          }
+        } catch (error) {
+          // Ignore invalid defaults
+        }
+      }
+      let labels = this.getLabels();
+      return labels.length > 0 ? labels[0].value : '1';
+    };
+
+    this.setActiveLabel = function(value) {
+      value = String(value);
+      activeLabels.set(activeWritableStackId, value);
+      rememberLastUsed('label', value);
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    /**
+     * The value painted in the current mode, in the data type of the active
+     * writable stack.
+     */
+    this.getPaintValue = function() {
+      let dtype = this.getDtype();
+      if (currentMode === PaintingController.MODES.ERASE) {
+        return CATMAID.WritableStack.parseLabelValue(0, dtype);
+      }
+      return CATMAID.WritableStack.parseLabelValue(this.getActiveLabel(), dtype);
+    };
+
+    this.getPaintOptions = function() {
+      return {
+        overwrite: currentMode === PaintingController.MODES.ERASE ||
+            PaintingController.Settings.session.overwrite,
+      };
+    };
+
+    /**
+     * The color of a label value in the active writable stack.
+     */
+    this.getLabelColor = function(value) {
+      let label = this.getLabels().find(l => l.value === String(value));
+      if (label) return label.color;
+      let dtype = this.getDtype();
+      return CATMAID.WritableStack.hashColor(CATMAID.WritableStack.parseLabelValue(value, dtype));
+    };
+
+    this.getCursorColor = function() {
+      if (currentMode === PaintingController.MODES.ERASE) {
+        return '#ffffff';
+      }
+      return this.getLabelColor(this.getActiveLabel());
+    };
+
+    /**
+     * Replaces any existing display of a writable stack with the one passed in.
+     */
+    this.activateWritableStack = function(writableStackId) {
+      if (activeWritableStackId === writableStackId) {
+        return Promise.resolve();
+      }
+
+      // Writable stacks can also be created elsewhere, e.g. in another tab.
+      let load = (writableStackId === null || writableStacks.has(writableStackId)) ?
+          Promise.resolve() :
+          CATMAID.WritableStack.get(project.id, writableStackId)
+            .then(writableStack => {
+              if (!CATMAID.WritableStack.isOwner(writableStack)) {
+                throw new CATMAID.Warning('Only your own painting layers can be painted into');
+              }
+              if (!activeStackViewer || writableStack.stack_id !== activeStackViewer.primaryStack.id) {
+                throw new CATMAID.Warning('This painting layer belongs to another stack');
+              }
+              writableStacks.set(writableStack.id, writableStack);
+            });
+
+      return load
+        .then(() => this.closeEditor())
+        .then(() => {
+          activeWritableStackId = writableStackId;
+          this.refreshPaintingLayer();
+          this.trigger(PaintingController.EVENT_CHANGED);
+        });
+    };
+
+    /**
+     * Save open changes and stop editing the active writable stack.
+     */
+    this.closeEditor = function() {
+      if (!editor) return Promise.resolve();
+      let oldEditor = editor;
+      editor = null;
+      // Keep reporting the save state until the last changes are saved.
+      return oldEditor.destroy()
+        .catch(CATMAID.handleError)
+        .finally(() => oldEditor.off(CATMAID.WritableStackEditor.EVENT_STATE_CHANGED,
+            updateSaveState));
+    };
+
+    /**
+     * Add a new writable stack to the current primary stack.
+     */
+    this.addWritableStack = function() {
+      if (!activeStackViewer) {
+        CATMAID.warn('Please open a stack first');
+        return;
+      }
+      const stack = activeStackViewer.primaryStack;
+      const dialog = new CATMAID.OptionsDialog("New painting layer");
+      dialog.appendMessage(`Create a new painting layer for stack "${stack.title}". ` +
+          "Painted labels are stored in an N5 dataset on the server, with the " +
+          "dimensions and scale levels of the stack.");
+      const nameField = dialog.appendField('Name', 'new-writable-stack-name',
+          `Painting layer #${writableStacks.size + 1}`, true);
+      const dtypeSelect = dialog.appendChoice('Label data type', 'new-writable-stack-dtype',
+          ['uint32 (labels up to 4294967295)', 'uint64 (labels up to 18446744073709551615)', 'uint16', 'uint8'],
+          ['uint32', 'uint64', 'uint16', 'uint8'], PaintingController.Settings.session.default_dtype);
+      const blockSizeField = dialog.appendField('Block size (x, y, z)', 'new-writable-stack-block-size',
+          PaintingController.Settings.session.default_block_size.join(', '), true);
+      dialog.onOK = () => {
+        let blockSize = blockSizeField.value.split(',').map(v => parseInt(v.trim(), 10));
+        if (blockSize.length !== 3 || blockSize.some(v => Number.isNaN(v) || v < 1)) {
+          CATMAID.warn('The block size needs three positive numbers');
+          return;
+        }
+        CATMAID.WritableStack.create(project.id, stack.id, nameField.value, {
+            dtype: dtypeSelect.value,
+            block_size: blockSize,
+          })
+          .then(writableStack => {
+            writableStacks.set(writableStack.id, writableStack);
+            return this.activateWritableStack(writableStack.id);
+          })
+          .then(() => {
+            if (currentMode === PaintingController.MODES.MOVE) {
+              this.setInteractionMode(PaintingController.MODES.PAINT);
+            }
+            CATMAID.msg('Success', 'Created new painting layer');
+          })
+          .catch(CATMAID.handleError);
+      };
+
+      dialog.show(500, 'auto');
+    };
+
+    /**
+     * Edit the labels of the active writable stack: their value, name and
+     * color.
+     */
+    this.editLabels = function() {
+      let ws = this.getActiveWritableStack();
+      if (!ws) {
+        CATMAID.warn('Please select a painting layer first');
+        return;
+      }
+      let dtype = this.getDtype();
+      let maxValue = CATMAID.WritableStack.maxLabelValue(dtype);
+      let labels = this.getLabels().map(l => Object.assign({}, l));
+
+      const dialog = new CATMAID.OptionsDialog(`Labels of "${ws.name}"`);
+      dialog.appendMessage(`Label values are numbers between 1 and ${maxValue}. ` +
+          'The background (unpainted voxels) is 0.');
+      let table = document.createElement('table');
+      table.classList.add('painting-labels');
+      dialog.appendChild(table);
+
+      let render = () => {
+        while (table.lastChild) table.removeChild(table.lastChild);
+        let header = table.appendChild(document.createElement('tr'));
+        for (let title of ['Value', 'Name', 'Color', '']) {
+          header.appendChild(document.createElement('th')).appendChild(document.createTextNode(title));
+        }
+        labels.forEach((label, i) => {
+          let row = table.appendChild(document.createElement('tr'));
+          let valueInput = document.createElement('input');
+          valueInput.size = 12;
+          valueInput.value = label.value;
+          valueInput.onchange = () => label.value = valueInput.value.trim();
+          row.appendChild(document.createElement('td')).appendChild(valueInput);
+          let nameInput = document.createElement('input');
+          nameInput.value = label.name;
+          nameInput.onchange = () => label.name = nameInput.value;
+          row.appendChild(document.createElement('td')).appendChild(nameInput);
+          let colorInput = document.createElement('input');
+          colorInput.type = 'color';
+          colorInput.value = label.color;
+          colorInput.onchange = () => label.color = colorInput.value;
+          row.appendChild(document.createElement('td')).appendChild(colorInput);
+          let remove = document.createElement('button');
+          remove.appendChild(document.createTextNode('Remove'));
+          remove.onclick = () => {
+            labels.splice(i, 1);
+            render();
+          };
+          row.appendChild(document.createElement('td')).appendChild(remove);
+        });
+      };
+      render();
+
+      let add = document.createElement('button');
+      add.appendChild(document.createTextNode('Add label'));
+      add.onclick = () => {
+        let used = new Set(labels.map(l => String(l.value)));
+        let value = 1;
+        while (used.has(String(value))) ++value;
+        labels.push({
+          value: String(value),
+          name: `Label ${value}`,
+          color: CATMAID.WritableStack.hashColor(
+              CATMAID.WritableStack.parseLabelValue(value, dtype)),
+        });
+        render();
+      };
+      dialog.appendChild(add);
+
+      dialog.onOK = () => {
+        CATMAID.WritableStack.update(project.id, ws.id, {labels})
+          .then(updated => {
+            writableStacks.set(updated.id, updated);
+            this.trigger(PaintingController.EVENT_CHANGED);
+            if (activeDataLayer) {
+              activeDataLayer.setLabels(updated.metadata.labels);
+            }
+          })
+          .catch(CATMAID.handleError);
+      };
+      dialog.show(500, 'auto');
+    };
+
+    /**
+     * Add the painting data layer and the painting layer to the active stack
+     * viewer for the active writable stack.
+     */
+    this.refreshPaintingLayer = function() {
+      if (!activeStackViewer) return;
+      removePaintingLayer(activeStackViewer);
+      activeDataLayer = null;
+      if (addedDataLayerId !== null && addedDataLayerId !== activeWritableStackId) {
+        CATMAID.PaintingDataLayer.hide(activeStackViewer, addedDataLayerId);
+        addedDataLayerId = null;
+      }
+
+      const ws = writableStacks.get(activeWritableStackId);
+      if (!ws) {
+        updateBindings();
+        return;
+      }
+
+      try {
+        if (!CATMAID.PaintingDataLayer.get(activeStackViewer, ws.id)) {
+          addedDataLayerId = ws.id;
+        }
+        activeDataLayer = CATMAID.PaintingDataLayer.show(activeStackViewer, ws);
+      } catch (error) {
+        CATMAID.handleError(error);
+        return;
+      }
+
+      let stack = activeStackViewer.primaryStack;
+      editor = new CATMAID.WritableStackEditor(project.id, ws,
+          activeDataLayer.tileSource, stack.downsample_factors);
+      editor.on(CATMAID.WritableStackEditor.EVENT_STATE_CHANGED, updateSaveState);
+
+      activePaintingLayer = new CATMAID.PaintingLayer(activeStackViewer, this, activeDataLayer);
+      activeStackViewer.addLayer(getPaintingLayerName(activeStackViewer), activePaintingLayer);
+      // The painting layer catches pointer events and has to be on top.
+      activeStackViewer.moveLayer(getPaintingLayerName(activeStackViewer), null);
+      updateBindings();
+    };
+
+    /**
+      * Display both project and stack space center coordinates in the status
+      * bar. In case no active stack is available, only project coordinates are
+      * visible.
+      */
+    var updateStatusBar = function(e) {
+      CATMAID.statusBar.replaceLast("Project: " +
+          project.coordinates.x.toFixed(3) + ", " +
+          project.coordinates.y.toFixed(3) + ", " +
+          project.coordinates.z.toFixed(3) +
+          (activeStackViewer ? (" Stack: " +
+            activeStackViewer.x.toFixed(3) + ", " +
+            activeStackViewer.y.toFixed(3) + ", " +
+            activeStackViewer.z.toFixed(3)) : ''));
+      return true;
+    };
+
+    /**
+     * Remove the pointer bindings of the given stack viewer.
+     */
+    this.inactivateBindings = function(stackViewer) {
+      var handlers = bindings.get(stackViewer);
+      if (!handlers) return;
+      for (var fn in handlers.handlers) {
+        handlers.view.removeEventListener(fn, handlers.handlers[fn]);
+      }
+      bindings.delete(stackViewer);
+    };
+
+    function removePaintingLayer(stackViewer) {
+      var layerName = getPaintingLayerName(stackViewer);
+      if (stackViewer.getLayer(layerName)) {
+        stackViewer.removeLayer(layerName);
+      }
+      activePaintingLayer = null;
+    }
+
+    /**
+     * Let the painting layer catch pointer events of the active stack viewer
+     * if a writable stack is active, otherwise let the tool restore its own
+     * bindings.
+     */
+    var updateBindings = () => {
+      if (!activeStackViewer) return;
+      this.inactivateBindings(activeStackViewer);
+      if (activePaintingLayer) {
+        navigator.setMouseCatcher(activePaintingLayer.view);
+        // The navigator adds its handlers to the mouse catcher, the painting
+        // layer replaces its pointerdown handler.
+        navigator.register(activeStackViewer, buttonName);
+        createPointerBindings(activeStackViewer, activePaintingLayer);
+      } else {
+        resetBindings(activeStackViewer);
+      }
+    };
+
+    var queuePaint = function(fn) {
+      paintQueue = paintQueue.then(fn).catch(CATMAID.handleError);
+      return paintQueue;
+    };
+
+    /**
+     * Resolves once all painting so far is applied (not necessarily saved).
+     */
+    this.whenPainted = function() {
+      return paintQueue;
+    };
+
+    /**
+      * Create pointer bindings for the painting layer's view.
+      */
+    var createPointerBindings = (stackViewer, layer) => {
+      var proto_onpointerdown = navigator._onpointerdown;
+      var view = layer.view;
+      view.removeEventListener('pointerdown', proto_onpointerdown);
+
+      var lastPosition = null;
+      var viewPosition = function(e) {
+        let bounds = view.getBoundingClientRect();
+        return [e.clientX - bounds.left, e.clientY - bounds.top];
+      };
+
+      var handlers = {
+        pointerdown: e => {
+          // Painting prevents the default action, so the focus has to be taken
+          // away from e.g. the brush size field explicitly. Otherwise, it would
+          // receive keys like + and - (zoom).
+          CATMAID.ui.catchFocus();
+          var mouseButton = CATMAID.ui.getMouseButton(e);
+          if (mouseButton === 1 && this.isPainting()) {
+            let [x, y] = viewPosition(e);
+            if (e.ctrlKey) {
+              // Pick the label under the cursor.
+              let voxel = layer.voxelAt(x, y);
+              queuePaint(() => layer.labelAtVoxel(voxel).then(value => {
+                if (value === undefined) return;
+                if (value == 0) {
+                  CATMAID.status('No label at this location');
+                  return;
+                }
+                this.setActiveLabel(value);
+                if (currentMode === PaintingController.MODES.ERASE) {
+                  this.setInteractionMode(PaintingController.MODES.PAINT);
+                }
+              }));
+            } else if (this.getBrush().type === CATMAID.PaintingLayer.BRUSH_FILL) {
+              let fill = layer.fillArea(x, y);
+              queuePaint(() => layer.fill(fill));
+            } else {
+              isDrawing = true;
+              lastPosition = [x, y];
+              view.setPointerCapture(e.pointerId);
+              let stroke = layer.strokeVoxels(x, y, x, y);
+              queuePaint(() => layer.paintVoxels(stroke));
+            }
+            e.preventDefault();
+            return;
+          }
+
+          // Other buttons pan the view, and so does the left button in
+          // navigation mode.
+          proto_onpointerdown(e);
+          CATMAID.ui.registerEvent("onpointermove", updateStatusBar);
+          CATMAID.ui.registerEvent("onpointerup",
+            function onpointerup (e) {
+              CATMAID.ui.removeEvent("onpointermove", updateStatusBar);
+              CATMAID.ui.removeEvent("onpointerup", onpointerup);
+            });
+        },
+        pointermove: e => {
+          let [x, y] = viewPosition(e);
+          layer.setCursor(x, y);
+          if (isDrawing && lastPosition) {
+            let [x0, y0] = lastPosition;
+            lastPosition = [x, y];
+            // Voxels are computed right away, the view might change before
+            // queued painting runs.
+            let stroke = layer.strokeVoxels(x0, y0, x, y);
+            queuePaint(() => layer.paintVoxels(stroke));
+          }
+        },
+        pointerup: e => {
+          if (isDrawing) {
+            isDrawing = false;
+            lastPosition = null;
+            if (view.hasPointerCapture(e.pointerId)) {
+              view.releasePointerCapture(e.pointerId);
+            }
+          }
+        },
+        pointerleave: e => {
+          layer.setCursor(null);
+        },
+      };
+
+      for (var fn in handlers) {
+        view.addEventListener(fn, handlers[fn]);
+      }
+
+      bindings.set(stackViewer, {view, handlers});
+    };
+
+    /**
+     * Show the save state of a writable stack editor in the status bar. This
+     * is called in the context of the editor.
+     */
+    var updateSaveState = function(state, numUnsavedBlocks) {
+      let text, color;
+      switch (state) {
+        case CATMAID.WritableStackEditor.STATE_SAVED:
+          text = 'saved';
+          break;
+        case CATMAID.WritableStackEditor.STATE_UNSAVED:
+          text = `${numUnsavedBlocks} unsaved block(s)`;
+          break;
+        case CATMAID.WritableStackEditor.STATE_SAVING:
+          text = 'saving…';
+          break;
+        case CATMAID.WritableStackEditor.STATE_ERROR:
+          text = 'saving failed, will retry';
+          color = '#c00';
+          break;
+        case CATMAID.WritableStackEditor.STATE_CONFLICT:
+          text = 'conflict, some changes reset';
+          color = '#c00';
+          break;
+        default:
+          return;
+      }
+      CATMAID.status(`Painting layer "${this.writableStack.name}": ${text}`, color);
+    };
+
+    /**
+     * Paint in the passed in stack viewer: load the writable stacks of the
+     * current user for its primary stack and show the painting layer of the
+     * active one. If the stack viewer is the active one already, only its
+     * pointer bindings are updated.
+     *
+     * @param {StackViewer} stackViewer The stack viewer to paint in.
+     * @param {Number} writableStackId  (optional) The writable stack to
+     *                                  activate, if the stack viewer changed.
+     * @return {Promise} Resolves once the painting layer is shown.
+     */
+    this.attach = function(stackViewer, writableStackId = undefined) {
+      let stackChanged = activeStackViewer !== stackViewer;
+      if (stackChanged && activeStackViewer) {
+        this.inactivateBindings(activeStackViewer);
+        removePaintingLayer(activeStackViewer);
+      }
+      activeStackViewer = stackViewer;
+
+      if (!stackChanged && activePaintingLayer) {
+        // E.g. after a new stack layer, stack viewers register their tool
+        // again, which resets the mouse catcher.
+        updateBindings();
+        return Promise.resolve();
+      }
+
+      // Until a painting layer is shown, the tool's own bindings are used.
+      resetBindings(stackViewer);
+
+      // Get list of writable stacks of the current user for this stack
+      return CATMAID.WritableStack.list(project.id, stackViewer.primaryStack.id)
+        .then(result => {
+          writableStacks = new Map(result
+              .filter(ws => CATMAID.WritableStack.isOwner(ws))
+              .map(ws => [ws.id, ws]));
+          if (writableStackId !== undefined && writableStacks.has(writableStackId) &&
+              writableStackId !== activeWritableStackId) {
+            return this.closeEditor().then(() => {
+              activeWritableStackId = writableStackId;
+            });
+          }
+          if (!writableStacks.has(activeWritableStackId)) {
+            return this.closeEditor().then(() => {
+              activeWritableStackId = writableStacks.size > 0 ?
+                  writableStacks.keys().next().value : null;
+            });
+          }
+        })
+        .then(() => {
+          this.refreshPaintingLayer();
+          this.trigger(PaintingController.EVENT_CHANGED);
+        })
+        .catch(CATMAID.handleError);
+    };
+
+    /**
+     * Stop painting: save open changes, remove the painting layers and their
+     * pointer bindings. Shown painting data layers stay.
+     *
+     * @param {Boolean} restoreBindings Whether to let the tool restore its own
+     *                                  pointer bindings in the active stack
+     *                                  viewer.
+     * @return {Promise} Resolves once open changes are saved.
+     */
+    this.detach = function(restoreBindings = true) {
+      let saved = this.closeEditor();
+
+      project.getStackViewers().forEach(stackViewer => {
+        this.inactivateBindings(stackViewer);
+        removePaintingLayer(stackViewer);
+      });
+      bindings.clear();
+
+      if (restoreBindings && activeStackViewer) {
+        resetBindings(activeStackViewer);
+      }
+
+      // Forget the current stack viewer
+      activeStackViewer = null;
+      activeDataLayer = null;
+      addedDataLayerId = null;
+
+      return saved;
+    };
+
+    /**
+     * Stop painting and remove all event handlers.
+     */
+    this.destroy = function() {
+      let saved = this.detach(false);
+
+      CATMAID.WritableStack.off(CATMAID.WritableStack.EVENT_WRITABLE_STACK_ADDED,
+          onWritableStackAdded, this);
+      CATMAID.WritableStack.off(CATMAID.WritableStack.EVENT_WRITABLE_STACK_CHANGED,
+          onWritableStackChanged, this);
+      CATMAID.WritableStack.off(CATMAID.WritableStack.EVENT_WRITABLE_STACK_DELETED,
+          onWritableStackDeleted, this);
+
+      return saved;
+    };
+
+    var onWritableStackChanged = function(writableStack) {
+      if (writableStacks.has(writableStack.id)) {
+        writableStacks.set(writableStack.id, writableStack);
+        if (writableStack.id === activeWritableStackId && activeDataLayer) {
+          activeDataLayer.setLabels(writableStack.metadata.labels || []);
+        }
+        this.trigger(PaintingController.EVENT_CHANGED);
+      }
+    };
+
+    var onWritableStackAdded = function(writableStack) {
+      if (activeStackViewer && CATMAID.WritableStack.isOwner(writableStack) &&
+          writableStack.stack_id === activeStackViewer.primaryStack.id) {
+        writableStacks.set(writableStack.id, writableStack);
+        this.trigger(PaintingController.EVENT_CHANGED);
+      }
+    };
+
+    var onWritableStackDeleted = function(writableStackId) {
+      writableStackId = Number(writableStackId);
+      if (!writableStacks.has(writableStackId)) return;
+      writableStacks.delete(writableStackId);
+      if (activeWritableStackId === writableStackId) {
+        // The data is gone, unsaved changes can't be saved anymore.
+        editor = null;
+        activeWritableStackId = null;
+        this.refreshPaintingLayer();
+      }
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    CATMAID.WritableStack.on(CATMAID.WritableStack.EVENT_WRITABLE_STACK_ADDED,
+        onWritableStackAdded, this);
+    CATMAID.WritableStack.on(CATMAID.WritableStack.EVENT_WRITABLE_STACK_CHANGED,
+        onWritableStackChanged, this);
+    CATMAID.WritableStack.on(CATMAID.WritableStack.EVENT_WRITABLE_STACK_DELETED,
+        onWritableStackDeleted, this);
+  }
+
+  PaintingController.MODES = Object.freeze({
+    MOVE: 1,
+    PAINT: 2,
+    ERASE: 3,
+  });
+
+  PaintingController.MAX_BRUSH_SIZE = 200;
+
+  PaintingController.clampBrushSize = function(size) {
+    return Math.max(1, Math.min(PaintingController.MAX_BRUSH_SIZE, Math.round(size)));
+  };
+
+  /**
+   * Whether the passed in string is a valid default label: empty or a
+   * positive integer that fits into uint64.
+   */
+  PaintingController.isValidDefaultLabel = function(value) {
+    return value === '' || (/^[1-9][0-9]*$/.test(value) &&
+        BigInt(value) <= CATMAID.WritableStack.maxLabelValue('uint64'));
+  };
+
+  PaintingController.Settings = new CATMAID.Settings(
+      'painting-tool',
+      {
+        version: 1,
+        entries: {
+          brush_type: {
+            default: 'circle'
+          },
+          brush_size: {
+            default: 5
+          },
+          // Empty: the first predefined label of a painting layer.
+          label: {
+            default: ''
+          },
+          // Store the last used brush, size and label as defaults.
+          remember_last_used: {
+            default: true
+          },
+          overwrite: {
+            default: true
+          },
+          default_dtype: {
+            default: 'uint32'
+          },
+          default_block_size: {
+            default: [256, 256, 1]
+          },
+        },
+        migrations: {
+          0: function(settings) {
+            // The prototype's data type, value and color settings are now
+            // properties of painting layers.
+            if (settings.entries) {
+              delete settings.entries.dtype;
+              delete settings.entries.value;
+              delete settings.entries.color;
+            }
+            settings.version = 1;
+            return settings;
+          },
+        }
+      });
+
+  PaintingController.EVENT_INTERACTION_MODE_CHANGED = "painting_controller_interaction_mode_changed";
+  // Something shown in a tool bar changed: writable stacks, labels or brush.
+  PaintingController.EVENT_CHANGED = "painting_controller_changed";
+  PaintingController.EVENT_BRUSH_SIZE_CHANGED = "painting_controller_brush_size_changed";
+  CATMAID.asEventSource(PaintingController.prototype);
+
+  CATMAID.PaintingController = PaintingController;
+
+})(CATMAID);

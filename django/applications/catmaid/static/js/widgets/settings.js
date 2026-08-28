@@ -2384,12 +2384,14 @@
       var ds = CATMAID.DOM.addSettingsContainer(container, "Painting tool");
       var settings = CATMAID.PaintingTool.Settings;
 
-      // Let an active painting tool use changed defaults.
+      // Let the active tool use changed defaults, if it paints.
       var updateTool = function() {
         return settings.load().then(function() {
           var tool = project ? project.getTool() : null;
-          if (tool instanceof CATMAID.PaintingTool) {
-            tool.reloadDefaults();
+          var controller = tool && CATMAID.tools.isFn(tool.getPaintingController) ?
+              tool.getPaintingController() : null;
+          if (controller) {
+            controller.reloadDefaults();
           }
         });
       };

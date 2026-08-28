@@ -62,8 +62,11 @@
             });
         CATMAID.DOM.appendButton(controls, 'New painting layer',
             'Create a new painting layer for the stack of the active stack viewer', () => {
-              let tool = this.getPaintingTool();
-              tool.then(t => t.addWritableStack()).catch(CATMAID.handleError);
+              let tool = project.getTool();
+              let paint = tool instanceof CATMAID.TracingTool ?
+                  tool.enablePainting().then(() => tool.getPaintingController()) :
+                  this.getPaintingTool();
+              paint.then(p => p.addWritableStack()).catch(CATMAID.handleError);
             });
       },
       createContent: function(content) {
@@ -142,7 +145,7 @@
                 '<a href="#" data-action="reload" title="Reload to see the latest changes">Reload</a>',
               ];
               if (row.is_owner) {
-                actions.push('<a href="#" data-action="paint" title="Paint into this layer with the painting tool">Paint</a>');
+                actions.push('<a href="#" data-action="paint" title="Paint into this layer, in the tracing tool or with the painting tool">Paint</a>');
                 actions.push('<a href="#" data-action="share" title="Share with other users, who can display it">Share</a>');
                 actions.push('<a href="#" data-action="rename">Rename</a>');
                 actions.push('<a href="#" data-action="delete">Delete</a>');
@@ -183,6 +186,19 @@
     tool = new CATMAID.PaintingTool();
     project.setTool(tool);
     return Promise.resolve(tool);
+  };
+
+  /**
+   * Paint into a writable stack: the tracing tool paints in place, other
+   * tools are replaced by the painting tool.
+   */
+  PaintingLayersWidget.prototype.paint = function(writableStackId) {
+    let tool = project.getTool();
+    if (tool instanceof CATMAID.TracingTool) {
+      return tool.enablePainting(writableStackId);
+    }
+    return this.getPaintingTool()
+      .then(tool => tool.activateWritableStack(writableStackId));
   };
 
   /**
@@ -229,8 +245,7 @@
           if (project.focusedStackViewer && !stackViewers.includes(project.focusedStackViewer)) {
             stackViewers[0].getWindow().focus();
           }
-          this.getPaintingTool()
-            .then(tool => tool.activateWritableStack(writableStack.id))
+          this.paint(writableStack.id)
             .catch(CATMAID.handleError);
           break;
         case 'share':

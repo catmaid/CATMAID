@@ -2057,6 +2057,8 @@ canvas.paintinglayer {
   position: absolute;
   top: 0;
   left: 0;
+  /* Like tracing layers, so that it can be on top of them while painting. */
+  z-index: 5;
   cursor: crosshair;
   display: block;
   width: 100%;

@@ -14,6 +14,13 @@
     var activeStackViewer = null;
     // Map stacks to their mouse handlers
     var bindings = new Map();
+    // The mouse catcher of the active tracing layer. While painting, the
+    // navigator uses the painting layer instead.
+    var tracingMouseCatcher = null;
+    // Paints into painting layers, created on first use.
+    var paintingController = null;
+    // Whether left clicks and painting key shortcuts paint.
+    var paintingEnabled = false;
     // Update caches every 60min
     this.autoCacheUpdateIntervalLength = 60*60*1000;
     this.autoCacheUpdateInterval = null;
@@ -118,6 +125,14 @@
           "tracingbuttons",
           "trace_", 'toolbar_item');
         $( "#toolbar_nav" ).prepend( box );
+
+        let paintButton = document.getElementById('trace_button_paint');
+        if (paintButton) {
+          paintButton.addEventListener('contextmenu', e => {
+            e.preventDefault();
+            self.showPaintingMenu(paintButton);
+          });
+        }
 
       }
     };
@@ -310,6 +325,12 @@
      * Remove the neuron name display and the tacing layer from a stack view.
      */
     function closeStackViewer(stackViewer) {
+      if (paintingController && paintingController.getStackViewer() === stackViewer) {
+        paintingEnabled = false;
+        updatePaintButton();
+        paintingController.detach(false);
+      }
+
       // Unregister the neuron name label from the neuron name service and
       // remove it.
       var label = $('#active-element' + stackViewer.getId());
@@ -348,6 +369,7 @@
 
         // Set this layer as mouse catcher in Navigator
         var view = layer.tracingOverlay.view;
+        tracingMouseCatcher = view;
         self.prototype.setMouseCatcher(view);
       }
 
@@ -365,6 +387,8 @@
       if (lengthColorButton) {
         lengthColorButton.className = CATMAID.TracingOverlay.Settings.session.color_by_length ? "button_active" : "button";
       }
+
+      updatePaintButton();
 
       if (SkeletonAnnotations.currentmode === null) {
         SkeletonAnnotations.currentmode = CATMAID.TracingOverlay.Settings.session.interaction_mode;
@@ -384,6 +408,18 @@
         // The active tracing layer however is whichever contains the active node
         // and its API.
         setActiveTracingLayer(true);
+
+        // While painting, the painting layer catches pointer events.
+        if (paintingEnabled) {
+          attachPainting()
+            .then(() => {
+              if (paintingEnabled && !paintingController.getActiveWritableStack()) {
+                CATMAID.status('No painting layer for this stack, painting is turned off');
+                return self.disablePainting();
+              }
+            })
+            .catch(CATMAID.handleError);
+        }
       }
     };
 
@@ -394,7 +430,7 @@
      */
     var inactivateBindings = function(stackViewer) {
       var handlers = bindings.get(stackViewer);
-      var c = self.prototype.mouseCatcher;
+      var c = tracingMouseCatcher || self.prototype.mouseCatcher;
       for (var fn in handlers) {
         c.removeEventListener(fn, handlers[fn]);
       }
@@ -405,7 +441,7 @@
      * given stack viewer.
      */
     var activateBindings = function(stackViewer, layer) {
-      var c = self.prototype.mouseCatcher;
+      var c = tracingMouseCatcher || self.prototype.mouseCatcher;
       // Make sure the parent navigator doesn't handle clicks.
       var view = layer.tracingOverlay.view;
       var proto_onpointerdown = self.prototype._onpointerdown;
@@ -439,6 +475,12 @@
      * project.
      */
     this.destroy = function() {
+      if (paintingController) {
+        paintingController.destroy();
+        paintingController = null;
+        paintingEnabled = false;
+      }
+
       project.off(CATMAID.Project.EVENT_STACKVIEW_ADDED, prepareAndUpdateStackViewer, this);
       project.off(CATMAID.Project.EVENT_STACKVIEW_CLOSED, closeStackViewer, this);
       SkeletonAnnotations.off(SkeletonAnnotations.EVENT_ACTIVE_NODE_CHANGED,
@@ -468,6 +510,240 @@
         window.clearInterval(this.autoCacheUpdateInterval);
         this.autoCacheUpdateInterval = null;
       }
+    };
+
+    /**
+     * Return the painting controller, optionally create it if there is none
+     * yet.
+     */
+    this.getPaintingController = function(create = false) {
+      if (!paintingController && create) {
+        paintingController = new CATMAID.PaintingController({
+          navigator: self.prototype,
+          buttonName: "edit_button_trace",
+          mode: CATMAID.PaintingController.MODES.PAINT,
+          resetBindings: stackViewer => {
+            // Let the tracing layer catch pointer events again.
+            if (tracingMouseCatcher) {
+              self.prototype.setMouseCatcher(tracingMouseCatcher);
+            }
+            self.prototype.register(stackViewer, "edit_button_trace");
+            setActiveTracingLayer(true);
+          },
+        });
+      }
+      return paintingController;
+    };
+
+    this.isPaintingEnabled = function() {
+      return paintingEnabled;
+    };
+
+    var updatePaintButton = function() {
+      let button = document.getElementById('trace_button_paint');
+      if (button) {
+        button.className = paintingEnabled ? 'button_active' : 'button';
+      }
+    };
+
+    var attachPainting = function(writableStackId = undefined) {
+      return paintingController.attach(activeStackViewer, writableStackId)
+        .then(() => {
+          if (writableStackId !== undefined) {
+            return paintingController.activateWritableStack(writableStackId);
+          }
+        });
+    };
+
+    /**
+     * Paint into a painting layer of the active stack viewer: left clicks and
+     * the painting key shortcuts paint until painting is turned off again.
+     *
+     * @param {Number} writableStackId (optional) The painting layer to paint
+     *                                 into, by default the last used one.
+     * @return {Promise} Resolves once the painting layer is shown.
+     */
+    this.enablePainting = function(writableStackId = undefined) {
+      if (!CATMAID.userprofile.show_painting_tool) {
+        return Promise.reject(new CATMAID.Warning('The painting tool is disabled in your ' +
+            'user profile, please ask an administrator to enable it'));
+      }
+      if (!activeStackViewer) {
+        return Promise.reject(new CATMAID.Warning('Please open a stack first'));
+      }
+      let controller = this.getPaintingController(true);
+      if (!controller.isPainting()) {
+        controller.setInteractionMode(CATMAID.PaintingController.MODES.PAINT);
+      }
+      paintingEnabled = true;
+      updatePaintButton();
+      return attachPainting(writableStackId);
+    };
+
+    /**
+     * Stop painting: save open changes and let the tracing layer catch pointer
+     * events again. The painting layer's data stays visible.
+     */
+    this.disablePainting = function() {
+      if (!paintingEnabled) {
+        return Promise.resolve();
+      }
+      paintingEnabled = false;
+      updatePaintButton();
+      return paintingController.detach();
+    };
+
+    /**
+     * Show a menu below a tool bar button, or hide it if it is shown already.
+     * It is also hidden if the pointer leaves it.
+     */
+    var toggleButtonMenu = function(button, menu) {
+      // Clear children after button data
+      let nRemovedVisible = 0;
+      while (button.children.length > 1) {
+        let menuWrapper = button.lastChild;
+        button.removeChild(menuWrapper);
+        let visible = menuWrapper.children[0].style.display !== 'none';
+        if (visible) {
+          ++nRemovedVisible;
+        }
+      }
+
+      // Only show the menu if it was just removed
+      if (nRemovedVisible === 0) {
+        let menuWrapper = document.createElement('div');
+        menuWrapper.classList.add('menu_item');
+        let pulldown = menuWrapper.appendChild(document.createElement('div'));
+        pulldown.classList.add('pulldown');
+        pulldown.appendChild(menu.getView());
+        pulldown.style.display = 'block';
+        button.appendChild(menuWrapper);
+
+        // Remove menu on pointer leave
+        menuWrapper.onpointerout = e => {
+          pulldown.style.display = 'none';
+        };
+        menuWrapper.onpointerover = e => {
+          pulldown.style.display = 'block';
+        };
+
+        menuWrapper.onclick = e => {
+          e.stopPropagation();
+        };
+      }
+    };
+
+    /**
+     * Show the context menu of the paint button: painting layer, label, brush
+     * type, brush size and erase mode.
+     */
+    this.showPaintingMenu = function(button) {
+      let controller = this.getPaintingController(true);
+      let layers;
+      if (paintingEnabled) {
+        layers = Promise.resolve(controller.getWritableStacks());
+      } else if (activeStackViewer) {
+        layers = CATMAID.WritableStack.list(project.id, activeStackViewer.primaryStack.id)
+          .then(result => result.filter(ws => CATMAID.WritableStack.isOwner(ws)));
+      } else {
+        layers = Promise.resolve([]);
+      }
+
+      // Choosing an entry hides the menu.
+      let choose = fn => () => {
+        while (button.children.length > 1) {
+          button.removeChild(button.lastChild);
+        }
+        fn();
+      };
+
+      return layers
+        .then(writableStacks => {
+          let activeId = paintingEnabled ? controller.getActiveWritableStackId() : null;
+          let items = [{
+            title: 'Layer',
+            submenu: writableStacks.map(ws => ({
+              title: ws.name,
+              active: ws.id === activeId,
+              action: choose(() => this.enablePainting(ws.id).catch(CATMAID.handleError)),
+            })).concat([{
+              title: 'New painting layer…',
+              action: choose(() => this.enablePainting()
+                .then(() => controller.addWritableStack())
+                .catch(CATMAID.handleError)),
+            }]),
+          }];
+
+          let ws = paintingEnabled ? controller.getActiveWritableStack() : null;
+          if (ws) {
+            let activeLabel = controller.getActiveLabel();
+            let labels = controller.getLabels();
+            let labelItems = labels.map(l => ({
+              title: `${l.name} (${l.value})`,
+              active: l.value === activeLabel,
+              action: choose(() => controller.setActiveLabel(l.value)),
+            }));
+            if (!labels.some(l => l.value === activeLabel)) {
+              labelItems.push({
+                title: `Label ${activeLabel}`,
+                active: true,
+                action: choose(() => {}),
+              });
+            }
+            if (CATMAID.WritableStack.isOwner(ws)) {
+              labelItems.push({
+                title: 'Edit labels…',
+                action: choose(() => controller.editLabels()),
+              });
+            }
+            items.push({
+              title: 'Label',
+              submenu: labelItems,
+            });
+          }
+
+          let brush = controller.getBrush();
+          items.push({
+            title: 'Brush type',
+            submenu: [
+              ['Circle', CATMAID.PaintingLayer.BRUSH_CIRCLE],
+              ['Square', CATMAID.PaintingLayer.BRUSH_SQUARE],
+              ['Fill', CATMAID.PaintingLayer.BRUSH_FILL],
+            ].map(([title, type]) => ({
+              title: title,
+              active: brush.type === type,
+              action: choose(() => controller.setBrushType(type)),
+            })),
+          });
+
+          let sizes = TracingTool.PAINTING_BRUSH_SIZES;
+          if (!sizes.includes(brush.size)) {
+            sizes = sizes.concat([brush.size]).sort((a, b) => a - b);
+          }
+          items.push({
+            title: 'Brush size',
+            submenu: sizes.map(size => ({
+              title: String(size),
+              active: size === brush.size,
+              action: choose(() => controller.setBrushSize(size)),
+            })),
+          });
+
+          if (paintingEnabled) {
+            let erasing = controller.getInteractionMode() === CATMAID.PaintingController.MODES.ERASE;
+            items.push({
+              title: 'Erase',
+              active: erasing,
+              action: choose(() => controller.setInteractionMode(erasing ?
+                  CATMAID.PaintingController.MODES.PAINT : CATMAID.PaintingController.MODES.ERASE)),
+            });
+          }
+
+          let menu = new Menu();
+          menu.update(items);
+          toggleButtonMenu(button, menu);
+        })
+        .catch(CATMAID.handleError);
     };
 
     /**
@@ -1216,48 +1492,41 @@
       }
     }));
 
+    if (CATMAID.userprofile && CATMAID.userprofile.show_painting_tool) {
+      this.addAction(new CATMAID.Action({
+        helpText: "Paint into a painting layer (right click: layer, label and brush). " +
+            "While painting, <kbd>P</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>[</kbd> " +
+            "and <kbd>]</kbd> are painting shortcuts.",
+        buttonName: "paint",
+        buttonID: "trace_button_paint",
+        iconURL: CATMAID.makeStaticURL('images/paint.svg'),
+        run: function(e) {
+          if (paintingEnabled) {
+            self.disablePainting().catch(CATMAID.handleError);
+          } else {
+            self.enablePainting()
+              .then(() => {
+                // Without painting layers, offer to create one.
+                if (paintingEnabled && !paintingController.getActiveWritableStack()) {
+                  paintingController.addWritableStack();
+                }
+              })
+              .catch(CATMAID.handleError);
+          }
+          return true;
+        }
+      }));
+    }
+
     this.addAction(new CATMAID.Action({
       helpText: "More tools",
       buttonName: "moretools",
       buttonID: "trace_button_moretools",
       run: function(e) {
-        // Clear children after button data
-        let nRemovedVisible = 0;
         let parentNode = e.target.id === 'trace_button_moretools' ? e.target : e.target.parentNode;
         if (parentNode) {
-          while (parentNode.children.length > 1) {
-            let menuWrapper = parentNode.lastChild;
-            parentNode.removeChild(menuWrapper);
-            let visible = menuWrapper.children[0].style.display !== 'none';
-            if (visible) {
-              ++nRemovedVisible;
-            }
-          }
+          toggleButtonMenu(parentNode, self.moreToolsMenu);
         }
-
-        // Only show the menu if it was just removed
-        if (nRemovedVisible === 0) {
-          let menuWrapper = document.createElement('div');
-          menuWrapper.classList.add('menu_item');
-          let pulldown = menuWrapper.appendChild(document.createElement('div'));
-          pulldown.classList.add('pulldown');
-          pulldown.appendChild(self.moreToolsMenu.getView());
-          pulldown.style.display = 'block';
-          parentNode.appendChild(menuWrapper);
-
-          // Remove menu on pointer leave
-          menuWrapper.onpointerout = e => {
-            pulldown.style.display = 'none';
-          };
-          menuWrapper.onpointerover = e => {
-            pulldown.style.display = 'block';
-          };
-
-          menuWrapper.onclick = e => {
-            e.stopPropagation();
-          };
-        }
-
         return true;
       }
     }));
@@ -1887,6 +2156,10 @@
      * code, or false otherwise.
      */
     this.handleKeyPress = function(e) {
+      // While painting, painting key shortcuts take precedence.
+      if (paintingEnabled && paintingController.handleKeyPress(e)) {
+        return true;
+      }
       var result = false;
       var keyAction = CATMAID.UI.getMappedKeyAction(keyToAction, e);
       if (keyAction) {
@@ -2486,6 +2759,11 @@
       }
     }
   };
+
+  /**
+   * Brush sizes offered in the context menu of the paint button.
+   */
+  TracingTool.PAINTING_BRUSH_SIZES = [1, 2, 3, 5, 8, 12, 20, 30, 50, 100];
 
   /**
    * Return a list of all tracing layers, optionally excluding the active one.

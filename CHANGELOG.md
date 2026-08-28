@@ -122,6 +122,13 @@ Painting tool:
   shared with other users (who can display, but not change them), renamed and
   deleted.
 
+- The Tracing Tool can paint as well: a brush button after the distance
+  measurement button turns painting on and off. While it is on, the left mouse
+  button paints and `P`, `E`, `N`, `[` and `]` are painting shortcuts. A right
+  click on the button opens a menu for the painting layer, label, brush type and
+  size and erase mode. "Paint" in the Painting layers widget paints in the
+  Tracing Tool if it is active.
+
 Selection widget:
 
 - Skeletons in the table can be gone through one by one, e.g. to proofread a

@@ -187,7 +187,7 @@
           currentBrush.type, event => this.setBrushType(event.target.value)));
 
         let sizeField = CATMAID.DOM.createNumericField('paint-brush-size', 'Size',
-            'Brush diameter in voxels of the shown scale level ([ and ] change it)',
+            'Brush diameter in voxels of the shown scale level ([ and ] change it by 10)',
             currentBrush.size, undefined, event => this.setBrushSize(Number(event.target.value)),
             4, undefined, false, 1, 1, PaintingTool.MAX_BRUSH_SIZE);
         p.appendChild(sizeField);

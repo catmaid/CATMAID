@@ -634,10 +634,20 @@
     };
 
     /**
-     * Show the context menu of the paint button: painting layer, label, brush
-     * type, brush size and erase mode.
+     * Hide the menu of a tool bar button, if it is shown.
      */
-    this.showPaintingMenu = function(button) {
+    var hideButtonMenu = function(button) {
+      while (button.children.length > 1) {
+        button.removeChild(button.lastChild);
+      }
+    };
+
+    /**
+     * Show the context menu of the paint button: painting layer, label, brush
+     * type, brush size and erase mode. If it is shown already, it is hidden,
+     * unless <show> is true.
+     */
+    this.showPaintingMenu = function(button, show = false) {
       let controller = this.getPaintingController(true);
       let layers;
       if (paintingEnabled) {
@@ -651,9 +661,7 @@
 
       // Choosing an entry hides the menu.
       let choose = fn => () => {
-        while (button.children.length > 1) {
-          button.removeChild(button.lastChild);
-        }
+        hideButtonMenu(button);
         fn();
       };
 
@@ -678,8 +686,10 @@
           if (ws) {
             let activeLabel = controller.getActiveLabel();
             let labels = controller.getLabels();
-            let labelItems = labels.map(l => ({
+            let labelItems = labels.map((l, i) => ({
               title: `${l.name} (${l.value})`,
+              // The first eight labels can be selected with keys 1-8.
+              note: i < 8 ? String(i + 1) : '',
               active: l.value === activeLabel,
               action: choose(() => controller.setActiveLabel(l.value)),
             }));
@@ -741,6 +751,9 @@
 
           let menu = new Menu();
           menu.update(items);
+          if (show) {
+            hideButtonMenu(button);
+          }
           toggleButtonMenu(button, menu);
         })
         .catch(CATMAID.handleError);
@@ -1494,22 +1507,27 @@
 
     if (CATMAID.userprofile && CATMAID.userprofile.show_painting_tool) {
       this.addAction(new CATMAID.Action({
-        helpText: "Paint into a painting layer (right click: layer, label and brush). " +
-            "While painting, <kbd>P</kbd>, <kbd>E</kbd>, <kbd>N</kbd>, <kbd>[</kbd> " +
-            "and <kbd>]</kbd> are painting shortcuts.",
+        helpText: "Paint into a painting layer (left click: on/off and menu, right " +
+            "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>N</kbd>, " +
+            "<kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
         buttonName: "paint",
         buttonID: "trace_button_paint",
-        iconURL: CATMAID.makeStaticURL('images/paint.svg'),
         run: function(e) {
+          let button = document.getElementById('trace_button_paint');
           if (paintingEnabled) {
+            hideButtonMenu(button);
             self.disablePainting().catch(CATMAID.handleError);
           } else {
             self.enablePainting()
               .then(() => {
-                // Without painting layers, offer to create one.
-                if (paintingEnabled && !paintingController.getActiveWritableStack()) {
-                  paintingController.addWritableStack();
+                if (!paintingEnabled) {
+                  return;
                 }
+                if (paintingController.getActiveWritableStack()) {
+                  return self.showPaintingMenu(button, true);
+                }
+                // Without painting layers, offer to create one.
+                paintingController.addWritableStack();
               })
               .catch(CATMAID.handleError);
           }
@@ -2763,7 +2781,7 @@
   /**
    * Brush sizes offered in the context menu of the paint button.
    */
-  TracingTool.PAINTING_BRUSH_SIZES = [1, 2, 3, 5, 8, 12, 20, 30, 50, 100];
+  TracingTool.PAINTING_BRUSH_SIZES = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
   /**
    * Return a list of all tracing layers, optionally excluding the active one.

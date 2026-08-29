@@ -23,6 +23,20 @@ QUnit.test('Writable stack label helpers', function(assert) {
   assert.strictEqual(WS.maxLabelValue('uint64'), BigInt('18446744073709551615'), 'max uint64 label');
 });
 
+QUnit.test('Painting brush sizes', function(assert) {
+  let PC = CATMAID.PaintingController;
+  assert.strictEqual(PC.clampBrushSize(0), 1, 'at least 1');
+  assert.strictEqual(PC.clampBrushSize(12.4), 12, 'rounded');
+  assert.strictEqual(PC.clampBrushSize(999), PC.MAX_BRUSH_SIZE, 'at most the maximum');
+  assert.strictEqual(PC.MAX_BRUSH_SIZE, 400, 'maximum of 400');
+
+  let next = (size, direction) => PC.clampBrushSize(PC.nextBrushSize(size, direction));
+  assert.deepEqual([1, 5, 10, 15, 395, 400].map(s => next(s, 1)), [10, 10, 20, 20, 400, 400],
+      'larger: next multiple of 10, up to the maximum');
+  assert.deepEqual([400, 20, 15, 10, 5, 1].map(s => next(s, -1)), [390, 10, 10, 1, 1, 1],
+      'smaller: previous multiple of 10, at least 1');
+});
+
 QUnit.test('Painting brush voxels', function(assert) {
   let voxels = (x, y, size, type) => Array.from(
       CATMAID.PaintingLayer.brushVoxels(x, y, 0, size, type, new Map()).values());

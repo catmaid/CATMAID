@@ -85,7 +85,7 @@
 
     actions.push(new CATMAID.Action({
       helpText: "Switch to erase mode: paint the background label",
-      keyShortcuts: { "E": [ "e" ] },
+      keyShortcuts: { "O": [ "o" ] },
       buttonName: "erase",
       buttonID: 'paint_button_erase',
       run: () => {
@@ -110,22 +110,42 @@
     }));
 
     actions.push(new CATMAID.Action({
-      helpText: "Decrease the brush size",
+      helpText: "Decrease the brush size by 10",
       keyShortcuts: { "[": [ "[" ] },
       run: e => {
-        this.setBrushSize(this.getBrush().size - 1);
+        this.setBrushSize(PaintingController.nextBrushSize(this.getBrush().size, -1));
         return true;
       }
     }));
 
     actions.push(new CATMAID.Action({
-      helpText: "Increase the brush size",
+      helpText: "Increase the brush size by 10",
       keyShortcuts: { "]": [ "]" ] },
       run: e => {
-        this.setBrushSize(this.getBrush().size + 1);
+        this.setBrushSize(PaintingController.nextBrushSize(this.getBrush().size, 1));
         return true;
       }
     }));
+
+    // Keys 1-8 select the predefined labels of the active writable stack.
+    for (let n = 1; n <= 8; ++n) {
+      actions.push(new CATMAID.Action({
+        helpText: `Paint with predefined label #${n}`,
+        keyShortcuts: { [String(n)]: [ String(n) ] },
+        run: e => {
+          let label = this.getLabels()[n - 1];
+          if (!label) {
+            CATMAID.status(`No predefined label #${n}`);
+            return true;
+          }
+          this.setActiveLabel(label.value);
+          if (currentMode === PaintingController.MODES.ERASE) {
+            this.setInteractionMode(PaintingController.MODES.PAINT);
+          }
+          return true;
+        }
+      }));
+    }
 
     const keyToAction = CATMAID.getKeyToActionMap(actions);
 
@@ -889,10 +909,22 @@
     ERASE: 3,
   });
 
-  PaintingController.MAX_BRUSH_SIZE = 200;
+  // A limit to not accidentally paint into many blocks at once.
+  PaintingController.MAX_BRUSH_SIZE = 400;
 
   PaintingController.clampBrushSize = function(size) {
     return Math.max(1, Math.min(PaintingController.MAX_BRUSH_SIZE, Math.round(size)));
+  };
+
+  /**
+   * The next brush size in steps of 10: the next larger (direction 1) or
+   * smaller (direction -1) multiple of 10, but at least 1.
+   */
+  PaintingController.nextBrushSize = function(size, direction) {
+    if (direction > 0) {
+      return (Math.floor(size / 10) + 1) * 10;
+    }
+    return Math.max(1, (Math.ceil(size / 10) - 1) * 10);
   };
 
   /**

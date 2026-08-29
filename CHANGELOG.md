@@ -94,13 +94,14 @@ Painting tool:
 - Painting layers store labels of a configurable data type: uint32 (default),
   uint64, uint16 or uint8. Each painting layer has predefined labels with names
   and colors (Labels… in the tool bar), and any other label value can be
-  entered. Ctrl+click picks the label under the cursor.
+  entered. Ctrl+click picks the label under the cursor, keys `1` to `8` select
+  the first eight predefined labels.
 
 - Brushes can be circles or squares of a configurable size (in voxels of the
-  shown scale level, `[` and `]` change it) or a fill, which replaces the
-  connected area of the clicked label in the visible part of a section. Erase
-  mode (E) paints the background. If "Overwrite" is unchecked, only unlabeled
-  voxels are painted.
+  shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
+  fill, which replaces the connected area of the clicked label in the visible
+  part of a section. Erase mode (O) paints the background. If "Overwrite" is
+  unchecked, only unlabeled voxels are painted.
 
 - The last used brush, brush size and label are stored as defaults for the
   next time the painting tool is used. The Settings widget has a new "Painting
@@ -123,10 +124,10 @@ Painting tool:
   deleted.
 
 - The Tracing Tool can paint as well: a brush button after the distance
-  measurement button turns painting on and off. While it is on, the left mouse
-  button paints and `P`, `E`, `N`, `[` and `]` are painting shortcuts. A right
-  click on the button opens a menu for the painting layer, label, brush type and
-  size and erase mode. "Paint" in the Painting layers widget paints in the
+  measurement button turns painting on and off and opens a menu for the
+  painting layer, label, brush type and size and erase mode. A right click only
+  opens the menu. While painting is on, the left mouse button paints and `P`,
+  `O`, `N`, `[`, `]` and `1` to `8` are painting shortcuts. "Paint" in the Painting layers widget paints in the
   Tracing Tool if it is active.
 
 Selection widget:

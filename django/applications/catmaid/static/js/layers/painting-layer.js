@@ -561,7 +561,10 @@
   PaintingLayer.prototype.drawCursor = function() {
     let ctx = this.context;
     ctx.clearRect(0, 0, this.view.width, this.view.height);
-    if (!this.cursor || !this.paintingTool.isPainting()) return;
+    // While painting, the brush outline is the only cursor.
+    let painting = this.paintingTool.isPainting();
+    this.view.classList.toggle('painting', painting);
+    if (!this.cursor || !painting) return;
 
     let brush = this.paintingTool.getBrush();
     let [x, y] = this.cursor;

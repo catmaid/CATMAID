@@ -2064,3 +2064,9 @@ canvas.paintinglayer {
   width: 100%;
   height: 100%;
 }
+
+/* While painting, the brush outline is drawn instead. Important, because the
+ * navigator sets the cursor of its mouse catcher. */
+canvas.paintinglayer.painting {
+  cursor: none !important;
+}

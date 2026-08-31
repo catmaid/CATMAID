@@ -151,6 +151,7 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/$', writable_stack.WritableStackDetail.as_view()),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/shares$', writable_stack.WritableStackShares.as_view()),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/blocks$', writable_stack.write_blocks),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/nearest-label$', writable_stack.nearest_label),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
 ]
 

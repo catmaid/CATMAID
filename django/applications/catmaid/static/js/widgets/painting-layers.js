@@ -156,6 +156,9 @@
           language: {
             emptyTable: 'No painting layers found. Create one with the painting tool.',
           },
+          createdRow: row => {
+            row.title = 'Double click to go to the closest painted location';
+          },
         });
 
         $(table).on('click', 'a[data-action]', function(event) {
@@ -163,6 +166,14 @@
           let row = self.datatable.row($(this).closest('tr')).data();
           if (!row) return;
           self.handleAction(this.dataset.action, row);
+        });
+
+        $(table).on('dblclick', 'tbody tr', function(event) {
+          // Double clicks on actions are handled as two clicks.
+          if ($(event.target).closest('a[data-action]').length > 0) return;
+          let row = self.datatable.row(this).data();
+          if (!row) return;
+          self.handleAction('goto', row);
         });
       },
       init: function() {
@@ -240,6 +251,17 @@
           CATMAID.PaintingDataLayer.reload(writableStack);
           CATMAID.msg('Reloaded', `Reloaded painting layer "${writableStack.name}"`);
           break;
+        case 'goto': {
+          needsStackViewer();
+          let stackViewer = stackViewers.includes(project.focusedStackViewer) ?
+              project.focusedStackViewer : stackViewers[0];
+          if (stackViewer !== project.focusedStackViewer) {
+            stackViewer.getWindow().focus();
+          }
+          this.goToNearestLabel(writableStack, stackViewer)
+            .catch(CATMAID.handleError);
+          break;
+        }
         case 'paint':
           needsStackViewer();
           if (project.focusedStackViewer && !stackViewers.includes(project.focusedStackViewer)) {
@@ -261,6 +283,19 @@
     } catch (error) {
       CATMAID.handleError(error);
     }
+  };
+
+  /**
+   * Move the stack viewer to the painted voxel of a writable stack that is
+   * closest to its current location. The writable stack is shown if it isn't
+   * yet.
+   */
+  PaintingLayersWidget.prototype.goToNearestLabel = function(writableStack, stackViewer) {
+    if (!CATMAID.PaintingDataLayer.get(stackViewer, writableStack.id)) {
+      CATMAID.PaintingDataLayer.show(stackViewer, writableStack);
+      this.redraw();
+    }
+    return CATMAID.PaintingController.goToNearestLabel(writableStack, stackViewer);
   };
 
   /**

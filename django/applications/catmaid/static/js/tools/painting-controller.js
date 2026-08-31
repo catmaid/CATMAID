@@ -928,6 +928,24 @@
   };
 
   /**
+   * Move a stack viewer to the painted voxel of a writable stack that is
+   * closest to its current location, keeping the zoom level.
+   */
+  PaintingController.goToNearestLabel = function(writableStack, stackViewer) {
+    return CATMAID.WritableStack.nearestLabel(project.id, writableStack.id,
+        stackViewer.x, stackViewer.y, stackViewer.z)
+      .then(nearest => {
+        if (!nearest.found) {
+          CATMAID.warn(`Painting layer "${writableStack.name}" has nothing painted yet`);
+          return;
+        }
+        return stackViewer.moveToPixel(nearest.z, nearest.y, nearest.x, stackViewer.s)
+          .then(() => CATMAID.status(`Painting layer "${writableStack.name}": label ` +
+              `${nearest.label} at ${nearest.x}, ${nearest.y}, ${nearest.z}`));
+      });
+  };
+
+  /**
    * Whether the passed in string is a valid default label: empty or a
    * positive integer that fits into uint64.
    */

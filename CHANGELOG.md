@@ -92,10 +92,12 @@ Graph Widget 2:
 Painting tool:
 
 - Painting layers store labels of a configurable data type: uint32 (default),
-  uint64, uint16 or uint8. Each painting layer has predefined labels with names
-  and colors (Labels… in the tool bar), and any other label value can be
+  uint64, uint16 or uint8. Each painting layer has predefined labels with
+  names and colors (Labels… in the tool bar), and any other label value can be
   entered. Ctrl+click picks the label under the cursor, keys `1` to `8` select
-  the first eight predefined labels.
+  the first eight predefined labels. The crosshair button next to the painting
+  layer in the tool bar moves the view to the closest painted location of this
+  layer.
 
 - Brushes can be circles or squares of a configurable size (in voxels of the
   shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
@@ -121,13 +123,16 @@ Painting tool:
 - The new Painting layers widget lists your painting layers and the ones others
   shared with you. Painting layers can be shown in stack viewers of their stack,
   shared with other users (who can display, but not change them), renamed and
-  deleted.
+  deleted. A double click on a painting layer moves the view to its painted
+  location closest to the current one.
 
 - The Tracing Tool can paint as well: a brush button after the distance
   measurement button turns painting on and off and opens a menu for the
-  painting layer, label, brush type and size and erase mode. A right click only
-  opens the menu. While painting is on, the left mouse button paints and `P`,
-  `O`, `N`, `[`, `]` and `1` to `8` are painting shortcuts. "Paint" in the Painting layers widget paints in the
+  painting layer, label, brush type and size and erase mode. Its entry
+  "Closest location" moves the view to the closest painted location of the
+  painting layer. A right click only opens the menu. While painting is on, the
+  left mouse button paints and `P`, `O`, `N`, `[`, `]` and `1` to `8` are
+  painting shortcuts. "Paint" in the Painting layers widget paints in the
   Tracing Tool if it is active.
 
 Selection widget:

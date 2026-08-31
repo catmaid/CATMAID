@@ -80,6 +80,16 @@
   };
 
   /**
+   * Find the labeled voxel of a writable stack closest to a location in voxel
+   * coordinates of its reference stack (scale level zero). Resolves with an
+   * object with "found" and, if found, "x", "y", "z" and "label" (a string).
+   */
+  WritableStack.nearestLabel = function(projectId, writableStackId, x, y, z) {
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/nearest-label`,
+        'GET', {x: x, y: y, z: z});
+  };
+
+  /**
    * The mirror definition to display a writable stack on its reference stack.
    * All layers that show the same writable stack share its block cache.
    */

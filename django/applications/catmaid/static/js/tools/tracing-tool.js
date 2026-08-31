@@ -684,6 +684,12 @@
 
           let ws = paintingEnabled ? controller.getActiveWritableStack() : null;
           if (ws) {
+            items.push({
+              title: 'Closest location',
+              action: choose(() => CATMAID.PaintingController.goToNearestLabel(ws,
+                  controller.getStackViewer()).catch(CATMAID.handleError)),
+            });
+
             let activeLabel = controller.getActiveLabel();
             let labels = controller.getLabels();
             let labelItems = labels.map((l, i) => ({

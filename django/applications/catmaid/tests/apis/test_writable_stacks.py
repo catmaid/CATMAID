@@ -292,3 +292,62 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         self.assertStatus(response)
         self.assertFalse(os.path.exists(root))
         self.assertFalse(WritableStack.objects.filter(id=ws['id']).exists())
+
+    def test_nearest_label(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/nearest-label'
+
+        def nearest(x, y, z):
+            response = self.client.get(url, {'x': x, 'y': y, 'z': z})
+            self.assertStatus(response)
+            return json.loads(response.content.decode('utf-8'))
+
+        # Nothing painted yet
+        self.assertEqual({'found': False}, nearest(5, 5, 1))
+
+        # Label 5 at voxel (1, 1, 0) and label 6 at voxel (18, 10, 2)
+        block_a = np.zeros((4, 4, 1), dtype=np.uint32)
+        block_a[1, 1, 0] = 5
+        block_b = np.zeros((4, 4, 1), dtype=np.uint32)
+        block_b[2, 2, 0] = 6
+        response = self.write(ws['id'], 0, [
+            ((0, 0, 0), None, block_a, (block_a != 0).astype(np.uint8)),
+            ((4, 2, 2), None, block_b, (block_b != 0).astype(np.uint8)),
+        ])
+        self.assertStatus(response)
+        etags = {tuple(b['grid_position']): b['etag'] for b in
+                 json.loads(response.content.decode('utf-8'))['blocks']
+                 if b['scale_level'] == 0}
+
+        self.assertEqual({'found': True, 'x': 1, 'y': 1, 'z': 0, 'label': '5'},
+                         nearest(0, 0, 0))
+        self.assertEqual({'found': True, 'x': 18, 'y': 10, 'z': 2, 'label': '6'},
+                         nearest(19.5, 11, 2))
+        # Distances are physical: two sections (80 nm) are farther away than
+        # 16 x 8 voxels in a section (72 nm).
+        self.assertEqual({'found': True, 'x': 1, 'y': 1, 'z': 0, 'label': '5'},
+                         nearest(17, 9, 0))
+
+        # Invalid parameters
+        response = self.client.get(url, {'x': 1, 'y': 'a'})
+        self.assertEqual(400, response.status_code)
+
+        # Erased blocks still exist, but have no labels.
+        zeros = np.zeros((4, 4, 1), dtype=np.uint32)
+        response = self.write(ws['id'], 0, [
+            ((0, 0, 0), etags[(0, 0, 0)], zeros, (block_a != 0).astype(np.uint8)),
+            ((4, 2, 2), etags[(4, 2, 2)], zeros, (block_b != 0).astype(np.uint8)),
+        ])
+        self.assertStatus(response)
+        self.assertEqual({'found': False}, nearest(0, 0, 0))
+
+        # Other users need a share.
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_browse', other, project)
+        self.fake_authentication(username='test1')
+        response = self.client.get(url, {'x': 0, 'y': 0, 'z': 0})
+        self.assertEqual(403, response.status_code)
+        WritableStackShare.objects.create(writable_stack_id=ws['id'], user=other)
+        self.assertEqual({'found': False}, nearest(0, 0, 0))

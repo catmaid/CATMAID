@@ -24,6 +24,11 @@ included in this changelog.
   The N5 container of a writable stack, for its owner and users it is shared
   with. The ETag of a block is its state identifier.
 
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/nearest-label`:
+  Find the labeled (non-background) voxel of a writable stack that is closest
+  to a location (`x`, `y`, `z` in voxels of the reference stack), e.g. to move
+  the view to painted data.
+
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).
   The neuron is by default only deleted if the skeleton was the only model of

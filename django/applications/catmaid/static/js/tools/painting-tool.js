@@ -132,6 +132,17 @@
 
       let ws = this.getActiveWritableStack();
       if (ws) {
+        let goTo = document.createElement('a');
+        goTo.href = '#';
+        goTo.title = 'Go to the painted location of this painting layer closest to the current one';
+        goTo.appendChild(document.createElement('i')).classList.add('fa', 'fa-crosshairs');
+        goTo.onclick = event => {
+          event.preventDefault();
+          CATMAID.PaintingController.goToNearestLabel(ws, controller.getStackViewer())
+            .catch(CATMAID.handleError);
+        };
+        p.appendChild(goTo);
+
         // Label selection
         let activeLabel = this.getActiveLabel();
         let labels = controller.getLabels();

@@ -299,6 +299,67 @@ class LabelVolume:
             self._blocks[key] = block
         return block
 
+    def written_blocks(self, level: int) -> np.ndarray:
+        """Grid positions (N x 3) of the blocks of a scale level that have been
+        written. All other blocks are background.
+        """
+        base = os.path.join(self.root, self.levels[level].path)
+        positions = []
+        for x_entry in os.scandir(base):
+            if not (x_entry.is_dir() and x_entry.name.isdigit()):
+                continue
+            for y_entry in os.scandir(x_entry.path):
+                if not (y_entry.is_dir() and y_entry.name.isdigit()):
+                    continue
+                for z_entry in os.scandir(y_entry.path):
+                    if z_entry.is_file() and z_entry.name.isdigit():
+                        positions.append((int(x_entry.name), int(y_entry.name),
+                                          int(z_entry.name)))
+        return np.array(positions, dtype=np.int64).reshape(-1, 3)
+
+    def nearest_labeled_voxel(self, point, resolution,
+                              level: int = 0) -> Optional[Tuple[List[int], int]]:
+        """The non-background voxel (x, y, z) of a scale level that is closest
+        to a point in voxel coordinates of this level, together with its label.
+        Distances are physical, i.e. scaled by the resolution (x, y, z) of the
+        level. Returns None if no voxel is labeled.
+        """
+        lvl = self.levels[level]
+        point = np.array(point, dtype=np.float64)
+        resolution = np.array(resolution, dtype=np.float64)
+        blocks = self.written_blocks(level)
+        if len(blocks) == 0:
+            return None
+
+        # Search blocks by their smallest possible distance to the point.
+        block_min = blocks * lvl.block_size
+        block_max = np.minimum(block_min + lvl.block_size, lvl.dims) - 1
+        offsets = (np.clip(point, block_min, block_max) - point) * resolution
+        block_distances = (offsets ** 2).sum(axis=1)
+        order = np.argsort(block_distances, kind='stable')
+
+        best = None
+        best_distance = np.inf
+        max_num_elements = int(np.prod(lvl.block_size))
+        for i in order:
+            if block_distances[i] >= best_distance:
+                break
+            data = read_locked(self.block_path(level, blocks[i]))
+            if data is None:
+                continue
+            block = decode_n5_block(data, lvl.dtype, lvl.compression, max_num_elements)
+            local = np.argwhere(block != 0)
+            if len(local) == 0:
+                # E.g. erased again
+                continue
+            coords = local + block_min[i]
+            distances = (((coords - point) * resolution) ** 2).sum(axis=1)
+            j = int(np.argmin(distances))
+            if distances[j] < best_distance:
+                best_distance = distances[j]
+                best = (coords[j].tolist(), int(block[tuple(local[j])]))
+        return best
+
     def get_voxels(self, level: int, coords: np.ndarray) -> np.ndarray:
         """Values at voxel coordinates (N x 3) within the dataset."""
         lvl = self.levels[level]
@@ -955,4 +1016,59 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     return JsonResponse({
         'n_changed_voxels': int(len(coords)),
         'blocks': list(result_blocks.values()),
+    })
+
+
+@api_view(['GET'])
+@requires_user_role([UserRole.Browse, UserRole.Annotate])
+def nearest_label(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+    """Find the labeled (non-background) voxel of a writable stack that is
+    closest to a location, e.g. to move the view to painted data. Distances
+    are physical, the resolution of the reference stack is used. Changes that
+    haven't been sent to the server yet aren't considered.
+
+    Returns the voxel ("x", "y", "z") on scale level zero and its "label" (as
+    string) with "found" being true, or only "found": false if nothing is
+    labeled.
+    ---
+    parameters:
+    - name: x
+      description: X coordinate in voxels of the reference stack (scale level zero)
+      type: number
+      paramType: query
+      required: true
+    - name: y
+      description: Y coordinate in voxels of the reference stack (scale level zero)
+      type: number
+      paramType: query
+      required: true
+    - name: z
+      description: Z coordinate in voxels of the reference stack (scale level zero)
+      type: number
+      paramType: query
+      required: true
+    """
+    writable_stack = get_readable_writable_stack(request.user, project_id,
+                                                 writable_stack_id)
+    try:
+        point = [float(request.GET[c]) for c in ('x', 'y', 'z')]
+    except (KeyError, ValueError):
+        raise ValueError('Need numeric parameters "x", "y" and "z"')
+
+    root = get_writable_stack_path(writable_stack.path)
+    dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
+    volume = LabelVolume(root, dataset)
+    stack = writable_stack.stack
+    resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
+
+    nearest = volume.nearest_labeled_voxel(point, resolution)
+    if nearest is None:
+        return JsonResponse({'found': False})
+    (x, y, z), label = nearest
+    return JsonResponse({
+        'found': True,
+        'x': x,
+        'y': y,
+        'z': z,
+        'label': str(label),
     })

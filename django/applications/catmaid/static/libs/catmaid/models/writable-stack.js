@@ -412,6 +412,11 @@
           if (changed) {
             ++entry.version;
             this.cache.blockChanged(level, ...group.position);
+          } else if (entry.version === entry.savedVersion && entry.sending === null) {
+            // Don't keep blocks without changes: they would stay pinned and
+            // wouldn't be reloaded anymore.
+            this._edits.delete(WritableStackEditor.blockKey(level, group.position));
+            this.cache.unpin(level, ...group.position);
           }
         }));
 

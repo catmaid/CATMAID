@@ -59,6 +59,9 @@
     // The brush type and size picked since the controller was created. Until
     // then, the defaults from the settings are used.
     let brush = null;
+    // Whether painting replaces other labels, null until changed. Then the
+    // setting is used.
+    let overwrite = null;
     // Painting requests run one after the other.
     let paintQueue = Promise.resolve();
 
@@ -123,6 +126,15 @@
       keyShortcuts: { "]": [ "]" ] },
       run: e => {
         this.setBrushSize(PaintingController.nextBrushSize(this.getBrush().size, 1));
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Toggle overwrite mode: paint over other labels or only unlabeled voxels",
+      keyShortcuts: { "I": [ "i" ] },
+      run: e => {
+        this.toggleOverwrite();
         return true;
       }
     }));
@@ -229,9 +241,38 @@
      */
     this.reloadDefaults = function() {
       brush = null;
+      overwrite = null;
       activeLabels.clear();
       this.trigger(PaintingController.EVENT_CHANGED);
       if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    /**
+     * Whether painting replaces other labels. If not, only unlabeled
+     * (background) voxels are painted. Erasing always overwrites.
+     */
+    this.getOverwrite = function() {
+      if (overwrite === null) {
+        overwrite = !!PaintingController.Settings.session.overwrite;
+      }
+      return overwrite;
+    };
+
+    this.setOverwrite = function(value) {
+      overwrite = !!value;
+      PaintingController.Settings.set('overwrite', overwrite, 'session')
+        .catch(CATMAID.handleError);
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    /**
+     * Turn overwrite mode on or off and show the new mode in the status bar.
+     */
+    this.toggleOverwrite = function() {
+      this.setOverwrite(!this.getOverwrite());
+      CATMAID.status(this.getOverwrite() ?
+          'Overwrite mode on: painting replaces other labels' :
+          'Overwrite mode off: only unlabeled voxels are painted');
     };
 
     this.getEditor = function() {
@@ -334,7 +375,7 @@
     this.getPaintOptions = function() {
       return {
         overwrite: currentMode === PaintingController.MODES.ERASE ||
-            PaintingController.Settings.session.overwrite,
+            this.getOverwrite(),
       };
     };
 

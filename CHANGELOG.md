@@ -103,7 +103,7 @@ Painting tool:
   shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
   fill, which replaces the connected area of the clicked label in the visible
   part of a section. Erase mode (O) paints the background. If "Overwrite" is
-  unchecked, only unlabeled voxels are painted.
+  unchecked (`I` toggles it), only unlabeled voxels are painted.
 
 - The last used brush, brush size and label are stored as defaults for the
   next time the painting tool is used. The Settings widget has a new "Painting
@@ -128,11 +128,11 @@ Painting tool:
 
 - The Tracing Tool can paint as well: a brush button after the distance
   measurement button turns painting on and off and opens a menu for the
-  painting layer, label, brush type and size and erase mode. Its entry
-  "Closest location" moves the view to the closest painted location of the
-  painting layer. A right click only opens the menu. While painting is on, the
-  left mouse button paints and `P`, `O`, `N`, `[`, `]` and `1` to `8` are
-  painting shortcuts. "Paint" in the Painting layers widget paints in the
+  painting layer, label, brush type and size, erase and overwrite mode. Its
+  entry "Closest location" moves the view to the closest painted location of
+  the painting layer. A right click only opens the menu. While painting is on,
+  the left mouse button paints and `P`, `O`, `I`, `N`, `[`, `]` and `1` to `8`
+  are painting shortcuts. "Paint" in the Painting layers widget paints in the
   Tracing Tool if it is active.
 
 Selection widget:

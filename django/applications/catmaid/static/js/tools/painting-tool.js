@@ -204,11 +204,8 @@
         p.appendChild(sizeField);
 
         CATMAID.DOM.appendCheckbox(p, 'Overwrite',
-            'If unchecked, only unlabeled (background) voxels are painted',
-            PaintingTool.Settings.session.overwrite, event => {
-              PaintingTool.Settings.set('overwrite', event.target.checked, 'session')
-                .catch(CATMAID.handleError);
-            });
+            'If unchecked, only unlabeled (background) voxels are painted (I toggles it)',
+            controller.getOverwrite(), event => controller.setOverwrite(event.target.checked));
       }
 
       buttonContainer.insertAdjacentElement('afterend', container);

@@ -749,11 +749,19 @@
             let erasing = controller.getInteractionMode() === CATMAID.PaintingController.MODES.ERASE;
             items.push({
               title: 'Erase',
+              note: 'O',
               active: erasing,
               action: choose(() => controller.setInteractionMode(erasing ?
                   CATMAID.PaintingController.MODES.PAINT : CATMAID.PaintingController.MODES.ERASE)),
             });
           }
+
+          items.push({
+            title: 'Overwrite',
+            note: 'I',
+            active: controller.getOverwrite(),
+            action: choose(() => controller.toggleOverwrite()),
+          });
 
           let menu = new Menu();
           menu.update(items);
@@ -1514,8 +1522,9 @@
     if (CATMAID.userprofile && CATMAID.userprofile.show_painting_tool) {
       this.addAction(new CATMAID.Action({
         helpText: "Paint into a painting layer (left click: on/off and menu, right " +
-            "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>N</kbd>, " +
-            "<kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
+            "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>I</kbd>, " +
+            "<kbd>N</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are " +
+            "painting shortcuts.",
         buttonName: "paint",
         buttonID: "trace_button_paint",
         run: function(e) {

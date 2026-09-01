@@ -428,13 +428,15 @@
 
     /**
      * Get the value of a voxel from the cache, undefined if the block isn't
-     * cached.
+     * cached. Blocks that don't exist yet are background.
      */
     getCachedVoxel(level, c) {
       let {blockSize} = this.levelInfo(level);
       let position = [0, 1, 2].map(d => Math.floor(c[d] / blockSize[d]));
       let block = this.cache.getCached(level, ...position);
-      if (!block) return undefined;
+      if (!block) {
+        return this.cache.has(level, ...position) ? this.zero() : undefined;
+      }
       let local = [0, 1, 2].map(d => c[d] - position[d] * blockSize[d]);
       if (local[0] >= block.shape[0] || local[1] >= block.shape[1] || local[2] >= block.shape[2]) {
         return this.zero();

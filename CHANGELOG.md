@@ -264,6 +264,9 @@ Miscellaneous:
 
 ### Bug fixes
 
+- Image block stacks (e.g. N5): blocks that don't exist, i.e. have no data, are
+  no longer requested again whenever the view is redrawn.
+
 - Clicking or dragging in a stack viewer takes the focus away from input fields
   again, e.g. the X or Z field in the tool bar. Before, the field kept the
   focus and received key presses, so that e.g. `+` and `-` didn't zoom.

@@ -143,6 +143,12 @@
         return Promise.resolve(block);
       }
 
+      // Blocks that don't exist in the source are cached as undefined, so that
+      // they aren't requested again.
+      if (this._cache.has(blockKey)) {
+        return Promise.resolve(block);
+      }
+
       if (signal && signal.aborted) {
         return Promise.reject(CATMAID.PromiseWorker.abortReason(signal));
       }

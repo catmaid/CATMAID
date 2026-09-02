@@ -90,6 +90,16 @@
   };
 
   /**
+   * Merge a label into another one in the whole writable stack: all voxels
+   * with the source label get the target label. Resolves with the number of
+   * changed voxels ("n_changed_voxels") and blocks ("n_changed_blocks").
+   */
+  WritableStack.mergeLabels = function(projectId, writableStackId, source, target) {
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/merge-labels`,
+        'POST', {source: String(source), target: String(target)});
+  };
+
+  /**
    * The mirror definition to display a writable stack on its reference stack.
    * All layers that show the same writable stack share its block cache.
    */

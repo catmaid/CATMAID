@@ -461,6 +461,41 @@ class LabelVolume:
             changed = coarse_coords[differs]
             self.set_voxels(coarse, changed, new_values[differs])
 
+    def clear_cache(self):
+        """Forget cached blocks without unwritten changes, e.g. to limit the
+        memory use.
+        """
+        for key in list(self._blocks.keys()):
+            if key not in self._dirty:
+                del self._blocks[key]
+
+    def replace_label(self, source: int, target: int,
+                      batch_size: int = 64) -> Tuple[int, List[Tuple[int, List[int]]]]:
+        """Replace a label on scale level zero with another one and update all
+        other scale levels, like painting would. Changed blocks are written
+        after each batch of scale level zero blocks. Returns the number of
+        changed scale level zero voxels and the written blocks.
+        """
+        n_changed = 0
+        written = []
+        blocks = self.written_blocks(0)
+        for start in range(0, len(blocks), batch_size):
+            for grid_position in blocks[start:start + batch_size]:
+                offset, size = self._block_region(0, grid_position)
+                block = self.block(0, grid_position)
+                source_value = np.array(source, dtype=block.dtype)
+                local = np.argwhere(block[:size[0], :size[1], :size[2]] == source_value)
+                if len(local) == 0:
+                    continue
+                coords = local + offset
+                values = np.full(len(coords), target, dtype=block.dtype)
+                self.set_voxels(0, coords, values)
+                self.propagate(0, coords, values)
+                n_changed += len(coords)
+            written.extend(self.flush())
+            self.clear_cache()
+        return n_changed, written
+
     def flush(self) -> List[Tuple[int, List[int]]]:
         """Write all changed blocks with pyn5 and return their keys."""
         written = []
@@ -533,24 +568,32 @@ def default_labels() -> List[Dict[str, Any]]:
             for n, color in enumerate(DEFAULT_LABEL_COLORS)]
 
 
+def parse_label_value(value, dtype) -> int:
+    """Parse a (non-background) label value, e.g. from a string, and check
+    that it fits into the data type.
+    """
+    max_value = np.iinfo(np.dtype(dtype)).max if dtype in SUPPORTED_DTYPES else 2**64 - 1
+    try:
+        parsed = int(str(value))
+    except ValueError:
+        raise ValueError(f'Invalid label value: {value}')
+    if parsed < 1 or parsed > max_value:
+        raise ValueError(f'Label values need to be between 1 and {max_value}')
+    return parsed
+
+
 def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
     """Labels are stored with their value as string, because uint64 values
     don't fit into JSON numbers.
     """
     if not isinstance(labels, list):
         raise ValueError('Labels have to be a list')
-    max_value = np.iinfo(np.dtype(dtype)).max if dtype in SUPPORTED_DTYPES else 2**64 - 1
     result = []
     seen = set()
     for label in labels:
         if not isinstance(label, dict):
             raise ValueError('Each label needs to be an object')
-        try:
-            value = int(str(label.get('value')))
-        except ValueError:
-            raise ValueError(f'Invalid label value: {label.get("value")}')
-        if value < 1 or value > max_value:
-            raise ValueError(f'Label values need to be between 1 and {max_value}')
+        value = parse_label_value(label.get('value'), dtype)
         if value in seen:
             raise ValueError(f'Label value {value} is used more than once')
         seen.add(value)
@@ -1071,4 +1114,58 @@ def nearest_label(request:HttpRequest, project_id, writable_stack_id) -> JsonRes
         'y': y,
         'z': z,
         'label': str(label),
+    })
+
+
+@api_view(['POST'])
+@requires_user_role(UserRole.Annotate)
+def merge_labels(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+    """Merge one label into another one in the whole writable stack: all
+    voxels with the source label get the target label, on all scale levels.
+    Only the owner can do this. Clients have to reload cached blocks
+    afterwards.
+    ---
+    parameters:
+    - name: source
+      description: The label to replace (not 0)
+      type: string
+      paramType: form
+      required: true
+    - name: target
+      description: The label that replaces it (not 0)
+      type: string
+      paramType: form
+      required: true
+    """
+    if not n5_writing_enabled:
+        raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
+
+    writable_stack = get_owned_writable_stack(request.user, project_id,
+                                              writable_stack_id)
+    dtype = writable_stack.metadata.get('dtype', DEFAULT_DTYPE)
+    source = parse_label_value(request.POST.get('source'), dtype)
+    target = parse_label_value(request.POST.get('target'), dtype)
+    if source == target:
+        raise ValueError('Source and target label need to be different')
+
+    root = get_writable_stack_path(writable_stack.path)
+    dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
+
+    with transaction.atomic():
+        # Serialize all writes into this writable stack, also across processes.
+        cursor = connection.cursor()
+        cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)',
+                       (ADVISORY_LOCK_NAMESPACE, writable_stack.id))
+
+        volume = LabelVolume(root, dataset)
+        n_changed, written = volume.replace_label(source, target)
+
+        if written:
+            writable_stack.metadata['last_update_time'] = \
+                    datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
+            writable_stack.save()
+
+    return JsonResponse({
+        'n_changed_voxels': int(n_changed),
+        'n_changed_blocks': len({(level, *position) for level, position in written}),
     })

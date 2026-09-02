@@ -409,9 +409,11 @@
 
   /**
    * The voxels of a stroke from one view position to another with the current
-   * brush of the painting tool, on the scale level that is shown.
+   * brush of the painting tool, on the scale level that is shown. The value
+   * and options of the stroke can be passed in (`settings`), otherwise the
+   * ones of the painting tool are used.
    */
-  PaintingLayer.prototype.strokeVoxels = function(x0, y0, x1, y1) {
+  PaintingLayer.prototype.strokeVoxels = function(x0, y0, x1, y1, settings = undefined) {
     let level = this.getPaintLevel();
     let brush = this.paintingTool.getBrush();
     let [ax, ay, z] = this.viewToVoxel(x0, y0, level);
@@ -431,8 +433,8 @@
       level,
       coords: Array.from(voxels.values()),
       // Use the settings of the time of the stroke, painting can be delayed.
-      value: this.paintingTool.getPaintValue(),
-      options: this.paintingTool.getPaintOptions(),
+      value: settings ? settings.value : this.paintingTool.getPaintValue(),
+      options: settings ? settings.options : this.paintingTool.getPaintOptions(),
     };
   };
 
@@ -458,22 +460,26 @@
 
   /**
    * The seed voxel and the bounds of a fill at a view position: the visible
-   * part of the current section.
+   * part of the current section. The fill value can be passed in, otherwise
+   * the one of the painting tool is used.
    */
-  PaintingLayer.prototype.fillArea = function(x, y) {
+  PaintingLayer.prototype.fillArea = function(x, y, value = undefined) {
     let level = this.getPaintLevel();
     let [px, py, z] = this.viewToVoxel(x, y, level);
     let [minX, minY] = this.viewToVoxel(0, 0, level).map(Math.floor);
     let [maxX, maxY] = this.viewToVoxel(this.view.width, this.view.height, level).map(Math.floor);
     return {level, seed: [Math.floor(px), Math.floor(py), z], min: [minX, minY],
-        max: [maxX, maxY], value: this.paintingTool.getPaintValue()};
+        max: [maxX, maxY],
+        value: value === undefined ? this.paintingTool.getPaintValue() : value};
   };
 
   /**
    * Fill the connected area (4-neighborhood) of the label at the seed of a
-   * fill area (see fillArea()) with the current label, within its bounds.
+   * fill area (see fillArea()) with the current label, within its bounds. If
+   * the fill area has a `requiredLabel`, only an area of this label is
+   * filled.
    */
-  PaintingLayer.prototype.fill = function({level, seed, min, max, value}) {
+  PaintingLayer.prototype.fill = function({level, seed, min, max, value, requiredLabel}) {
     let editor = this.paintingTool.getEditor();
     if (!editor) {
       CATMAID.warn('No painting layer selected');
@@ -492,6 +498,10 @@
       .then(() => {
         let target = editor.getCachedVoxel(level, seed);
         if (target === undefined || target === value) return 0;
+        if (requiredLabel !== undefined && target !== requiredLabel) {
+          CATMAID.status('Only areas of the active label can be erased with Alt');
+          return 0;
+        }
         let width = maxX - minX + 1;
         let visited = new Uint8Array(width * (maxY - minY + 1));
         let coords = [];

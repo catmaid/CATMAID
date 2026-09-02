@@ -94,16 +94,22 @@ Painting tool:
 - Painting layers store labels of a configurable data type: uint32 (default),
   uint64, uint16 or uint8. Each painting layer has predefined labels with
   names and colors (Labels… in the tool bar), and any other label value can be
-  entered. Ctrl+click picks the label under the cursor, keys `1` to `8` select
-  the first eight predefined labels. The crosshair button next to the painting
-  layer in the tool bar moves the view to the closest painted location of this
-  layer.
+  entered. A right click or `A` picks the label under the cursor, keys `1` to
+  `8` select the first eight predefined labels and `D` selects none. The
+  crosshair button next to the painting layer in the tool bar moves the view
+  to the closest painted location of this layer.
 
 - Brushes can be circles or squares of a configurable size (in voxels of the
   shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
   fill, which replaces the connected area of the clicked label in the visible
   part of a section. Erase mode (O) paints the background. If "Overwrite" is
   unchecked (`I` toggles it), only unlabeled voxels are painted.
+
+- In painting mode, modifier keys change what a stroke does while they are
+  held: `Ctrl` paints over other labels also if "Overwrite" is unchecked, `Alt`
+  erases only the active label and `Ctrl` + `Alt` erases any label.
+  `Shift`+click merges the active label into the clicked label in the whole
+  painting layer (after a confirmation), on all scale levels.
 
 - The last used brush, brush size and label are stored as defaults for the
   next time the painting tool is used. The Settings widget has a new "Painting
@@ -131,9 +137,9 @@ Painting tool:
   painting layer, label, brush type and size, erase and overwrite mode. Its
   entry "Closest location" moves the view to the closest painted location of
   the painting layer. A right click only opens the menu. While painting is on,
-  the left mouse button paints and `P`, `O`, `I`, `N`, `[`, `]` and `1` to `8`
-  are painting shortcuts. "Paint" in the Painting layers widget paints in the
-  Tracing Tool if it is active.
+  the left mouse button paints and `P`, `O`, `I`, `N`, `A`, `D`, `[`, `]` and
+  `1` to `8` are painting shortcuts. "Paint" in the Painting layers widget
+  paints in the Tracing Tool if it is active.
 
 Selection widget:
 

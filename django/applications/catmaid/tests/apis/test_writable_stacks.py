@@ -351,3 +351,70 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         self.assertEqual(403, response.status_code)
         WritableStackShare.objects.create(writable_stack_id=ws['id'], user=other)
         self.assertEqual({'found': False}, nearest(0, 0, 0))
+
+    def paint_voxels(self, ws, voxels, dtype='uint32'):
+        """Paint a {(x, y, z): label} dict on scale level zero."""
+        by_block = {}
+        for (x, y, z), value in voxels.items():
+            by_block.setdefault((x // 4, y // 4, z), []).append((x % 4, y % 4, value))
+        blocks = []
+        for position, values in by_block.items():
+            block = np.zeros((4, 4, 1), dtype=np.dtype(dtype))
+            mask = np.zeros((4, 4, 1), dtype=np.uint8)
+            for x, y, value in values:
+                block[x, y, 0] = value
+                mask[x, y, 0] = 1
+            blocks.append((position, None, block, mask))
+        response = self.write(ws['id'], 0, blocks, dtype)
+        self.assertStatus(response)
+
+    def test_merge_labels(self):
+        self.fake_authentication()
+        merged = self.create_writable_stack()
+        expected = self.create_writable_stack()
+        url = f'/{self.test_project_id}/writable-stacks/{merged["id"]}/merge-labels'
+
+        # Label 7 in two blocks and two sections. In the 2x2 group at (4, 4),
+        # 7 is the most frequent label before the merge and 9 afterwards.
+        voxels = {(0, 0, 0): 7, (1, 0, 0): 7, (4, 4, 0): 7, (5, 4, 0): 7,
+                  (4, 5, 0): 3, (5, 5, 0): 9, (13, 9, 2): 7, (14, 9, 2): 9}
+        self.paint_voxels(merged, voxels)
+        self.paint_voxels(expected, {c: (9 if v == 7 else v) for c, v in voxels.items()})
+        self.assertEqual(7, self.read_level(merged, 1)[2, 2, 0])
+
+        response = self.client.post(url, {'source': '7', 'target': '9'})
+        self.assertStatus(response)
+        result = json.loads(response.content.decode('utf-8'))
+        self.assertEqual(5, result['n_changed_voxels'])
+        self.assertGreater(result['n_changed_blocks'], 0)
+
+        # All scale levels are the same as if 9 had been painted directly.
+        for level in range(3):
+            np.testing.assert_array_equal(self.read_level(expected, level),
+                                          self.read_level(merged, level))
+        self.assertEqual(0, (self.read_level(merged, 0) == 7).sum())
+        self.assertEqual(9, self.read_level(merged, 1)[2, 2, 0])
+
+        # Nothing left to merge
+        response = self.client.post(url, {'source': '7', 'target': '9'})
+        self.assertStatus(response)
+        self.assertEqual(0, json.loads(response.content.decode('utf-8'))['n_changed_voxels'])
+
+        # Invalid label values
+        for params in ({'source': '0', 'target': '9'}, {'source': '9', 'target': '9'},
+                       {'source': 'a', 'target': '9'}, {'source': '7'}):
+            self.assertEqual(400, self.client.post(url, params).status_code, params)
+        small = self.create_writable_stack(dtype='uint8')
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{small["id"]}/merge-labels',
+                                    {'source': '300', 'target': '9'})
+        self.assertEqual(400, response.status_code)
+
+        # Only the owner can merge, also if the writable stack is shared.
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_browse', other, project)
+        assign_perm('can_annotate', other, project)
+        WritableStackShare.objects.create(writable_stack_id=merged['id'], user=other)
+        self.fake_authentication(username='test1')
+        response = self.client.post(url, {'source': '9', 'target': '3'})
+        self.assertEqual(403, response.status_code)

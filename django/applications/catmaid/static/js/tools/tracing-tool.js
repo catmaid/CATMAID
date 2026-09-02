@@ -692,14 +692,19 @@
 
             let activeLabel = controller.getActiveLabel();
             let labels = controller.getLabels();
-            let labelItems = labels.map((l, i) => ({
+            let labelItems = [{
+              title: '(none)',
+              note: 'D',
+              active: activeLabel === null,
+              action: choose(() => controller.setActiveLabel(null)),
+            }].concat(labels.map((l, i) => ({
               title: `${l.name} (${l.value})`,
               // The first eight labels can be selected with keys 1-8.
               note: i < 8 ? String(i + 1) : '',
               active: l.value === activeLabel,
               action: choose(() => controller.setActiveLabel(l.value)),
-            }));
-            if (!labels.some(l => l.value === activeLabel)) {
+            })));
+            if (activeLabel !== null && !labels.some(l => l.value === activeLabel)) {
               labelItems.push({
                 title: `Label ${activeLabel}`,
                 active: true,
@@ -1523,8 +1528,8 @@
       this.addAction(new CATMAID.Action({
         helpText: "Paint into a painting layer (left click: on/off and menu, right " +
             "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>I</kbd>, " +
-            "<kbd>N</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are " +
-            "painting shortcuts.",
+            "<kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and " +
+            "<kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
         buttonName: "paint",
         buttonID: "trace_button_paint",
         run: function(e) {

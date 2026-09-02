@@ -146,18 +146,22 @@
         // Label selection
         let activeLabel = this.getActiveLabel();
         let labels = controller.getLabels();
-        let labelOptions = labels.map(l => ({title: `${l.name} (${l.value})`, value: l.value}));
-        if (!labels.some(l => l.value === activeLabel)) {
+        let labelOptions = [{title: '(none)', value: ''}].concat(
+            labels.map(l => ({title: `${l.name} (${l.value})`, value: l.value})));
+        if (activeLabel !== null && !labels.some(l => l.value === activeLabel)) {
           labelOptions.push({title: `Label ${activeLabel}`, value: activeLabel});
         }
         let swatch = document.createElement('span');
         swatch.classList.add('painting-label-swatch');
-        swatch.style.backgroundColor = controller.getLabelColor(activeLabel);
+        if (activeLabel !== null) {
+          swatch.style.backgroundColor = controller.getLabelColor(activeLabel);
+        }
         swatch.title = 'Color of the active label';
         p.appendChild(swatch);
         p.appendChild(CATMAID.DOM.createSelectElement('Label', labelOptions,
-            "The label to paint with. Ctrl+click on a painted voxel selects its label.",
-            activeLabel, event => this.setActiveLabel(event.target.value)));
+            "The label to paint with. Right click or A on a painted voxel selects its label, D selects none.",
+            activeLabel === null ? '' : activeLabel,
+            event => this.setActiveLabel(event.target.value === '' ? null : event.target.value)));
 
         let labelValueInput = document.createElement('input');
         labelValueInput.size = 6;

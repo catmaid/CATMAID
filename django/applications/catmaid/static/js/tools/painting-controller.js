@@ -62,6 +62,12 @@
     // Whether painting replaces other labels, null until changed. Then the
     // setting is used.
     let overwrite = null;
+    // The paint value and options of the current stroke, see strokeSettings().
+    let strokeSettings = null;
+    // Whether Alt is held, according to the last pointer event.
+    let altKey = false;
+    // Whether labels are being merged, painting waits for it.
+    let merging = false;
     // Painting requests run one after the other.
     let paintQueue = Promise.resolve();
 
@@ -76,7 +82,9 @@
     };
 
     actions.push(new CATMAID.Action({
-      helpText: "Switch to painting mode (<kbd>Ctrl</kbd>+click picks the label under the cursor)",
+      helpText: "Switch to painting mode (right click or <kbd>A</kbd>: pick the label under the cursor, " +
+          "<kbd>Ctrl</kbd>: overwrite, <kbd>Alt</kbd>: erase the active label, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>: " +
+          "erase any label, <kbd>Shift</kbd>+click: merge the active label into the clicked one)",
       keyShortcuts: { "P": [ "p" ] },
       buttonName: "paint",
       buttonID: 'paint_button_paint',
@@ -135,6 +143,30 @@
       keyShortcuts: { "I": [ "i" ] },
       run: e => {
         this.toggleOverwrite();
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Pick the label under the cursor as active label",
+      keyShortcuts: { "A": [ "a" ] },
+      run: e => {
+        let layer = activePaintingLayer;
+        if (!layer || !layer.cursor) {
+          CATMAID.status('Move the pointer over the painting layer to pick its label');
+          return true;
+        }
+        pickLabel(layer, layer.voxelAt(...layer.cursor));
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Deselect the active label",
+      keyShortcuts: { "D": [ "d" ] },
+      run: e => {
+        this.setActiveLabel(null);
+        CATMAID.status('Active label deselected');
         return true;
       }
     }));
@@ -322,7 +354,7 @@
     };
 
     /**
-     * The active label value as string.
+     * The active label value as string, null if no label is active.
      */
     this.getActiveLabel = function() {
       let value = activeLabels.get(activeWritableStackId);
@@ -353,11 +385,26 @@
       return labels.length > 0 ? labels[0].value : '1';
     };
 
+    /**
+     * Set the active label value. With null, no label is active.
+     */
     this.setActiveLabel = function(value) {
-      value = String(value);
-      activeLabels.set(activeWritableStackId, value);
-      rememberLastUsed('label', value);
+      if (value === null) {
+        activeLabels.set(activeWritableStackId, null);
+      } else {
+        value = String(value);
+        activeLabels.set(activeWritableStackId, value);
+        rememberLastUsed('label', value);
+      }
       this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    /**
+     * The name of a label value of the active writable stack.
+     */
+    this.getLabelName = function(value) {
+      let label = this.getLabels().find(l => l.value === String(value));
+      return label ? `${label.name} (${value})` : `label ${value}`;
     };
 
     /**
@@ -369,7 +416,106 @@
       if (currentMode === PaintingController.MODES.ERASE) {
         return CATMAID.WritableStack.parseLabelValue(0, dtype);
       }
-      return CATMAID.WritableStack.parseLabelValue(this.getActiveLabel(), dtype);
+      let active = this.getActiveLabel();
+      return active === null ? null : CATMAID.WritableStack.parseLabelValue(active, dtype);
+    };
+
+    /**
+     * The value and options of a stroke started with the modifiers of a
+     * pointer event. In paint mode, Ctrl overwrites other labels, Alt erases
+     * only the active label and Ctrl+Alt erases any label. Returns null if
+     * nothing can be painted.
+     */
+    let getStrokeSettings = e => {
+      let dtype = this.getDtype();
+      let zero = CATMAID.WritableStack.parseLabelValue(0, dtype);
+      if (currentMode === PaintingController.MODES.ERASE || (e.altKey && e.ctrlKey)) {
+        return {value: zero, options: {overwrite: true}};
+      }
+      let active = this.getActiveLabel();
+      if (active === null) {
+        CATMAID.status(PaintingController.NO_ACTIVE_LABEL_HINT);
+        return null;
+      }
+      let activeValue = CATMAID.WritableStack.parseLabelValue(active, dtype);
+      if (e.altKey) {
+        return {value: zero, options: {overwrite: true, onlyLabel: activeValue}};
+      }
+      return {value: activeValue, options: {overwrite: e.ctrlKey || this.getOverwrite()}};
+    };
+
+    /**
+     * Make the label of a voxel (see PaintingLayer.voxelAt()) the active
+     * label.
+     */
+    let pickLabel = (layer, voxel) => {
+      return queuePaint(() => layer.labelAtVoxel(voxel).then(value => {
+        if (value === undefined) return;
+        if (value == 0) {
+          CATMAID.status('No label at this location');
+          return;
+        }
+        this.setActiveLabel(value);
+        if (currentMode === PaintingController.MODES.ERASE) {
+          this.setInteractionMode(PaintingController.MODES.PAINT);
+        }
+      }));
+    };
+
+    /**
+     * Merge the active label into the label of a voxel, after confirmation.
+     */
+    let mergeIntoLabelAt = (layer, voxel) => {
+      let source = this.getActiveLabel();
+      if (source === null) {
+        CATMAID.status(PaintingController.NO_ACTIVE_LABEL_HINT);
+        return;
+      }
+      layer.labelAtVoxel(voxel)
+        .then(value => {
+          if (value === undefined) return;
+          let target = String(value);
+          if (value == 0) {
+            CATMAID.status('Shift+click on a label to merge the active label into it');
+            return;
+          }
+          if (target === source) {
+            CATMAID.status('This is the active label');
+            return;
+          }
+          let ws = this.getActiveWritableStack();
+          let dialog = new CATMAID.OptionsDialog('Merge labels');
+          dialog.appendMessage(`Merge ${this.getLabelName(source)} into ` +
+              `${this.getLabelName(target)} in the whole painting layer "${ws.name}"? ` +
+              'This can\'t be undone.');
+          dialog.onOK = () => this.mergeLabels(source, target).catch(CATMAID.handleError);
+          dialog.show(400, 'auto');
+        })
+        .catch(CATMAID.handleError);
+    };
+
+    /**
+     * Merge a label into another one in the whole active writable stack: all
+     * its voxels get the target label, which becomes the active label. Open
+     * changes are saved first.
+     */
+    this.mergeLabels = function(source, target) {
+      let ws = this.getActiveWritableStack();
+      if (!ws) return Promise.resolve();
+      merging = true;
+      CATMAID.status(`Painting layer "${ws.name}": merging label ${source} into ${target}…`);
+      return this.whenPainted()
+        .then(() => editor ? editor.sync() : null)
+        .then(() => CATMAID.WritableStack.mergeLabels(project.id, ws.id, source, target))
+        .then(result => {
+          CATMAID.PaintingDataLayer.reload(ws);
+          this.setActiveLabel(target);
+          CATMAID.status(`Painting layer "${ws.name}": merged label ${source} into ` +
+              `${target} (${result.n_changed_voxels} voxels)`);
+        })
+        .finally(() => {
+          merging = false;
+        });
     };
 
     this.getPaintOptions = function() {
@@ -390,10 +536,12 @@
     };
 
     this.getCursorColor = function() {
-      if (currentMode === PaintingController.MODES.ERASE) {
+      // Erasing, also while Alt is held
+      if (currentMode === PaintingController.MODES.ERASE || altKey) {
         return '#ffffff';
       }
-      return this.getLabelColor(this.getActiveLabel());
+      let active = this.getActiveLabel();
+      return active === null ? '#888888' : this.getLabelColor(active);
     };
 
     /**
@@ -701,33 +849,40 @@
           // receive keys like + and - (zoom).
           CATMAID.ui.catchFocus();
           var mouseButton = CATMAID.ui.getMouseButton(e);
+          if (mouseButton === 3 && this.isPainting()) {
+            // Pick the label under the cursor.
+            pickLabel(layer, layer.voxelAt(...viewPosition(e)));
+            e.preventDefault();
+            return;
+          }
           if (mouseButton === 1 && this.isPainting()) {
+            e.preventDefault();
             let [x, y] = viewPosition(e);
-            if (e.ctrlKey) {
-              // Pick the label under the cursor.
-              let voxel = layer.voxelAt(x, y);
-              queuePaint(() => layer.labelAtVoxel(voxel).then(value => {
-                if (value === undefined) return;
-                if (value == 0) {
-                  CATMAID.status('No label at this location');
-                  return;
-                }
-                this.setActiveLabel(value);
-                if (currentMode === PaintingController.MODES.ERASE) {
-                  this.setInteractionMode(PaintingController.MODES.PAINT);
-                }
-              }));
-            } else if (this.getBrush().type === CATMAID.PaintingLayer.BRUSH_FILL) {
-              let fill = layer.fillArea(x, y);
+            if (merging) {
+              CATMAID.status('Please wait until the labels are merged');
+              return;
+            }
+            if (e.shiftKey) {
+              mergeIntoLabelAt(layer, layer.voxelAt(x, y));
+              return;
+            }
+            let settings = getStrokeSettings(e);
+            if (!settings) return;
+            if (this.getBrush().type === CATMAID.PaintingLayer.BRUSH_FILL) {
+              let fill = layer.fillArea(x, y, settings.value);
+              if (settings.options.onlyLabel !== undefined) {
+                // Alt+click only erases areas of the active label.
+                fill.requiredLabel = settings.options.onlyLabel;
+              }
               queuePaint(() => layer.fill(fill));
             } else {
+              strokeSettings = settings;
               isDrawing = true;
               lastPosition = [x, y];
               view.setPointerCapture(e.pointerId);
-              let stroke = layer.strokeVoxels(x, y, x, y);
+              let stroke = layer.strokeVoxels(x, y, x, y, strokeSettings);
               queuePaint(() => layer.paintVoxels(stroke));
             }
-            e.preventDefault();
             return;
           }
 
@@ -743,13 +898,14 @@
         },
         pointermove: e => {
           let [x, y] = viewPosition(e);
+          altKey = e.altKey;
           layer.setCursor(x, y);
           if (isDrawing && lastPosition) {
             let [x0, y0] = lastPosition;
             lastPosition = [x, y];
             // Voxels are computed right away, the view might change before
             // queued painting runs.
-            let stroke = layer.strokeVoxels(x0, y0, x, y);
+            let stroke = layer.strokeVoxels(x0, y0, x, y, strokeSettings);
             queuePaint(() => layer.paintVoxels(stroke));
           }
         },
@@ -757,6 +913,7 @@
           if (isDrawing) {
             isDrawing = false;
             lastPosition = null;
+            strokeSettings = null;
             if (view.hasPointerCapture(e.pointerId)) {
               view.releasePointerCapture(e.pointerId);
             }
@@ -764,6 +921,10 @@
         },
         pointerleave: e => {
           layer.setCursor(null);
+        },
+        // The right mouse button picks labels.
+        contextmenu: e => {
+          e.preventDefault();
         },
       };
 
@@ -952,6 +1113,9 @@
 
   // A limit to not accidentally paint into many blocks at once.
   PaintingController.MAX_BRUSH_SIZE = 400;
+
+  PaintingController.NO_ACTIVE_LABEL_HINT =
+      'No active label: right click or A selects the label under the cursor';
 
   PaintingController.clampBrushSize = function(size) {
     return Math.max(1, Math.min(PaintingController.MAX_BRUSH_SIZE, Math.round(size)));

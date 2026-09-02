@@ -29,6 +29,10 @@ included in this changelog.
   to a location (`x`, `y`, `z` in voxels of the reference stack), e.g. to move
   the view to painted data.
 
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/merge-labels`:
+  Merge one label (`source`) into another one (`target`) in the whole writable
+  stack, on all scale levels. Only owners can merge labels.
+
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).
   The neuron is by default only deleted if the skeleton was the only model of

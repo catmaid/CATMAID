@@ -40,6 +40,22 @@
    * the CPU, which works the same for all integer data types (including
    * uint64): defined labels use their color, other labels a hash color and
    * the background (0) is transparent.
+   *
+   * The Object Label Color Map filter of PixiLayer isn't used for this:
+   *
+   * - Filters only see the rendered RGBA8 output of a layer. Data types other
+   *   than uint8 and uint32 are uploaded as integer textures and rendered as
+   *   grayscale, clamped and normalized to the value range of the layer. The
+   *   label values are lost before the filter runs: different labels end up
+   *   with the same color, and uint64 labels are hard to tell apart from the
+   *   background. Only uint32 labels (packed into RGBA8) keep their value.
+   * - The filter only knows hash colors, it can't show the colors defined for
+   *   the labels of a writable stack.
+   *
+   * Coloring on the CPU costs a loop over each slice before its texture is
+   * uploaded (see _sliceToTexture()). Coloring on the GPU instead would need
+   * label support in the typed sprite shader, e.g. uint64 data uploaded as
+   * RG32UI texture and the defined label colors as lookup texture.
    */
   class PaintingDataLayer extends CATMAID.PixiImageBlockLayer {
     constructor(stackViewer, writableStack, opacity = PaintingDataLayer.DEFAULT_OPACITY) {

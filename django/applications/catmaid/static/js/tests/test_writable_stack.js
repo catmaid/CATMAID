@@ -48,3 +48,33 @@ QUnit.test('Painting brush voxels', function(assert) {
   assert.strictEqual(voxels(10.5, 10.5, 5, 'circle').length, 21, 'circle of size five');
   assert.strictEqual(voxels(10.5, 10.5, 5, 'square').length, 25, 'square of size five');
 });
+
+QUnit.test('Painting label hash colors', function(assert) {
+  let WS = CATMAID.WritableStack;
+  // How hash colors were computed before: with three.js colors and hex strings.
+  let reference = function(value) {
+    let n;
+    if (typeof value !== 'number') {
+      let mask = BigInt(0xffffffff);
+      n = Number(value & mask) ^ Number((value >> BigInt(32)) & mask);
+    } else {
+      n = Number(value) >>> 0;
+    }
+    let hue = ((n * 0.618033988749895) % 1 + 1) % 1;
+    return '#' + new THREE.Color().setHSL(hue, 0.8, 0.55).getHexString();
+  };
+
+  let values = [];
+  for (let i = 1; i <= 2000; ++i) values.push(i);
+  // Deterministic pseudo random uint32 values
+  for (let i = 0, x = 1; i < 10000; ++i) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    values.push(x);
+  }
+  values.push(4294967295);
+  let mismatches = values.filter(v => WS.hashColor(v) !== reference(v));
+  assert.deepEqual(mismatches.slice(0, 5), [], '32 bit labels keep their colors');
+
+  let big = ['9007199254740993', '1152921504606846979', '18446744073709551615'].map(v => BigInt(v));
+  assert.deepEqual(big.map(v => WS.hashColor(v)), big.map(reference), '64 bit labels keep their colors');
+});

@@ -13,23 +13,58 @@
         (255 << 24)) >>> 0;
   }
 
+  const UINT32_MASK = BigInt(0xffffffff);
+  const BIGINT_32 = BigInt(32);
+
+  // The same as in THREE.Color.setHSL(), so that colors don't change.
+  function hue2rgb(p, q, t) {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + 6 * (q - p) * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + 6 * (q - p) * (2 / 3 - t);
+    return p;
+  }
+
   /**
-   * A deterministic color for labels without a defined color, as CSS hex
-   * string.
+   * A deterministic color for labels without a defined color, as packed
+   * little endian RGBA value (opaque). It is computed for many labels while
+   * coloring blocks, so it avoids THREE.Color and strings, but gives the same
+   * colors as THREE.Color.setHSL() and getHex().
    */
-  CATMAID.WritableStack.hashColor = function(value) {
+  function hashColorPacked(value) {
     let n;
     if (typeof value !== 'number') {
-      let mask = BigInt(0xffffffff);
-      n = Number(value & mask) ^ Number((value >> BigInt(32)) & mask);
+      n = Number(value & UINT32_MASK) ^ Number((value >> BIGINT_32) & UINT32_MASK);
     } else {
       n = Number(value) >>> 0;
     }
     // Spread neighboring labels around the color wheel.
     let hue = ((n * 0.618033988749895) % 1 + 1) % 1;
-    let color = new THREE.Color().setHSL(hue, 0.8, 0.55);
-    return '#' + color.getHexString();
+    // HSL to RGB like THREE.Color.setHSL(hue, 0.8, 0.55)
+    let h = ((hue % 1) + 1) % 1;
+    let s = 0.8, l = 0.55;
+    let p = l <= 0.5 ? l * (1 + s) : l + s - (l * s);
+    let q = (2 * l) - p;
+    let r = (hue2rgb(q, p, h + 1 / 3) * 255) & 0xff;
+    let g = (hue2rgb(q, p, h) * 255) & 0xff;
+    let b = (hue2rgb(q, p, h - 1 / 3) * 255) & 0xff;
+    return (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
+  }
+
+  /**
+   * A deterministic color for labels without a defined color, as CSS hex
+   * string.
+   */
+  CATMAID.WritableStack.hashColor = function(value) {
+    let c = hashColorPacked(value);
+    let rgb = ((c & 0xff) << 16) | (c & 0xff00) | ((c >>> 16) & 0xff);
+    return '#' + rgb.toString(16).padStart(6, '0');
   };
+
+  // Colors of recently shown labels are cached in a table with this many
+  // slots (bits).
+  const COLOR_CACHE_BITS = 12;
 
   // Mirrors of painting data layers in use, to remove them from their stack
   // when the last layer using them is closed.
@@ -53,9 +88,12 @@
    *   the labels of a writable stack.
    *
    * Coloring on the CPU costs a loop over each slice before its texture is
-   * uploaded (see _sliceToTexture()). Coloring on the GPU instead would need
-   * label support in the typed sprite shader, e.g. uint64 data uploaded as
-   * RG32UI texture and the defined label colors as lookup texture.
+   * uploaded (see _sliceToTexture()). To keep this fast for views with many
+   * labels, hash colors are computed without allocations and the colors of
+   * 32 bit labels are cached in a small fixed size table. Coloring on the GPU
+   * instead would need label support in the typed sprite shader, e.g. uint64
+   * data uploaded as RG32UI texture and the defined label colors as lookup
+   * texture.
    */
   class PaintingDataLayer extends CATMAID.PixiImageBlockLayer {
     constructor(stackViewer, writableStack, opacity = PaintingDataLayer.DEFAULT_OPACITY) {
@@ -72,7 +110,8 @@
       this.isHideable = true;
       this.writableStack = writableStack;
       this._mirrorId = mirror.id;
-      this._hashColors = new Map();
+      this._colorCacheKeys = new Uint32Array(1 << COLOR_CACHE_BITS);
+      this._colorCacheColors = new Uint32Array(1 << COLOR_CACHE_BITS);
       this.setLabels(writableStack.metadata.labels || []);
     }
 
@@ -101,6 +140,8 @@
           CATMAID.warn(`Ignoring label "${label.name}": ${error.message}`);
         }
       }
+      // Key 0 marks empty slots, the background is never looked up.
+      this._colorCacheKeys.fill(0);
       this.writableStack.metadata.labels = labels;
       this.refreshTiles();
     }
@@ -121,22 +162,33 @@
     }
 
     _colorFor(value) {
-      let color = this.labelColors.get(value);
-      if (color === undefined) {
-        color = this._hashColors.get(value);
-        if (color === undefined) {
-          if (this._hashColors.size > 100000) this._hashColors.clear();
-          color = packColor(CATMAID.WritableStack.hashColor(value));
-          this._hashColors.set(value, color);
+      if (typeof value === 'number') {
+        let slot = Math.imul(value, 0x9E3779B1) >>> (32 - COLOR_CACHE_BITS);
+        if (this._colorCacheKeys[slot] === value) {
+          return this._colorCacheColors[slot];
         }
+        let color = this.labelColors.get(value);
+        if (color === undefined) color = hashColorPacked(value);
+        this._colorCacheKeys[slot] = value;
+        this._colorCacheColors[slot] = color;
+        return color;
       }
-      return color;
+      let color = this.labelColors.get(value);
+      return color === undefined ? hashColorPacked(value) : color;
     }
 
     _sliceToTexture(slice, pixiTex) {
       let [w, h] = slice.shape;
-      let colors = new Uint32Array(w * h);
+      // The colors are copied when they are uploaded, the buffer can be
+      // reused.
+      let colors = this._colorBuffer;
+      if (!colors || colors.length !== w * h) {
+        colors = this._colorBuffer = new Uint32Array(w * h);
+      } else {
+        colors.fill(0);
+      }
       let {data, offset, stride} = slice.selection;
+      let bigLabels = this._bigLabels;
       // Look up colors only once per run of equal labels.
       let lastValue = 0, lastColor = 0;
       for (let j = 0; j < h; ++j) {
@@ -146,7 +198,7 @@
           if (v == 0) continue;
           if (v !== lastValue) {
             lastValue = v;
-            lastColor = this._colorFor(typeof v === 'number' && this._bigLabels ? BigInt(v) : v);
+            lastColor = this._colorFor(typeof v === 'number' && bigLabels ? BigInt(v) : v);
           }
           colors[i + w * j] = lastColor;
         }

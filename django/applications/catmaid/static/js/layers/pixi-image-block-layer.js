@@ -31,6 +31,8 @@
 
       this.blockSizeZ = 1;
       this._emptySlice = null;
+      // Upload uint8 and uint32 data as integer textures, for own shaders.
+      this.integerTextures = false;
 
       this.tileSource.promiseReady.then(() => {
         this.initCache();
@@ -772,7 +774,8 @@
 
       let dtype = sliceDtypeToBlockDtype(slice.dtype);
       let {format, type, internalFormat, jsArrayType} =
-        CATMAID.PixiImageBlockLayer.dataTypeWebGLParams(this._context.renderer.gl, dtype);
+        CATMAID.PixiImageBlockLayer.dataTypeWebGLParams(this._context.renderer.gl, dtype,
+            this.integerTextures);
       const glScaleMode = this._pixiInterpolationMode === PIXI.SCALE_MODES.LINEAR ?
         gl.LINEAR : gl.NEAREST;
 
@@ -1039,13 +1042,26 @@
     }
   }
 
-  CATMAID.PixiImageBlockLayer.dataTypeWebGLParams = function (gl, dtype) {
+  /**
+   * WebGL texture parameters for a data type. With `integer`, unsigned types
+   * that are otherwise converted (uint8 and uint32) are uploaded as integer
+   * textures as well, so that shaders get the exact values, e.g. of labels.
+   */
+  CATMAID.PixiImageBlockLayer.dataTypeWebGLParams = function (gl, dtype, integer = false) {
     // See table 2: https://www.khronos.org/registry/OpenGL-Refpages/es3.0/html/glTexImage2D.xhtml
     // WebGL2 documentation is often misleading because it only lists the
     // subset of this table that is supported for conversion from JS canvases,
     // etc., but WebGL2 itself supports all OpenGL ES 3.0 combinations.
 
     var format, type, internalFormat, jsArrayType;
+
+    if (integer && dtype === 'uint8') {
+      return {format: gl.RED_INTEGER, type: gl.UNSIGNED_BYTE,
+          internalFormat: gl.R8UI, jsArrayType: Uint8Array};
+    } else if (integer && dtype === 'uint32') {
+      return {format: gl.RED_INTEGER, type: gl.UNSIGNED_INT,
+          internalFormat: gl.R32UI, jsArrayType: Uint32Array};
+    }
 
     // TODO: float64 is not supported. This may be the one current datatype
     // that should be cast (to float32) before uploading.

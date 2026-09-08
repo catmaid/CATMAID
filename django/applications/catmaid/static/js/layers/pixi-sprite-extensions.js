@@ -18,20 +18,39 @@ PIXI.SpriteRenderer.prototype.flush = function () {
   return oldFlush.call(this);
 };
 
+/**
+ * A sprite renderer for data types that need their own shaders. Options:
+ *
+ * - steps: The fragment shader steps that turn a texture value into a color,
+ *   by default a SimpleMinMaxShaderStep.
+ * - integerTextures: Whether uint8 and uint32 data is uploaded as integer
+ *   textures, see PixiImageBlockLayer.dataTypeWebGLParams().
+ * - reservedTextureUnits: The number of texture units that aren't used for
+ *   sprites, so that shader steps can bind own textures. They are the units
+ *   right after the MAX_TEXTURES units used for sprites.
+ * - beforeFlush: A function that is called with this renderer before sprites
+ *   are drawn, e.g. to bind textures to reserved units.
+ */
 CATMAID.Pixi.TypedSpriteRenderer = class TypedSpriteRenderer extends PIXI.SpriteRenderer {
-  constructor(dataType, renderer) {
+  constructor(dataType, renderer, options = {}) {
     super(renderer);
 
     this.dataType = dataType;
+    this.options = options;
     // Array of empty textures for texture units. This is necessary because
     // SpriteRenderer may otherwise bind renderer's emptyTextures, which may
     // be of imcompatible format to these.
     this.emptyTextures = [];
   }
 
+  webGLParams() {
+    return CATMAID.PixiImageBlockLayer.dataTypeWebGLParams(this.renderer.gl,
+        this.dataType, this.options.integerTextures);
+  }
+
   createEmptyTextures() {
     const gl = this.renderer.gl;
-    const params = CATMAID.PixiImageBlockLayer.dataTypeWebGLParams(gl, this.dataType);
+    const params = this.webGLParams();
     const glTex = new PIXI.glCore.GLTexture(gl, 1, 1, params.internalFormat, params.type);
 
     // To be able to return the gl and Pixi bound texture state, use texture
@@ -57,12 +76,15 @@ CATMAID.Pixi.TypedSpriteRenderer = class TypedSpriteRenderer extends PIXI.Sprite
     // the entire object will fail to render due to bound textures being
     // incompatible with shaders' sampler types.
     let btex = this.renderer.boundTextures;
-    const params = CATMAID.PixiImageBlockLayer.dataTypeWebGLParams(this.renderer.gl, this.dataType);
+    const params = this.webGLParams();
     for (let i = 0; i < btex.length; ++i) {
       let glTex = btex[i]._glTextures[this.renderer.CONTEXT_UID];
       if (glTex && (glTex.format != params.format || glTex.type != params.type)) {
         this.renderer.bindTexture(this.emptyTextures[i], i, true);
       }
+    }
+    if (this.options.beforeFlush) {
+      this.options.beforeFlush(this);
     }
     return oldFlush.call(this);
   }
@@ -93,8 +115,10 @@ CATMAID.Pixi.TypedSpriteRenderer = class TypedSpriteRenderer extends PIXI.Sprite
           this.MAX_TEXTURES = checkMaxIfStatmentsInShader(this.MAX_TEXTURES, gl);
       }
 
-      // CHANGED LINE /////////////////////////////////////////////////////////
-      this.shader = generateMultiTextureShader(gl, this.MAX_TEXTURES, this.dataType);
+      // CHANGED LINES ////////////////////////////////////////////////////////
+      this.MAX_TEXTURES -= this.options.reservedTextureUnits || 0;
+      this.shader = generateMultiTextureShader(gl, this.MAX_TEXTURES, this.dataType,
+          this.options.steps);
       /////////////////////////////////////////////////////////////////////////
 
       // create a couple of buffers
@@ -194,8 +218,8 @@ void main(void){
 myOutputColor = %steps_output% * vColor;
 }`;
 
-function generateMultiTextureShader(gl, maxTextures, dataType) {
-  let steps = [new CATMAID.Pixi.SimpleMinMaxShaderStep()];
+function generateMultiTextureShader(gl, maxTextures, dataType, steps) {
+  steps = steps || [new CATMAID.Pixi.SimpleMinMaxShaderStep()];
   return generateMultiTextureShaderFromSteps(gl, maxTextures, dataType, vertTemplate, fragTemplate, steps);
 }
 
@@ -226,7 +250,9 @@ function generateMultiTextureShaderFromSteps(gl, maxTextures, dataType, vertexSr
 
   shader.bind();
   shader.uniforms.uSamplers = sampleValues;
-  fragSteps.forEach(step => step.setAttrs(shader.uniforms, baseDataType));
+  // Reserved texture units follow the ones used for sprites.
+  fragSteps.forEach(step => step.setAttrs(shader.uniforms, baseDataType,
+      {firstReservedTextureUnit: maxTextures}));
 
   return shader;
 }
@@ -370,9 +396,14 @@ CATMAID.Pixi.OwnedRendererTypedSprite = class OwnedRendererTypedSprite extends C
 };
 
 CATMAID.Pixi.OwnedRendererTypedSprites = class OwnedRendererTypedSprites {
-  constructor(dataType, pixiRenderer) {
+  /**
+   * The options are passed to the TypedSpriteRenderer.
+   */
+  constructor(dataType, pixiRenderer, options = {}) {
     this.dataType = dataType;
-    this.renderer = CATMAID.Pixi.TypedSpriteRenderer.bind({}, dataType);
+    this.renderer = function(renderer) {
+      return new CATMAID.Pixi.TypedSpriteRenderer(dataType, renderer, options);
+    };
     this.idSuffix = OWNED_RENDER_NEXT_ID_SUFFIX;
     OWNED_RENDER_NEXT_ID_SUFFIX += 1;
     PIXI.WebGLRenderer.registerPlugin(this.pluginName(), this.renderer);
@@ -396,6 +427,10 @@ CATMAID.Pixi.OwnedRendererTypedSprites = class OwnedRendererTypedSprites {
 
   destroy(pixiRenderer) {
     const name = this.pluginName();
+    // Pixi would otherwise keep using the destroyed plugin in the next frame.
+    if (pixiRenderer.currentRenderer === pixiRenderer.plugins[name]) {
+      pixiRenderer.setObjectRenderer(pixiRenderer.emptyRenderer);
+    }
     pixiRenderer.plugins[name].destroy();
     delete pixiRenderer.plugins[name];
     delete PIXI.WebGLRenderer.__plugins[name];

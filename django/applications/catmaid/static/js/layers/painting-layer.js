@@ -16,39 +16,44 @@
   const UINT32_MASK = BigInt(0xffffffff);
   const BIGINT_32 = BigInt(32);
 
-  // The same as in THREE.Color.setHSL(), so that colors don't change.
-  function hue2rgb(p, q, t) {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + 6 * (q - p) * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + 6 * (q - p) * (2 / 3 - t);
-    return p;
+  // Hash colors are computed with integer math only, so that shaders can
+  // compute exactly the same colors. Hues are in
+  // [0, 49152): the corners of the HSL color ramp (1/6, 1/2 and 2/3 of the
+  // color wheel) are integers then.
+
+  /**
+   * One color channel (0-255) of a hue, like for an HSL color with a
+   * saturation of 0.8 and a lightness of 0.55.
+   */
+  function hueChannel(h) {
+    if (h < 8192) return Math.floor((238141440 + 110160 * h) / 4915200);
+    if (h < 24576) return 232;
+    if (h < 32768) return Math.floor((238141440 + 110160 * (32768 - h)) / 4915200);
+    return 48;
+  }
+
+  /**
+   * The 32 bit number hash colors are computed from: the label itself or, for
+   * 64 bit labels, both halves combined.
+   */
+  function hashColorInput(value) {
+    if (typeof value !== 'number') {
+      return (Number(value & UINT32_MASK) ^ Number((value >> BIGINT_32) & UINT32_MASK)) >>> 0;
+    }
+    return Number(value) >>> 0;
   }
 
   /**
    * A deterministic color for labels without a defined color, as packed
    * little endian RGBA value (opaque). It is computed for many labels while
-   * coloring blocks, so it avoids THREE.Color and strings, but gives the same
-   * colors as THREE.Color.setHSL() and getHex().
+   * coloring blocks, so it avoids allocations.
    */
   function hashColorPacked(value) {
-    let n;
-    if (typeof value !== 'number') {
-      n = Number(value & UINT32_MASK) ^ Number((value >> BIGINT_32) & UINT32_MASK);
-    } else {
-      n = Number(value) >>> 0;
-    }
-    // Spread neighboring labels around the color wheel.
-    let hue = ((n * 0.618033988749895) % 1 + 1) % 1;
-    // HSL to RGB like THREE.Color.setHSL(hue, 0.8, 0.55)
-    let h = ((hue % 1) + 1) % 1;
-    let s = 0.8, l = 0.55;
-    let p = l <= 0.5 ? l * (1 + s) : l + s - (l * s);
-    let q = (2 * l) - p;
-    let r = (hue2rgb(q, p, h + 1 / 3) * 255) & 0xff;
-    let g = (hue2rgb(q, p, h) * 255) & 0xff;
-    let b = (hue2rgb(q, p, h - 1 / 3) * 255) & 0xff;
+    // Fibonacci hashing spreads neighboring labels around the color wheel.
+    let h = (Math.imul(hashColorInput(value), 0x9E3779B9) >>> 18) * 3;
+    let r = hueChannel((h + 16384) % 49152);
+    let g = hueChannel(h);
+    let b = hueChannel((h + 32768) % 49152);
     return (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
   }
 

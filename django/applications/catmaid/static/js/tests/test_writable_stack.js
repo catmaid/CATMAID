@@ -51,30 +51,28 @@ QUnit.test('Painting brush voxels', function(assert) {
 
 QUnit.test('Painting label hash colors', function(assert) {
   let WS = CATMAID.WritableStack;
-  // How hash colors were computed before: with three.js colors and hex strings.
-  let reference = function(value) {
-    let n;
-    if (typeof value !== 'number') {
-      let mask = BigInt(0xffffffff);
-      n = Number(value & mask) ^ Number((value >> BigInt(32)) & mask);
-    } else {
-      n = Number(value) >>> 0;
-    }
-    let hue = ((n * 0.618033988749895) % 1 + 1) % 1;
-    return '#' + new THREE.Color().setHSL(hue, 0.8, 0.55).getHexString();
-  };
+  // Hash colors are computed with integer math, so that the shader of
+  // painting layers gives the same colors. These are the expected values.
+  assert.deepEqual([1, 2, 3, 1000, 4294967295].map(v => WS.hashColor(v)),
+      ['#3066e8', '#9be830', '#e830d1', '#e85530', '#30e866'], '32 bit labels');
+  assert.deepEqual(['9007199254740993', '1152921504606846979', '18446744073709551615']
+      .map(v => WS.hashColor(BigInt(v))), ['#e830e8', '#30e88c', '#e83030'], '64 bit labels');
+  assert.strictEqual(WS.hashColor(BigInt(1000)), WS.hashColor(1000),
+      'small 64 bit labels have the color of the same 32 bit label');
 
-  let values = [];
-  for (let i = 1; i <= 2000; ++i) values.push(i);
-  // Deterministic pseudo random uint32 values
-  for (let i = 0, x = 1; i < 10000; ++i) {
-    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
-    values.push(x);
+  // Like HSL colors with saturation 0.8 and lightness 0.55: each channel is
+  // 48 (0.19), 232 (0.91) or in between.
+  let channels = [];
+  for (let v = 1; v <= 1000; ++v) {
+    let c = WS.hashColor(v);
+    channels.push(parseInt(c.substr(1, 2), 16), parseInt(c.substr(3, 2), 16),
+        parseInt(c.substr(5, 2), 16));
   }
-  values.push(4294967295);
-  let mismatches = values.filter(v => WS.hashColor(v) !== reference(v));
-  assert.deepEqual(mismatches.slice(0, 5), [], '32 bit labels keep their colors');
+  assert.ok(channels.every(c => c >= 48 && c <= 232), 'channels between 48 and 232');
 
-  let big = ['9007199254740993', '1152921504606846979', '18446744073709551615'].map(v => BigInt(v));
-  assert.deepEqual(big.map(v => WS.hashColor(v)), big.map(reference), '64 bit labels keep their colors');
+  let sameAsNext = 0;
+  for (let v = 1; v < 1000; ++v) {
+    if (WS.hashColor(v) === WS.hashColor(v + 1)) ++sameAsNext;
+  }
+  assert.strictEqual(sameAsNext, 0, 'neighboring labels have different colors');
 });

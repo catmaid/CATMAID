@@ -2472,6 +2472,22 @@
           settings,
           'remember_last_used',
           SETTINGS_SCOPE));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Label coloring",
+              {'CPU': 'cpu', 'GPU (WebGL 2)': 'gpu'},
+              "Painting layers shown from now on color their labels on the " +
+              "CPU before blocks are shown or on the GPU while they are " +
+              "drawn. Both give the same colors. Layers already shown can be " +
+              "switched in their layer settings.",
+              function() {
+                set('label_coloring', this.value);
+              },
+              settings[SETTINGS_SCOPE].label_coloring),
+          settings,
+          'label_coloring',
+          SETTINGS_SCOPE));
     };
 
     var addPublicationSettings = function(container) {

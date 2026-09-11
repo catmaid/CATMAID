@@ -16,8 +16,8 @@
   const UINT32_MASK = BigInt(0xffffffff);
   const BIGINT_32 = BigInt(32);
 
-  // Hash colors are computed with integer math only, so that shaders can
-  // compute exactly the same colors. Hues are in
+  // Hash colors are computed with integer math only, so that the CPU and the
+  // GPU (LabelColorShaderStep) give exactly the same colors. Hues are in
   // [0, 49152): the corners of the HSL color ramp (1/6, 1/2 and 2/3 of the
   // color wheel) are integers then.
 
@@ -57,6 +57,22 @@
     return (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
   }
 
+  // The same as hueChannel() and hashColorPacked() in GLSL.
+  const HASH_COLOR_GLSL = `
+uint labelHueChannel(uint h) {
+  if (h < 8192u) return (238141440u + 110160u * h) / 4915200u;
+  if (h < 24576u) return 232u;
+  if (h < 32768u) return (238141440u + 110160u * (32768u - h)) / 4915200u;
+  return 48u;
+}
+
+vec4 labelHashColor(uint n) {
+  uint h = ((n * 0x9E3779B9u) >> 18u) * 3u;
+  return vec4(float(labelHueChannel((h + 16384u) % 49152u)),
+      float(labelHueChannel(h)),
+      float(labelHueChannel((h + 32768u) % 49152u)), 255.0) / 255.0;
+}`;
+
   /**
    * A deterministic color for labels without a defined color, as CSS hex
    * string.
@@ -71,15 +87,118 @@
   // slots (bits).
   const COLOR_CACHE_BITS = 12;
 
+  // The GPU finds defined label colors in a hash table with linear probing,
+  // stored in an RGBA32UI texture with the entries (low 32 bits, high 32
+  // bits, packed color, 1). Its slots are used by at most half and lookups
+  // take at most this many probes.
+  const MAX_LABEL_TABLE_PROBES = 64;
+  const MAX_LABEL_TABLE_WIDTH = 2048;
+
+  function labelTableSlot(lo, hi, shift) {
+    return ((Math.imul(lo, 0x9E3779B1) ^ Math.imul(hi, 0x85EBCA77)) >>> 0) >>> shift;
+  }
+
+  /**
+   * Build the GPU hash table of the passed in label colors (Map of label
+   * value to packed color).
+   */
+  function makeLabelTable(labelColors) {
+    let bits = Math.max(4, Math.ceil(Math.log2(Math.max(1, labelColors.size) * 2)));
+    while (true) {
+      let size = 1 << bits, mask = size - 1, shift = 32 - bits;
+      let data = new Uint32Array(size * 4);
+      let probes = 1;
+      for (let [value, color] of labelColors) {
+        let lo, hi;
+        if (typeof value === 'number') {
+          lo = value >>> 0;
+          hi = 0;
+        } else {
+          lo = Number(value & UINT32_MASK);
+          hi = Number((value >> BIGINT_32) & UINT32_MASK);
+        }
+        let slot = labelTableSlot(lo, hi, shift);
+        let n = 1;
+        while (data[slot * 4 + 3] !== 0) {
+          slot = (slot + 1) & mask;
+          ++n;
+        }
+        data.set([lo, hi, color, 1], slot * 4);
+        probes = Math.max(probes, n);
+      }
+      if (probes <= MAX_LABEL_TABLE_PROBES) {
+        let width = Math.min(size, MAX_LABEL_TABLE_WIDTH);
+        return {data, width, height: size / width, mask, shift, probes};
+      }
+      ++bits;
+    }
+  }
+
+  /**
+   * A shader step of typed sprites (see CATMAID.Pixi.TypedSpriteRenderer) that
+   * turns labels into colors: defined labels get their color from the label
+   * table of the layer, others a hash color and the background (0) is
+   * transparent. Unsigned labels up to 32 bits are expected in the red channel
+   * of integer textures, 64 bit labels in all four channels (16 bits each,
+   * least significant first).
+   */
+  class LabelColorShaderStep {
+    constructor(layer) {
+      this.layer = layer;
+    }
+
+    glslHeaders(baseDataType) {
+      let bigLabels = baseDataType.dataType.endsWith('64');
+      return `
+uniform highp usampler2D uLabelTable;
+uniform uint uLabelTableMask;
+uniform uint uLabelTableShift;
+uniform uint uLabelTableWidth;
+uniform uint uLabelTableProbes;
+${HASH_COLOR_GLSL}
+
+vec4 labelColor(uvec4 s) {
+  uvec2 label = ${bigLabels ? 'uvec2(s.r | (s.g << 16u), s.b | (s.a << 16u))' : 'uvec2(s.r, 0u)'};
+  if (label.x == 0u && label.y == 0u) return vec4(0.0);
+  uint slot = ((label.x * 0x9E3779B1u) ^ (label.y * 0x85EBCA77u)) >> uLabelTableShift;
+  for (uint i = 0u; i < ${MAX_LABEL_TABLE_PROBES}u; ++i) {
+    if (i >= uLabelTableProbes) break;
+    uvec4 e = texelFetch(uLabelTable, ivec2(slot % uLabelTableWidth, slot / uLabelTableWidth), 0);
+    if (e.a == 0u) break;
+    if (e.r == label.x && e.g == label.y) {
+      return vec4(float(e.b & 255u), float((e.b >> 8u) & 255u),
+          float((e.b >> 16u) & 255u), 255.0) / 255.0;
+    }
+    slot = (slot + 1u) & uLabelTableMask;
+  }
+  return labelHashColor(label.x ^ label.y);
+}`;
+    }
+
+    glsl(baseDataType, stepN) {
+      return `vec4 step${stepN + 1} = labelColor(step${stepN});`;
+    }
+
+    setAttrs(attrs, baseDataType, context) {
+      this.textureUnit = context.firstReservedTextureUnit;
+      attrs.uLabelTable = this.textureUnit;
+      this.layer._setLabelTableUniforms(attrs);
+    }
+  }
+
   // Mirrors of painting data layers in use, to remove them from their stack
   // when the last layer using them is closed.
   const mirrorUsage = new Map();
 
   /**
-   * A layer that shows the labels of a writable stack. Labels are colored on
-   * the CPU, which works the same for all integer data types (including
-   * uint64): defined labels use their color, other labels a hash color and
-   * the background (0) is transparent.
+   * A layer that shows the labels of a writable stack: defined labels use
+   * their color, other labels a hash color and the background (0) is
+   * transparent. Labels are colored on the CPU by default, which works the
+   * same for all integer data types (including uint64) and costs nothing
+   * while views are drawn. Optionally, labels are colored on the GPU instead
+   * (labelColoring 'gpu', needs WebGL 2): blocks are uploaded as integer
+   * textures and a shader step (LabelColorShaderStep) colors them while they
+   * are drawn. Both give the same colors.
    *
    * The Object Label Color Map filter of PixiLayer isn't used for this:
    *
@@ -96,9 +215,8 @@
    * uploaded (see _sliceToTexture()). To keep this fast for views with many
    * labels, hash colors are computed without allocations and the colors of
    * 32 bit labels are cached in a small fixed size table. Coloring on the GPU
-   * instead would need label support in the typed sprite shader, e.g. uint64
-   * data uploaded as RG32UI texture and the defined label colors as lookup
-   * texture.
+   * costs uploading the labels instead of colors (the same size for 32 bit
+   * labels) and a table lookup per drawn pixel.
    */
   class PaintingDataLayer extends CATMAID.PixiImageBlockLayer {
     constructor(stackViewer, writableStack, opacity = PaintingDataLayer.DEFAULT_OPACITY) {
@@ -117,10 +235,21 @@
       this._mirrorId = mirror.id;
       this._colorCacheKeys = new Uint32Array(1 << COLOR_CACHE_BITS);
       this._colorCacheColors = new Uint32Array(1 << COLOR_CACHE_BITS);
+      // Coloring on the GPU: an own typed sprite renderer and the label
+      // table texture, created when needed.
+      this._labelRenderer = null;
+      this._labelTable = null;
+      this._labelTableTexture = null;
+      this.labelColoring = 'cpu';
+      let settings = CATMAID.PaintingController && CATMAID.PaintingController.Settings.session;
+      if (settings && settings.label_coloring === 'gpu') {
+        this.setLabelColoring('gpu');
+      }
       this.setLabels(writableStack.metadata.labels || []);
     }
 
     unregister() {
+      this._destroyLabelRenderer();
       super.unregister();
       let usage = (mirrorUsage.get(this._mirrorId) || 1) - 1;
       if (usage > 0) {
@@ -147,8 +276,122 @@
       }
       // Key 0 marks empty slots, the background is never looked up.
       this._colorCacheKeys.fill(0);
+      this._labelTable = makeLabelTable(this.labelColors);
+      this._labelTableChanged = true;
       this.writableStack.metadata.labels = labels;
       this.refreshTiles();
+    }
+
+    /**
+     * Color labels on the CPU ('cpu') or on the GPU ('gpu'). The GPU needs
+     * WebGL 2, without it labels stay colored on the CPU.
+     */
+    setLabelColoring(mode) {
+      if (mode !== 'cpu' && mode !== 'gpu') {
+        throw new CATMAID.ValueError(`Unknown label coloring: ${mode}`);
+      }
+      if (mode === 'gpu' && !(this._context.renderer.gl instanceof WebGL2RenderingContext)) {
+        CATMAID.warn('Coloring labels on the GPU needs WebGL 2, coloring them on the CPU');
+        mode = 'cpu';
+      }
+      if (mode === this.labelColoring) return;
+      this.labelColoring = mode;
+      this.integerTextures = mode === 'gpu';
+      // New tiles with the sprites and textures of the new mode. Tiles that
+      // aren't initialized yet use the mode when they are.
+      if (this._tiles && this._tiles.length) {
+        this.reinitTiles();
+      }
+      if (mode === 'cpu') {
+        this._destroyLabelRenderer();
+      }
+    }
+
+    _destroyLabelRenderer() {
+      if (this._labelRenderer) {
+        this._labelRenderer.destroy(this._context.renderer);
+        this._labelRenderer = null;
+      }
+      if (this._labelTableTexture) {
+        let renderer = this._context.renderer;
+        if (renderer) {
+          renderer.unbindTexture(this._labelTableTexture);
+        }
+        // The GL texture was created here, Pixi doesn't manage it.
+        for (let glTex of Object.values(this._labelTableTexture._glTextures)) {
+          glTex.destroy();
+        }
+        this._labelTableTexture._glTextures = {};
+        this._labelTableTexture.destroy();
+        this._labelTableTexture = null;
+      }
+    }
+
+    _setLabelTableUniforms(uniforms) {
+      let table = this._labelTable;
+      uniforms.uLabelTableMask = table.mask;
+      uniforms.uLabelTableShift = table.shift;
+      uniforms.uLabelTableWidth = table.width;
+      uniforms.uLabelTableProbes = table.probes;
+    }
+
+    /**
+     * Bind the label table to the texture unit the shader reads it from,
+     * after uploading it if it changed. Called before label sprites are drawn.
+     */
+    _bindLabelTable(plugin) {
+      let renderer = plugin.renderer;
+      let gl = renderer.gl;
+      let table = this._labelTable;
+      let changed = this._labelTableChanged;
+      if (!this._labelTableTexture) {
+        this._labelTableTexture = new PIXI.BaseTexture();
+        changed = true;
+      }
+      let glTex = this._labelTableTexture._glTextures[renderer.CONTEXT_UID];
+      if (!glTex) {
+        glTex = new PIXI.glCore.GLTexture(gl, table.width, table.height, gl.RGBA32UI, gl.UNSIGNED_INT);
+        this._labelTableTexture._glTextures[renderer.CONTEXT_UID] = glTex;
+        changed = true;
+      }
+      let unit = plugin.MAX_TEXTURES;
+      renderer.bindTexture(this._labelTableTexture, unit, true);
+      if (changed) {
+        glTex.width = table.width;
+        glTex.height = table.height;
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, table.width, table.height, 0,
+            gl.RGBA_INTEGER, gl.UNSIGNED_INT, table.data);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        renderer.bindShader(plugin.shader);
+        this._setLabelTableUniforms(plugin.shader.uniforms);
+        this._labelTableChanged = false;
+      }
+    }
+
+    getLayerSettings() {
+      let settings = super.getLayerSettings();
+      // The min/max of the grayscale shader doesn't apply to labels.
+      settings.delete('Preprocessing');
+      settings.set('Labels', [{
+        name: 'labelColoring',
+        displayName: 'Label coloring',
+        type: 'select',
+        value: this.labelColoring,
+        options: [['cpu', 'CPU'], ['gpu', 'GPU (WebGL 2)']],
+        help: 'Color labels on the CPU before blocks are shown or on the ' +
+            'GPU while they are drawn. Both give the same colors.',
+      }]);
+      return settings;
+    }
+
+    setLayerSetting(name, value) {
+      if (name === 'labelColoring') {
+        this.setLabelColoring(value);
+      } else {
+        super.setLayerSetting(name, value);
+      }
     }
 
     /**
@@ -183,6 +426,10 @@
     }
 
     _sliceToTexture(slice, pixiTex) {
+      if (this.labelColoring === 'gpu') {
+        // Labels are uploaded as integer textures and colored by the shader.
+        return super._sliceToTexture(slice, pixiTex);
+      }
       let [w, h] = slice.shape;
       // The colors are copied when they are uploaded, the buffer can be
       // reused.
@@ -257,7 +504,24 @@
     }
 
     _dtypeTileConstructor(dtype) {
-      return PIXI.Sprite;
+      // Until the data type is known, tiles are placeholders. They are
+      // initialized again once the tile source is ready.
+      if (this.labelColoring !== 'gpu' || !dtype) {
+        return PIXI.Sprite;
+      }
+      if (this._labelRenderer && this._labelRenderer.dataType !== dtype) {
+        this._destroyLabelRenderer();
+      }
+      if (!this._labelRenderer) {
+        this._labelRenderer = new CATMAID.Pixi.OwnedRendererTypedSprites(
+            dtype, this._context.renderer, {
+              steps: [new LabelColorShaderStep(this)],
+              integerTextures: true,
+              reservedTextureUnits: 1,
+              beforeFlush: plugin => this._bindLabelTable(plugin),
+            });
+      }
+      return this._labelRenderer.spriteConstructor;
     }
 
     _checkDataType(dtype) {

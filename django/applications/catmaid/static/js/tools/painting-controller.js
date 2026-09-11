@@ -1187,6 +1187,10 @@
           default_block_size: {
             default: [256, 256, 1]
           },
+          // Where painting layers color labels: 'cpu' or 'gpu'.
+          label_coloring: {
+            default: 'cpu'
+          },
         },
         migrations: {
           0: function(settings) {

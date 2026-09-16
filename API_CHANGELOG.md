@@ -33,6 +33,21 @@ included in this changelog.
   Merge one label (`source`) into another one (`target`) in the whole writable
   stack, on all scale levels. Only owners can merge labels.
 
+- `GET /{project_id}/stacks/{stack_id}/label-space`,
+  `POST /{project_id}/stacks/{stack_id}/label-space`:
+  Get the label space of a stack with all its labels (class instances of class
+  "volumelabel"). POST creates the label space first if the stack has none yet.
+  Label volumes of the stack paint these labels, a label's ID is its value.
+
+- `POST /{project_id}/stacks/{stack_id}/label-space/labels`:
+  Create a new label (optional `name`) of the current user in the label space
+  of a stack, which is created if needed. With `max_value`, nothing is created
+  if the new label ID would be larger.
+
+- `POST /{project_id}/volume-labels/{label_id}`,
+  `DELETE /{project_id}/volume-labels/{label_id}`:
+  Rename or remove a label of a label space. Label volumes keep the value.
+
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).
   The neuron is by default only deleted if the skeleton was the only model of
@@ -48,9 +63,11 @@ included in this changelog.
   owners) and the creation and edition time.
 
 - `POST /{project_id}/writable-stacks/`:
-  The default data type is now uint32 (supported: uint8, uint16, uint32,
-  uint64), blocks are gzip compressed and new writable stacks have default
-  labels.
+  Writable stacks have a volume type (`type` in `metadata` and in the root
+  `attributes.json` of the N5 container): "label" (default, data type uint32
+  (default) or uint64, labels from the label space of the stack) or "raw"
+  (data type uint8 (default), uint16 or float32, with default labels). Blocks
+  are gzip compressed.
 
 - `GET /apis/schema/`:
   The API is now described by an OpenAPI 3 schema (YAML, or JSON with the

@@ -19,7 +19,7 @@ from catmaid.control import (authentication, user, group, log, message, client,
         useranalytics, user_evaluation, search, graphexport, transaction,
         graph2, circles, analytics, review, wiringdiagram, object, sampler,
         similarity, nat, origin, point, landmarks, project_token, pointcloud, pointset,
-        writable_stack)
+        writable_stack, label_space)
 
 from catmaid.history import record_request_action as record_view
 from catmaid.views import CatmaidView
@@ -154,6 +154,17 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/nearest-label$', writable_stack.nearest_label),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/merge-labels$', writable_stack.merge_labels),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
+]
+
+# Label spaces
+urlpatterns += [
+    re_path(r'^(?P<project_id>\d+)/stacks/(?P<stack_id>\d+)/label-space$',
+            record_view("labelspaces.create", "POST")(label_space.LabelSpaceDetail.as_view())),
+    re_path(r'^(?P<project_id>\d+)/stacks/(?P<stack_id>\d+)/label-space/labels$',
+            record_view("labelspaces.create_label")(label_space.create_label)),
+    re_path(r'^(?P<project_id>\d+)/volume-labels/(?P<label_id>\d+)$',
+            record_view("labelspaces.update_label", "POST")(
+                record_view("labelspaces.delete_label", "DELETE")(label_space.volume_label))),
 ]
 
 # General stack group access

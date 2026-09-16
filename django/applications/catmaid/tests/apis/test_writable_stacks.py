@@ -45,10 +45,15 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         ProjectStack.objects.create(project_id=self.test_project_id,
                                     stack=self.stack)
 
-    def create_writable_stack(self, dtype=None, block_size=(4, 4, 1)):
+    def create_writable_stack(self, dtype=None, block_size=(4, 4, 1),
+                              volume_type=None):
         metadata = {'block_size': list(block_size)}
         if dtype:
             metadata['dtype'] = dtype
+        if volume_type:
+            metadata['type'] = volume_type
+        elif dtype in ('uint8', 'uint16', 'float32'):
+            metadata['type'] = 'raw'
         response = self.client.post(f'/{self.test_project_id}/writable-stacks/', {
             'stack_id': self.stack.id,
             'name': 'Test painting',
@@ -103,15 +108,16 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         self.fake_authentication()
         ws = self.create_writable_stack()
 
+        # Label volumes by default, their labels come from the label space.
+        self.assertEqual('label', ws['metadata']['type'])
         self.assertEqual('uint32', ws['metadata']['dtype'])
-        self.assertEqual(8, len(ws['metadata']['labels']))
-        self.assertEqual({'value': '1', 'name': 'Label 1', 'color': '#e6194b'},
-                         ws['metadata']['labels'][0])
+        self.assertEqual([], ws['metadata']['labels'])
         self.assertTrue(ws['is_owner'])
         self.assertEqual([], ws['shared_with'])
 
         root = get_writable_stack_path(ws['path'])
         root_attrs = json.load(open(os.path.join(root, 'attributes.json')))
+        self.assertEqual('label', root_attrs['type'])
         self.assertEqual([[1, 1, 1], [2, 2, 1], [4, 4, 1]], root_attrs['downsamplingFactors'])
         for level, dims in enumerate([[20, 12, 3], [10, 6, 3], [5, 3, 3]]):
             attrs = json.load(open(os.path.join(root, f'volumes/main/s{level}', 'attributes.json')))
@@ -126,13 +132,35 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         listed = json.loads(response.content.decode('utf-8'))
         self.assertEqual([ws['id']], [w['id'] for w in listed])
 
-        # Unsupported data types are rejected
-        response = self.client.post(f'/{self.test_project_id}/writable-stacks/', {
-            'stack_id': self.stack.id,
-            'name': 'Float painting',
-            'metadata': json.dumps({'dtype': 'float32'}),
-        })
-        self.assertEqual(400, response.status_code)
+        # Raw volumes are uint8 by default and have predefined labels.
+        raw = self.create_writable_stack(volume_type='raw')
+        self.assertEqual('raw', raw['metadata']['type'])
+        raw_attrs = json.load(open(os.path.join(get_writable_stack_path(raw['path']),
+                                                'attributes.json')))
+        self.assertEqual('raw', raw_attrs['type'])
+        self.assertEqual('uint8', raw['metadata']['dtype'])
+        self.assertEqual(8, len(raw['metadata']['labels']))
+        self.assertEqual({'value': '1', 'name': 'Label 1', 'color': '#e6194b'},
+                         raw['metadata']['labels'][0])
+
+        # Each volume type allows only its data types.
+        for volume_type, dtype in (('label', 'float32'), ('label', 'uint8'),
+                                   ('raw', 'uint32'), ('raw', 'uint64'),
+                                   ('other', 'uint32'), ('raw', 'float64')):
+            response = self.client.post(f'/{self.test_project_id}/writable-stacks/', {
+                'stack_id': self.stack.id,
+                'name': 'Invalid painting',
+                'metadata': json.dumps({'type': volume_type, 'dtype': dtype}),
+            })
+            self.assertEqual(400, response.status_code, (volume_type, dtype))
+
+        # Writable stacks without volume type get one from their data type.
+        WritableStack.objects.filter(pk=raw['id']).update(metadata={'dtype': 'uint16'})
+        WritableStack.objects.filter(pk=ws['id']).update(metadata={'dtype': 'uint64'})
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/')
+        types = {w['id']: w['metadata']['type'] for w in
+                 json.loads(response.content.decode('utf-8'))}
+        self.assertEqual({ws['id']: 'label', raw['id']: 'raw'}, types)
 
     def test_write_blocks_and_scale_levels(self):
         self.fake_authentication()
@@ -232,6 +260,47 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         updated = json.loads(response.content.decode('utf-8'))
         self.assertEqual([{'value': str(label), 'name': 'Big', 'color': '#ff0000'}],
                          updated['metadata']['labels'])
+
+    def test_float32_raw_values(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack(dtype='float32')
+        self.assertEqual('raw', ws['metadata']['type'])
+        block = np.zeros((4, 4, 1), dtype=np.float32)
+        block[0:2, 0:2, 0] = 0.25
+        block[2, 2, 0] = -1.5
+        mask = (block != 0).astype(np.uint8)
+        response = self.write(ws['id'], 0, [((0, 0, 1), None, block, mask)], 'float32')
+        self.assertStatus(response)
+        s0 = self.read_level(ws, 0)
+        self.assertEqual(np.float32, s0.dtype)
+        self.assertEqual(4, (s0 == 0.25).sum())
+        self.assertEqual(-1.5, s0[2, 2, 1])
+        # The 2x2 group of 0.25 is the most frequent value
+        self.assertEqual(0.25, self.read_level(ws, 1)[0, 0, 1])
+
+        # Labels are floats, stored as strings
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/', {
+            'labels': json.dumps([{'value': '0.1', 'name': 'Tenth', 'color': '#ff0000'}]),
+        })
+        self.assertStatus(response)
+        self.assertEqual('0.1', json.loads(response.content.decode('utf-8'))
+                         ['metadata']['labels'][0]['value'])
+        for value in ('0', 'nan', 'inf', 'a'):
+            response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/', {
+                'labels': json.dumps([{'value': value}]),
+            })
+            self.assertEqual(400, response.status_code, value)
+
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/nearest-label',
+                                   {'x': 0, 'y': 0, 'z': 1})
+        self.assertEqual({'found': True, 'x': 0, 'y': 0, 'z': 1, 'label': '0.25'},
+                         json.loads(response.content.decode('utf-8')))
+
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/merge-labels',
+                                    {'source': '0.25', 'target': '-1.5'})
+        self.assertStatus(response)
+        self.assertEqual(4, json.loads(response.content.decode('utf-8'))['n_changed_voxels'])
+        self.assertEqual(5, (self.read_level(ws, 0) == -1.5).sum())
 
     def test_sharing(self):
         owner = User.objects.get(username='test2')

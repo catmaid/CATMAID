@@ -54,8 +54,17 @@ except ImportError:
                 'optional dependency. Writable stacks will therefore be disabled.')
 
 
-# Data types labels can be painted with
-SUPPORTED_DTYPES = ('uint8', 'uint16', 'uint32', 'uint64')
+# Volume types and the data types they allow, the first one is the default.
+# Label volumes use labels of the label space of their stack (see
+# catmaid.control.label_space), raw volumes (e.g. sensor data) are painted
+# with values from their own list of labels.
+VOLUME_TYPES = {
+    'label': ('uint32', 'uint64'),
+    'raw': ('uint8', 'uint16', 'float32'),
+}
+DEFAULT_VOLUME_TYPE = 'label'
+# Data types that can be painted
+SUPPORTED_DTYPES = ('uint8', 'uint16', 'uint32', 'uint64', 'float32')
 DEFAULT_DTYPE = 'uint32'
 DEFAULT_BLOCK_SIZE = [256, 256, 1]
 DEFAULT_DATASET = 'volumes/main'
@@ -318,7 +327,7 @@ class LabelVolume:
         return np.array(positions, dtype=np.int64).reshape(-1, 3)
 
     def nearest_labeled_voxel(self, point, resolution,
-                              level: int = 0) -> Optional[Tuple[List[int], int]]:
+                              level: int = 0) -> Optional[Tuple[List[int], Any]]:
         """The non-background voxel (x, y, z) of a scale level that is closest
         to a point in voxel coordinates of this level, together with its label.
         Distances are physical, i.e. scaled by the resolution (x, y, z) of the
@@ -357,7 +366,7 @@ class LabelVolume:
             j = int(np.argmin(distances))
             if distances[j] < best_distance:
                 best_distance = distances[j]
-                best = (coords[j].tolist(), int(block[tuple(local[j])]))
+                best = (coords[j].tolist(), block[tuple(local[j])].item())
         return best
 
     def get_voxels(self, level: int, coords: np.ndarray) -> np.ndarray:
@@ -523,9 +532,11 @@ def default_downsample_factors(stack: Stack) -> List[List[int]]:
 
 
 def create_label_n5(full_path: str, stack: Stack, dataset: str, dtype: str,
-                    block_size: List[int], resolution: List[float]):
+                    block_size: List[int], resolution: List[float],
+                    volume_type: str):
     """Create an empty N5 container with one dataset per scale level of the
-    reference stack.
+    reference stack. The volume type ("label" or "raw") is stored as "type" in
+    the root attributes.
     """
     if stack.downsample_factors:
         downsample_factors = [[int(f.x), int(f.y), int(f.z)] for f in stack.downsample_factors]
@@ -535,6 +546,7 @@ def create_label_n5(full_path: str, stack: Stack, dataset: str, dtype: str,
     dimensions = [stack.dimension.x, stack.dimension.y, stack.dimension.z]
     root_attributes = {
         "n5": "2.1.3",
+        "type": volume_type,
         "pixelResolution": {
             "unit": "nm",
             "dimensions": resolution,
@@ -568,10 +580,37 @@ def default_labels() -> List[Dict[str, Any]]:
             for n, color in enumerate(DEFAULT_LABEL_COLORS)]
 
 
-def parse_label_value(value, dtype) -> int:
-    """Parse a (non-background) label value, e.g. from a string, and check
-    that it fits into the data type.
+def get_volume_type(metadata: Dict[str, Any]) -> str:
+    """The volume type of a writable stack. Writable stacks without one are
+    label volumes if their data type is allowed for them and raw volumes
+    otherwise.
     """
+    volume_type = metadata.get('type')
+    if volume_type in VOLUME_TYPES:
+        return volume_type
+    dtype = metadata.get('dtype', DEFAULT_DTYPE)
+    return 'label' if dtype in VOLUME_TYPES['label'] else 'raw'
+
+
+def is_float_dtype(dtype) -> bool:
+    return np.dtype(dtype).kind == 'f'
+
+
+def parse_label_value(value, dtype) -> Any:
+    """Parse a (non-background) label value, e.g. from a string, and check
+    that it fits into the data type. Integer data types have integer labels
+    (int), float data types finite non-zero labels (float).
+    """
+    if is_float_dtype(dtype):
+        try:
+            parsed = float(str(value))
+        except ValueError:
+            raise ValueError(f'Invalid label value: {value}')
+        max_value = float(np.finfo(np.dtype(dtype)).max)
+        if not np.isfinite(parsed) or parsed == 0 or abs(parsed) > max_value:
+            raise ValueError('Label values need to be finite non-zero numbers')
+        return float(np.dtype(dtype).type(parsed))
+
     max_value = np.iinfo(np.dtype(dtype)).max if dtype in SUPPORTED_DTYPES else 2**64 - 1
     try:
         parsed = int(str(value))
@@ -580,6 +619,16 @@ def parse_label_value(value, dtype) -> int:
     if parsed < 1 or parsed > max_value:
         raise ValueError(f'Label values need to be between 1 and {max_value}')
     return parsed
+
+
+def format_label_value(value) -> str:
+    """Label values as strings, e.g. for JSON, where uint64 values don't fit
+    into numbers. Floats use the shortest representation of their float32
+    value.
+    """
+    if isinstance(value, (float, np.floating)):
+        return np.format_float_positional(np.float32(value), trim='-')
+    return str(int(value))
 
 
 def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
@@ -598,7 +647,7 @@ def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
             raise ValueError(f'Label value {value} is used more than once')
         seen.add(value)
         result.append({
-            'value': str(value),
+            'value': format_label_value(value),
             'name': str(label.get('name') or f'Label {value}'),
             'color': str(label.get('color') or '#ffffff'),
         })
@@ -607,6 +656,8 @@ def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
 
 def writable_stack_info(writable_stack: WritableStack, user: User,
                         shares=None) -> Dict[str, Any]:
+    metadata = dict(writable_stack.metadata)
+    metadata['type'] = get_volume_type(metadata)
     info = {
         'id': writable_stack.id,
         'user_id': writable_stack.user_id,
@@ -616,7 +667,7 @@ def writable_stack_info(writable_stack: WritableStack, user: User,
         'name': writable_stack.name,
         'path': writable_stack.path,
         'filetype': writable_stack.filetype,
-        'metadata': writable_stack.metadata,
+        'metadata': metadata,
         'creation_time': writable_stack.creation_time.isoformat(),
         'edition_time': writable_stack.edition_time.isoformat(),
         'is_owner': writable_stack.user_id == user.id,
@@ -709,8 +760,12 @@ class WritableStackList(APIView):
           required: true
         - name: metadata
           description: |
-            Optional JSON object with "dtype" (uint8, uint16, uint32 (default)
-            or uint64), "block_size" (default [256, 256, 1]) and "labels".
+            Optional JSON object with "type" ("label" (default) or
+            "raw"), "dtype" (uint32 (default) or uint64 for label volumes,
+            uint8 (default), uint16 or float32 for raw volumes), "block_size"
+            (default [256, 256, 1]) and "labels". Label volumes paint labels
+            of the label space of the stack, by default they have no own
+            labels.
           type: string
           paramType: form
           required: false
@@ -734,22 +789,30 @@ class WritableStackList(APIView):
         if not isinstance(metadata, dict):
             raise ValueError('The metadata parameter has to be a JSON object')
 
-        dtype = str(metadata.get('dtype') or DEFAULT_DTYPE).lower()
-        if dtype not in SUPPORTED_DTYPES:
-            raise ValueError(f'Unsupported data type: {dtype}, use one of: '
-                             f'{", ".join(SUPPORTED_DTYPES)}')
+        volume_type = str(metadata.get('type') or DEFAULT_VOLUME_TYPE).lower()
+        if volume_type not in VOLUME_TYPES:
+            raise ValueError(f'Unsupported volume type: {volume_type}, use one '
+                             f'of: {", ".join(VOLUME_TYPES.keys())}')
+        allowed_dtypes = VOLUME_TYPES[volume_type]
+        dtype = str(metadata.get('dtype') or allowed_dtypes[0]).lower()
+        if dtype not in allowed_dtypes:
+            raise ValueError(f'Unsupported data type for {volume_type} volumes: '
+                             f'{dtype}, use one of: {", ".join(allowed_dtypes)}')
 
         block_size = metadata.get('block_size') or DEFAULT_BLOCK_SIZE
         if not isinstance(block_size, list) or len(block_size) != 3 or \
                 any(not isinstance(b, int) or b < 1 or b > 1024 for b in block_size):
             raise ValueError('The block size needs to be three integers between 1 and 1024')
 
-        labels = validate_labels(metadata['labels'], dtype) \
-                if 'labels' in metadata else default_labels()
+        if 'labels' in metadata:
+            labels = validate_labels(metadata['labels'], dtype)
+        else:
+            labels = default_labels() if volume_type == 'raw' else []
 
         resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
         metadata = {
             'dataset': DEFAULT_DATASET,
+            'type': volume_type,
             'dtype': dtype,
             'compression': DEFAULT_COMPRESSION,
             'block_size': block_size,
@@ -778,7 +841,8 @@ class WritableStackList(APIView):
             writable_stack.save()
 
             create_label_n5(get_writable_stack_path(writable_stack.path), stack,
-                            metadata['dataset'], dtype, block_size, resolution)
+                            metadata['dataset'], dtype, block_size, resolution,
+                            volume_type)
 
         writable_stack.refresh_from_db()
         return JsonResponse(writable_stack_info(writable_stack, request.user))
@@ -1113,7 +1177,7 @@ def nearest_label(request:HttpRequest, project_id, writable_stack_id) -> JsonRes
         'x': x,
         'y': y,
         'z': z,
-        'label': str(label),
+        'label': format_label_value(label),
     })
 
 

@@ -100,17 +100,20 @@
               return type === 'display' ? escapeHTML(title) : title;
             },
           }, {
-            title: 'Labels',
+            title: 'Type',
             data: 'metadata',
             orderable: false,
             render: (data, type, row) => {
-              let labels = data.labels || [];
-              if (type !== 'display') return labels.map(l => l.name).join(' ');
+              let volumeType = CATMAID.WritableStack.volumeType(row);
+              let text = `${volumeType === 'label' ? 'Label' : 'Raw'}, ${data.dtype || ''}`;
+              // Label volumes use the labels of the label space of their stack.
+              let labels = volumeType === 'raw' ? (data.labels || []) : [];
+              if (type !== 'display') return `${text} ${labels.map(l => l.name).join(' ')}`;
               let swatches = labels.slice(0, 8).map(l =>
                   `<span class="painting-label-swatch" style="background-color: ${escapeHTML(l.color)}" ` +
                   `title="${escapeHTML(l.name)} (${escapeHTML(l.value)})"></span>`);
               let more = labels.length > 8 ? ` +${labels.length - 8}` : '';
-              return `${data.dtype || ''} ${swatches.join('')}${more}`;
+              return `${escapeHTML(text)} ${swatches.join('')}${more}`;
             },
           }, {
             title: 'Last change',

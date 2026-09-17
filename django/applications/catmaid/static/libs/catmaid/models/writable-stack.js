@@ -24,8 +24,9 @@
 
   /**
    * Create a new writable stack for a reference stack in the specified
-   * project. The optional metadata can contain the `dtype` ('uint32' by
-   * default), the `block_size` and the initial `labels`.
+   * project. The optional metadata can contain the `type` ('label' by
+   * default or 'raw', see VOLUME_TYPES), the `dtype` (the first one of the
+   * volume type by default), the `block_size` and the initial `labels`.
    */
   WritableStack.create = function(projectId, stackId, name, metadata = {}) {
     return CATMAID.fetch(`${projectId}/writable-stacks/`, 'POST', {
@@ -124,10 +125,60 @@
   };
 
   /**
+   * Volume types and the data types they allow, the first one is the
+   * default. Label volumes (e.g. segmentations) paint labels of the label
+   * space of their stack (see CATMAID.LabelSpace), which are created as
+   * needed. Raw volumes (e.g. sensor data) paint values from their own list
+   * of labels.
+   */
+  WritableStack.VOLUME_TYPES = Object.freeze({
+    label: Object.freeze(['uint32', 'uint64']),
+    raw: Object.freeze(['uint8', 'uint16', 'float32']),
+  });
+
+  /**
+   * The volume type of a writable stack: 'label' or 'raw'.
+   */
+  WritableStack.volumeType = function(writableStack) {
+    let type = writableStack.metadata.type;
+    if (WritableStack.VOLUME_TYPES.hasOwnProperty(type)) {
+      return type;
+    }
+    let dtype = writableStack.metadata.dtype || 'uint32';
+    return WritableStack.VOLUME_TYPES.label.includes(dtype) ? 'label' : 'raw';
+  };
+
+  WritableStack.isLabelVolume = function(writableStack) {
+    return WritableStack.volumeType(writableStack) === 'label';
+  };
+
+  /**
+   * The labels with defined colors of a writable stack. Label volumes show
+   * all labels in hash colors, raw volumes use the colors of their labels.
+   */
+  WritableStack.coloredLabels = function(writableStack) {
+    return WritableStack.isLabelVolume(writableStack) ? [] :
+        (writableStack.metadata.labels || []);
+  };
+
+  WritableStack.isFloatDtype = function(dtype) {
+    return dtype.startsWith('float');
+  };
+
+  /**
    * Convert a label value (e.g. a string) into the type the block data of a
-   * writable stack uses: BigInt for 64 bit data, Number otherwise.
+   * writable stack uses: BigInt for 64 bit data, Number otherwise. Float32
+   * values are rounded to float32, so that they compare equal to stored
+   * values.
    */
   WritableStack.parseLabelValue = function(value, dtype) {
+    if (WritableStack.isFloatDtype(dtype)) {
+      let number = Number(value);
+      if (String(value).trim() === '' || !Number.isFinite(number)) {
+        throw new CATMAID.ValueError(`Invalid value: ${value}`);
+      }
+      return dtype === 'float32' ? Math.fround(number) : number;
+    }
     if (dtype.endsWith('64')) {
       return BigInt(String(value));
     }
@@ -139,9 +190,43 @@
   };
 
   /**
-   * The largest label value a data type can represent, as BigInt.
+   * A label value as string. Float32 values get the shortest representation
+   * that is read back as the same float32 value, e.g. '0.1'.
+   */
+  WritableStack.formatLabelValue = function(value, dtype) {
+    if (dtype === 'float32' && typeof value === 'number') {
+      for (let precision = 1; precision <= 9; ++precision) {
+        let text = String(Number(value.toPrecision(precision)));
+        if (Math.fround(Number(text)) === value) return text;
+      }
+    }
+    return String(value);
+  };
+
+  /**
+   * Whether a value can be painted as label into a writable stack: a
+   * positive integer that fits into integer data types or a finite non-zero
+   * number for float data types.
+   */
+  WritableStack.isValidLabelValue = function(value, dtype) {
+    try {
+      let parsed = WritableStack.parseLabelValue(value, dtype);
+      if (WritableStack.isFloatDtype(dtype)) {
+        return parsed !== 0 && Number.isFinite(parsed);
+      }
+      return BigInt(parsed) > BigInt(0) && BigInt(parsed) <= WritableStack.maxLabelValue(dtype);
+    } catch (error) {
+      return false;
+    }
+  };
+
+  /**
+   * The largest label value an integer data type can represent, as BigInt.
    */
   WritableStack.maxLabelValue = function(dtype) {
+    if (WritableStack.isFloatDtype(dtype)) {
+      throw new CATMAID.ValueError(`No maximum label value for ${dtype}`);
+    }
     let bits = parseInt(dtype.replace(/\D/g, ''), 10);
     return (BigInt(1) << BigInt(bits)) - BigInt(1);
   };

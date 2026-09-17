@@ -73,11 +73,24 @@ vec4 labelHashColor(uint n) {
       float(labelHueChannel((h + 32768u) % 49152u)), 255.0) / 255.0;
 }`;
 
+  // Float values are hashed by their float32 bit pattern.
+  const floatValue = new Float32Array(1);
+  const floatBits = new Uint32Array(floatValue.buffer);
+
+  function float32Bits(value) {
+    floatValue[0] = value;
+    return floatBits[0];
+  }
+
   /**
    * A deterministic color for labels without a defined color, as CSS hex
-   * string.
+   * string. Values of float data types (dtype) are colored by their float32
+   * bit pattern.
    */
-  CATMAID.WritableStack.hashColor = function(value) {
+  CATMAID.WritableStack.hashColor = function(value, dtype = undefined) {
+    if (dtype && CATMAID.WritableStack.isFloatDtype(dtype)) {
+      value = float32Bits(Number(value));
+    }
     let c = hashColorPacked(value);
     let rgb = ((c & 0xff) << 16) | (c & 0xff00) | ((c >>> 16) & 0xff);
     return '#' + rgb.toString(16).padStart(6, '0');
@@ -198,7 +211,9 @@ vec4 labelColor(uvec4 s) {
    * while views are drawn. Optionally, labels are colored on the GPU instead
    * (labelColoring 'gpu', needs WebGL 2): blocks are uploaded as integer
    * textures and a shader step (LabelColorShaderStep) colors them while they
-   * are drawn. Both give the same colors.
+   * are drawn. Both give the same colors. Float values (raw float32
+   * volumes) are always colored on the CPU, values without defined color
+   * get the hash color of their float32 bit pattern.
    *
    * The Object Label Color Map filter of PixiLayer isn't used for this:
    *
@@ -245,7 +260,7 @@ vec4 labelColor(uvec4 s) {
       if (settings && settings.label_coloring === 'gpu') {
         this.setLabelColoring('gpu');
       }
-      this.setLabels(writableStack.metadata.labels || []);
+      this.setLabels(CATMAID.WritableStack.coloredLabels(writableStack));
     }
 
     unregister() {
@@ -278,7 +293,6 @@ vec4 labelColor(uvec4 s) {
       this._colorCacheKeys.fill(0);
       this._labelTable = makeLabelTable(this.labelColors);
       this._labelTableChanged = true;
-      this.writableStack.metadata.labels = labels;
       this.refreshTiles();
     }
 
@@ -292,6 +306,10 @@ vec4 labelColor(uvec4 s) {
       }
       if (mode === 'gpu' && !(this._context.renderer.gl instanceof WebGL2RenderingContext)) {
         CATMAID.warn('Coloring labels on the GPU needs WebGL 2, coloring them on the CPU');
+        mode = 'cpu';
+      }
+      if (mode === 'gpu' && this._floatValues) {
+        // The GPU shader colors integer labels only.
         mode = 'cpu';
       }
       if (mode === this.labelColoring) return;
@@ -425,6 +443,22 @@ vec4 labelColor(uvec4 s) {
       return color === undefined ? hashColorPacked(value) : color;
     }
 
+    /**
+     * The color of a float value, cached by its bit pattern.
+     */
+    _colorForFloat(value) {
+      let bits = float32Bits(value);
+      let slot = Math.imul(bits, 0x9E3779B1) >>> (32 - COLOR_CACHE_BITS);
+      if (this._colorCacheKeys[slot] === bits) {
+        return this._colorCacheColors[slot];
+      }
+      let color = this.labelColors.get(value);
+      if (color === undefined) color = hashColorPacked(bits);
+      this._colorCacheKeys[slot] = bits;
+      this._colorCacheColors[slot] = color;
+      return color;
+    }
+
     _sliceToTexture(slice, pixiTex) {
       if (this.labelColoring === 'gpu') {
         // Labels are uploaded as integer textures and colored by the shader.
@@ -441,6 +475,7 @@ vec4 labelColor(uvec4 s) {
       }
       let {data, offset, stride} = slice.selection;
       let bigLabels = this._bigLabels;
+      let floatValues = this._floatValues;
       // Look up colors only once per run of equal labels.
       let lastValue = 0, lastColor = 0;
       for (let j = 0; j < h; ++j) {
@@ -450,7 +485,8 @@ vec4 labelColor(uvec4 s) {
           if (v == 0) continue;
           if (v !== lastValue) {
             lastValue = v;
-            lastColor = this._colorFor(typeof v === 'number' && bigLabels ? BigInt(v) : v);
+            lastColor = floatValues ? this._colorForFloat(v) :
+                this._colorFor(typeof v === 'number' && bigLabels ? BigInt(v) : v);
           }
           colors[i + w * j] = lastColor;
         }
@@ -462,6 +498,10 @@ vec4 labelColor(uvec4 s) {
 
     get _bigLabels() {
       return (this.writableStack.metadata.dtype || '').endsWith('64');
+    }
+
+    get _floatValues() {
+      return CATMAID.WritableStack.isFloatDtype(this.writableStack.metadata.dtype || '');
     }
 
     /**

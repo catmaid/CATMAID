@@ -2444,12 +2444,16 @@
               "Default label",
               settings[SETTINGS_SCOPE].label,
               "The label value the painting tool starts with on painting " +
-              "layers you didn't paint on yet. If empty or too large for the " +
-              "data type of a painting layer, its first predefined label is used.",
+              "layers you didn't paint on yet. For raw painting layers, their " +
+              "first predefined label is used if it is empty or invalid for " +
+              "their data type. Label painting layers use it only if it is " +
+              "a label of their label space, otherwise no label is active " +
+              "and painting creates a new label.",
               function() {
                 var value = this.value.trim();
                 if (!CATMAID.PaintingTool.isValidDefaultLabel(value)) {
-                  CATMAID.warn("Labels need to be positive integers (up to 2^64 - 1)");
+                  CATMAID.warn("Labels need to be positive integers (up to 2^64 - 1) " +
+                      "or non-zero numbers for float data");
                   return;
                 }
                 set('label', value);
@@ -2471,6 +2475,22 @@
               }),
           settings,
           'remember_last_used',
+          SETTINGS_SCOPE));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Default volume type",
+              {'Label': 'label', 'Raw': 'raw'},
+              "The volume type new painting layers have by default. Label " +
+              "volumes (e.g. segmentations) paint labels of the label space " +
+              "of their stack, raw volumes (e.g. sensor data) values from " +
+              "their own list of labels.",
+              function() {
+                set('default_volume_type', this.value);
+              },
+              settings[SETTINGS_SCOPE].default_volume_type),
+          settings,
+          'default_volume_type',
           SETTINGS_SCOPE));
 
       ds.append(wrapSettingsControl(

@@ -21,6 +21,39 @@ QUnit.test('Writable stack label helpers', function(assert) {
   assert.throws(() => WS.parseLabelValue('-1', 'uint32'), 'rejects negative labels');
   assert.strictEqual(WS.maxLabelValue('uint32'), BigInt(4294967295), 'max uint32 label');
   assert.strictEqual(WS.maxLabelValue('uint64'), BigInt('18446744073709551615'), 'max uint64 label');
+
+  // Float values are rounded to float32 and written as short as possible.
+  assert.strictEqual(WS.parseLabelValue('0.1', 'float32'), Math.fround(0.1), 'parses float32 values');
+  assert.strictEqual(WS.parseLabelValue('-2.5', 'float32'), -2.5, 'negative float values');
+  assert.throws(() => WS.parseLabelValue('a', 'float32'), 'rejects invalid float values');
+  assert.throws(() => WS.parseLabelValue('', 'float32'), 'rejects empty float values');
+  assert.strictEqual(WS.formatLabelValue(Math.fround(0.1), 'float32'), '0.1', 'short float32 values');
+  assert.strictEqual(WS.formatLabelValue(Math.fround(1 / 3), 'float32'), '0.33333334',
+      'float32 values with full precision');
+  assert.strictEqual(WS.formatLabelValue(7, 'uint32'), '7', 'integer values');
+  assert.strictEqual(WS.formatLabelValue(BigInt('18446744073709551615'), 'uint64'),
+      '18446744073709551615', '64 bit values');
+
+  assert.ok(WS.isValidLabelValue('4294967295', 'uint32'), 'largest uint32 label');
+  assert.notOk(WS.isValidLabelValue('4294967296', 'uint32'), 'too large for uint32');
+  assert.ok(WS.isValidLabelValue('4294967296', 'uint64'), 'fits into uint64');
+  assert.notOk(WS.isValidLabelValue('0', 'uint8'), 'background is no label');
+  assert.notOk(WS.isValidLabelValue('1.5', 'uint16'), 'integer data needs integer labels');
+  assert.ok(WS.isValidLabelValue('1.5', 'float32'), 'float label');
+  assert.notOk(WS.isValidLabelValue('0', 'float32'), 'float background is no label');
+  assert.notOk(WS.isValidLabelValue('Infinity', 'float32'), 'float labels are finite');
+});
+
+QUnit.test('Writable stack volume types', function(assert) {
+  let WS = CATMAID.WritableStack;
+  let ws = metadata => ({metadata});
+  assert.deepEqual(Array.from(WS.VOLUME_TYPES.label), ['uint32', 'uint64'], 'label data types');
+  assert.deepEqual(Array.from(WS.VOLUME_TYPES.raw), ['uint8', 'uint16', 'float32'], 'raw data types');
+  assert.strictEqual(WS.volumeType(ws({type: 'raw', dtype: 'uint8'})), 'raw', 'explicit raw');
+  assert.strictEqual(WS.volumeType(ws({type: 'label', dtype: 'uint64'})), 'label', 'explicit label');
+  assert.strictEqual(WS.volumeType(ws({dtype: 'uint32'})), 'label', 'uint32 without type is a label volume');
+  assert.strictEqual(WS.volumeType(ws({dtype: 'uint16'})), 'raw', 'uint16 without type is a raw volume');
+  assert.ok(WS.isLabelVolume(ws({})), 'uint32 is the default data type');
 });
 
 QUnit.test('Painting brush sizes', function(assert) {
@@ -75,4 +108,11 @@ QUnit.test('Painting label hash colors', function(assert) {
     if (WS.hashColor(v) === WS.hashColor(v + 1)) ++sameAsNext;
   }
   assert.strictEqual(sameAsNext, 0, 'neighboring labels have different colors');
+
+  // Float values are colored by their float32 bit pattern.
+  let bits = value => new Uint32Array(new Float32Array([value]).buffer)[0];
+  assert.strictEqual(CATMAID.WritableStack.hashColor(0.5, 'float32'),
+      CATMAID.WritableStack.hashColor(bits(0.5)), 'float colors from bit patterns');
+  assert.notStrictEqual(CATMAID.WritableStack.hashColor(0.5, 'float32'),
+      CATMAID.WritableStack.hashColor(0.25, 'float32'), 'different floats, different colors');
 });

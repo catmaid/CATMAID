@@ -1,5 +1,8 @@
 (function(CATMAID) {
 
+  // The brush menu lists at most this many labels of a painting layer.
+  const MAX_LABEL_MENU_ITEMS = 20;
+
   /**
    * Constructor for the tracing tool.
    */
@@ -692,26 +695,43 @@
 
             let activeLabel = controller.getActiveLabel();
             let labels = controller.getLabels();
+            let isLabelVolume = CATMAID.WritableStack.isLabelVolume(ws);
             let labelItems = [{
-              title: '(none)',
+              title: isLabelVolume ? '(none, click creates new label)' : '(none)',
               note: 'D',
               active: activeLabel === null,
               action: choose(() => controller.setActiveLabel(null)),
-            }].concat(labels.map((l, i) => ({
-              title: `${l.name} (${l.value})`,
+            }].concat(labels.slice(0, MAX_LABEL_MENU_ITEMS).map((l, i) => ({
+              title: l.title,
               // The first eight labels can be selected with keys 1-8.
               note: i < 8 ? String(i + 1) : '',
               active: l.value === activeLabel,
               action: choose(() => controller.setActiveLabel(l.value)),
             })));
-            if (activeLabel !== null && !labels.some(l => l.value === activeLabel)) {
+            if (activeLabel !== null && !labels.slice(0, MAX_LABEL_MENU_ITEMS)
+                .some(l => l.value === activeLabel)) {
+              let label = labels.find(l => l.value === activeLabel);
               labelItems.push({
-                title: `Label ${activeLabel}`,
+                title: label ? label.title : `Label ${activeLabel}`,
                 active: true,
                 action: choose(() => {}),
               });
             }
-            if (CATMAID.WritableStack.isOwner(ws)) {
+            if (labels.length > MAX_LABEL_MENU_ITEMS) {
+              labelItems.push({
+                title: `${labels.length - MAX_LABEL_MENU_ITEMS} more labels…`,
+                action: choose(() => controller.editLabels()),
+              });
+            }
+            if (isLabelVolume) {
+              labelItems.push({
+                title: 'New label',
+                action: choose(() => controller.newLabel().catch(CATMAID.handleError)),
+              }, {
+                title: 'Label space…',
+                action: choose(() => controller.editLabels()),
+              });
+            } else if (CATMAID.WritableStack.isOwner(ws)) {
               labelItems.push({
                 title: 'Edit labels…',
                 action: choose(() => controller.editLabels()),

@@ -1,0 +1,31 @@
+<p>
+Label painting layers (see the <em>Painting layers</em> widget) paint labels of
+the label space of their stack. All label painting layers of a stack share it,
+so that labels are unique across users. This widget lists the labels of the
+label space of the stack in the focused stack viewer.
+</p>
+
+<p>
+Each label has an ID, which is the value painted into label painting layers,
+and an optional name. Labels without name are shown with their ID. Labels are
+created by users: painting into a label painting layer without active label
+creates a new label and paints with it right away, as do <em>New</em> in the
+painting tool bar and <em>New label</em> in the brush menu of the tracing tool.
+<em>Add label</em> in this widget creates a label too. The label space of a
+stack is created when painting into one of its label painting layers starts or
+with its first label.
+</p>
+
+<p>
+<em>Paint</em> (or a double click on a label) makes a label the active label,
+if you paint into a label painting layer of the stack. <em>Rename</em> changes
+the name of a label and <em>Remove</em> removes it from the label space. Voxels
+painted with a removed label keep their value, its ID isn't used for new labels.
+Only the creator of a label (and administrators) can rename or remove it.
+</p>
+
+<p>
+Label painting layers can contain other values too, e.g. from imported data,
+which aren't listed here. Raw painting layers (e.g. sensor data) don't use
+label spaces, they have their own list of labels.
+</p>

@@ -6,6 +6,17 @@ lists your own painting layers and the ones other users shared with you.
 </p>
 
 <p>
+Painting layers have one of two volume types, which are chosen when they are
+created. <em>Label</em> volumes (the default, e.g. for segmentations) have the
+data type uint32 or uint64 and paint labels of the label space of their stack
+(see the <em>Label space</em> widget), which all label volumes of the stack
+share. Painting without active label creates a new label. <em>Raw</em> volumes
+(e.g. for sensor data) have the data type uint8, uint16 or float32 and paint
+values from their own list of labels with names and colors. Without active
+label, nothing is painted.
+</p>
+
+<p>
 <em>Show</em> adds a painting layer to all open stack viewers of its stack,
 <em>Hide</em> removes it again. Painting layers are reloaded from the server
 when they are shown. To see changes others made in the meantime, use
@@ -37,8 +48,11 @@ after a confirmation. The brush can be a circle, a square or a fill, which repla
 connected area of the clicked label in the visible part of the section. Its
 size is the diameter in voxels of the shown scale level (up to 400) and can be
 changed in steps of 10 with <kbd>[</kbd> and <kbd>]</kbd>. If <em>Overwrite</em> is unchecked
-(<kbd>I</kbd> toggles it), only unlabeled voxels are painted. Labels with names and colors can be defined per
-painting layer, other label values can be entered in the tool bar. The
+(<kbd>I</kbd> toggles it), only unlabeled voxels are painted. The labels to choose
+from are the labels of the label space of the stack for label volumes (<em>New</em>
+creates a new one, <em>Labels…</em> opens the <em>Label space</em> widget) and
+labels with names and colors defined per painting layer for raw volumes. Other
+label values can be entered in the tool bar. The
 crosshair button next to the painting layer moves the view to the painted
 location of this layer closest to the current one.
 </p>

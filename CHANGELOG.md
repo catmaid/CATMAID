@@ -91,13 +91,28 @@ Graph Widget 2:
 
 Painting tool:
 
-- Painting layers store labels of a configurable data type: uint32 (default),
-  uint64, uint16 or uint8. Each painting layer has predefined labels with
-  names and colors (Labels… in the tool bar), and any other label value can be
-  entered. A right click or `A` picks the label under the cursor, keys `1` to
-  `8` select the first eight predefined labels and `D` selects none. The
-  crosshair button next to the painting layer in the tool bar moves the view
-  to the closest painted location of this layer.
+- Painting layers are label volumes (default, e.g. for segmentations, data
+  type uint32 or uint64) or raw volumes (e.g. for sensor data, data type
+  uint8, uint16 or float32), chosen when they are created.
+
+- Label volumes paint labels of the label space of their stack, which all
+  label volumes of the stack share, so that labels are unique across users.
+  Labels are class instances (class "volumelabel") whose ID is the painted
+  value, without name by default. Painting without active label creates a new
+  label and paints with it right away ("New" in the tool bar does the same).
+  The label space of a stack is created when painting into one of its label
+  volumes starts.
+
+- The new Label space widget lists the labels of the label space of the stack
+  in the focused stack viewer. Labels can be added, renamed, removed and
+  selected for painting.
+
+- Raw volumes have predefined labels with names and colors (Labels… in the
+  tool bar). Without active label, nothing is painted. In both volume types,
+  any other label value can be entered. A right click or `A` picks the label
+  under the cursor, keys `1` to `8` select the first eight labels and `D`
+  selects none. The crosshair button next to the painting layer in the tool
+  bar moves the view to the closest painted location of this layer.
 
 - Brushes can be circles or squares of a configurable size (in voxels of the
   shown scale level, up to 400, `[` and `]` change it in steps of 10) or a

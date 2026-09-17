@@ -70,6 +70,12 @@
     let merging = false;
     // Painting requests run one after the other.
     let paintQueue = Promise.resolve();
+    // The label space of the active stack viewer's primary stack, if loaded.
+    // Label volumes paint its labels.
+    let labelSpace = null;
+    // A label that is being created, to create only one for clicks in quick
+    // succession.
+    let pendingNewLabel = null;
 
     const actions = [];
 
@@ -338,11 +344,91 @@
     };
 
     /**
-     * The predefined labels of the active writable stack.
+     * Whether the active writable stack is a label volume, which paints
+     * labels of the label space of its stack.
+     */
+    this.isLabelVolume = function() {
+      let ws = writableStacks.get(activeWritableStackId);
+      return !!ws && CATMAID.WritableStack.isLabelVolume(ws);
+    };
+
+    /**
+     * The label space of the stack that is painted on, null until loaded.
+     */
+    this.getLabelSpace = function() {
+      return labelSpace;
+    };
+
+    /**
+     * The labels to choose from: for label volumes the labels of the label
+     * space of their stack, for raw volumes their own predefined labels.
+     * Labels have a `value` (string), `name`, `color` and `title`.
      */
     this.getLabels = function() {
       let ws = writableStacks.get(activeWritableStackId);
-      return (ws && ws.metadata.labels) || [];
+      if (!ws) return [];
+      if (CATMAID.WritableStack.isLabelVolume(ws)) {
+        if (!labelSpace) return [];
+        let dtype = this.getDtype();
+        return labelSpace.labels.map(l => ({
+          value: String(l.id),
+          name: l.name,
+          color: CATMAID.WritableStack.hashColor(CATMAID.WritableStack.parseLabelValue(l.id, dtype)),
+          title: CATMAID.LabelSpace.labelTitle(l),
+        }));
+      }
+      return (ws.metadata.labels || []).map(l => Object.assign({
+        title: `${l.name} (${l.value})`,
+      }, l));
+    };
+
+    /**
+     * Load the label space of the active stack viewer's primary stack. With
+     * `create`, it is created if the stack has none yet.
+     */
+    let loadLabelSpace = (create) => {
+      if (!activeStackViewer) return Promise.resolve();
+      let stackId = activeStackViewer.primaryStack.id;
+      return CATMAID.LabelSpace.get(project.id, stackId, create)
+        .then(space => {
+          if (activeStackViewer && activeStackViewer.primaryStack.id === stackId) {
+            labelSpace = space;
+            this.trigger(PaintingController.EVENT_CHANGED);
+          }
+        });
+    };
+
+    /**
+     * Create a new label in the label space of the stack and make it the
+     * active label. Resolves with its value (string). While a label is
+     * created, the same promise is returned.
+     */
+    this.newLabel = function() {
+      if (pendingNewLabel) return pendingNewLabel;
+      let ws = this.getActiveWritableStack();
+      if (!ws || !activeStackViewer) {
+        return Promise.reject(new CATMAID.Warning('Please select a painting layer first'));
+      }
+      if (!CATMAID.WritableStack.isLabelVolume(ws)) {
+        return Promise.reject(new CATMAID.Warning('Only label volumes use labels of label spaces'));
+      }
+      let maxValue = CATMAID.WritableStack.maxLabelValue(this.getDtype());
+      pendingNewLabel = CATMAID.LabelSpace.createLabel(project.id,
+          activeStackViewer.primaryStack.id, {maxValue: maxValue})
+        .then(label => {
+          let value = String(label.id);
+          // The label is only active for the writable stack it was created
+          // for.
+          if (activeWritableStackId === ws.id) {
+            this.setActiveLabel(value);
+          }
+          CATMAID.status(`New label ${value}`);
+          return value;
+        })
+        .finally(() => {
+          pendingNewLabel = null;
+        });
+      return pendingNewLabel;
     };
 
     /**
@@ -366,22 +452,21 @@
 
     /**
      * The default label from the settings, if it is valid for the active
-     * writable stack. Otherwise its first predefined label or 1.
+     * writable stack. Otherwise the first predefined label of raw volumes or
+     * 1. Label volumes use the default label only if it is in their label
+     * space, otherwise no label is active and painting creates a new one.
      */
     let getDefaultLabel = () => {
       let value = PaintingController.Settings.session.label;
-      if (value !== '' && value !== null && value !== undefined) {
-        let dtype = this.getDtype();
-        try {
-          let parsed = BigInt(CATMAID.WritableStack.parseLabelValue(value, dtype));
-          if (parsed > BigInt(0) && parsed <= CATMAID.WritableStack.maxLabelValue(dtype)) {
-            return String(value);
-          }
-        } catch (error) {
-          // Ignore invalid defaults
-        }
-      }
       let labels = this.getLabels();
+      let hasDefault = value !== '' && value !== null && value !== undefined;
+      if (this.isLabelVolume()) {
+        return hasDefault && labels.some(l => l.value === String(value)) ?
+            String(value) : null;
+      }
+      if (hasDefault && CATMAID.WritableStack.isValidLabelValue(value, this.getDtype())) {
+        return String(value);
+      }
       return labels.length > 0 ? labels[0].value : '1';
     };
 
@@ -392,7 +477,7 @@
       if (value === null) {
         activeLabels.set(activeWritableStackId, null);
       } else {
-        value = String(value);
+        value = CATMAID.WritableStack.formatLabelValue(value, this.getDtype());
         activeLabels.set(activeWritableStackId, value);
         rememberLastUsed('label', value);
       }
@@ -404,7 +489,7 @@
      */
     this.getLabelName = function(value) {
       let label = this.getLabels().find(l => l.value === String(value));
-      return label ? `${label.name} (${value})` : `label ${value}`;
+      return label ? `label ${label.title}` : `label ${value}`;
     };
 
     /**
@@ -434,7 +519,16 @@
       }
       let active = this.getActiveLabel();
       if (active === null) {
+        if (this.isLabelVolume() && !e.altKey) {
+          // Paint with a new label, once it is created.
+          return {value: null, newLabel: true, options: {overwrite: e.ctrlKey || this.getOverwrite()}};
+        }
         CATMAID.status(PaintingController.NO_ACTIVE_LABEL_HINT);
+        return null;
+      }
+      if (!CATMAID.WritableStack.isValidLabelValue(active, dtype)) {
+        // E.g. a label space label that is too large for uint32 data
+        CATMAID.warn(`Label ${active} can't be stored in this ${dtype} painting layer`);
         return null;
       }
       let activeValue = CATMAID.WritableStack.parseLabelValue(active, dtype);
@@ -456,6 +550,7 @@
           return;
         }
         this.setActiveLabel(value);
+        CATMAID.status(`Active label: ${this.getLabelName(this.getActiveLabel())}`);
         if (currentMode === PaintingController.MODES.ERASE) {
           this.setInteractionMode(PaintingController.MODES.PAINT);
         }
@@ -474,7 +569,7 @@
       layer.labelAtVoxel(voxel)
         .then(value => {
           if (value === undefined) return;
-          let target = String(value);
+          let target = CATMAID.WritableStack.formatLabelValue(value, this.getDtype());
           if (value == 0) {
             CATMAID.status('Shift+click on a label to merge the active label into it');
             return;
@@ -532,7 +627,7 @@
       let label = this.getLabels().find(l => l.value === String(value));
       if (label) return label.color;
       let dtype = this.getDtype();
-      return CATMAID.WritableStack.hashColor(CATMAID.WritableStack.parseLabelValue(value, dtype));
+      return CATMAID.WritableStack.hashColor(CATMAID.WritableStack.parseLabelValue(value, dtype), dtype);
     };
 
     this.getCursorColor = function() {
@@ -598,15 +693,43 @@
         return;
       }
       const stack = activeStackViewer.primaryStack;
+      const settings = PaintingController.Settings.session;
       const dialog = new CATMAID.OptionsDialog("New painting layer");
       dialog.appendMessage(`Create a new painting layer for stack "${stack.title}". ` +
-          "Painted labels are stored in an N5 dataset on the server, with the " +
+          "Painted values are stored in an N5 dataset on the server, with the " +
           "dimensions and scale levels of the stack.");
       const nameField = dialog.appendField('Name', 'new-writable-stack-name',
           `Painting layer #${writableStacks.size + 1}`, true);
-      const dtypeSelect = dialog.appendChoice('Label data type', 'new-writable-stack-dtype',
-          ['uint32 (labels up to 4294967295)', 'uint64 (labels up to 18446744073709551615)', 'uint16', 'uint8'],
-          ['uint32', 'uint64', 'uint16', 'uint8'], PaintingController.Settings.session.default_dtype);
+      const volumeTypes = CATMAID.WritableStack.VOLUME_TYPES;
+      const typeSelect = dialog.appendChoice('Volume type', 'new-writable-stack-volume-type',
+          ['Label (e.g. segmentation)', 'Raw (e.g. sensor data)'], ['label', 'raw'],
+          volumeTypes.hasOwnProperty(settings.default_volume_type) ?
+              settings.default_volume_type : 'label');
+      const typeHelp = dialog.appendMessage('');
+      const dtypeSelect = dialog.appendChoice('Data type', 'new-writable-stack-dtype', [], []);
+      const dtypeNames = {
+        uint32: 'uint32 (labels up to 4294967295)',
+        uint64: 'uint64 (labels up to 18446744073709551615)',
+      };
+      const updateTypeOptions = () => {
+        let type = typeSelect.value;
+        typeHelp.textContent = type === 'label' ?
+            'Label volumes paint labels of the label space of the stack, which all ' +
+            'its label volumes share. Clicking without active label creates a new label.' :
+            'Raw volumes paint values from their own list of labels. Without active ' +
+            'label, nothing is painted.';
+        let dtypes = volumeTypes[type];
+        let selected = dtypes.includes(dtypeSelect.value) ? dtypeSelect.value :
+            (dtypes.includes(settings.default_dtype) ? settings.default_dtype : dtypes[0]);
+        while (dtypeSelect.options.length) dtypeSelect.remove(0);
+        for (let dtype of dtypes) {
+          let option = new Option(dtypeNames[dtype] || dtype, dtype);
+          option.selected = dtype === selected;
+          dtypeSelect.add(option);
+        }
+      };
+      typeSelect.onchange = updateTypeOptions;
+      updateTypeOptions();
       const blockSizeField = dialog.appendField('Block size (x, y, z)', 'new-writable-stack-block-size',
           PaintingController.Settings.session.default_block_size.join(', '), true);
       dialog.onOK = () => {
@@ -616,6 +739,7 @@
           return;
         }
         CATMAID.WritableStack.create(project.id, stack.id, nameField.value, {
+            type: typeSelect.value,
             dtype: dtypeSelect.value,
             block_size: blockSize,
           })
@@ -645,12 +769,18 @@
         CATMAID.warn('Please select a painting layer first');
         return;
       }
+      if (CATMAID.WritableStack.isLabelVolume(ws)) {
+        // Labels of label volumes belong to the label space of the stack.
+        WindowMaker.show('label-space');
+        return;
+      }
       let dtype = this.getDtype();
-      let maxValue = CATMAID.WritableStack.maxLabelValue(dtype);
-      let labels = this.getLabels().map(l => Object.assign({}, l));
+      let labels = (ws.metadata.labels || []).map(l => Object.assign({}, l));
 
       const dialog = new CATMAID.OptionsDialog(`Labels of "${ws.name}"`);
-      dialog.appendMessage(`Label values are numbers between 1 and ${maxValue}. ` +
+      dialog.appendMessage(CATMAID.WritableStack.isFloatDtype(dtype) ?
+          'Label values are non-zero numbers. The background (unpainted voxels) is 0.' :
+          `Label values are numbers between 1 and ${CATMAID.WritableStack.maxLabelValue(dtype)}. ` +
           'The background (unpainted voxels) is 0.');
       let table = document.createElement('table');
       table.classList.add('painting-labels');
@@ -699,7 +829,7 @@
           value: String(value),
           name: `Label ${value}`,
           color: CATMAID.WritableStack.hashColor(
-              CATMAID.WritableStack.parseLabelValue(value, dtype)),
+              CATMAID.WritableStack.parseLabelValue(value, dtype), dtype),
         });
         render();
       };
@@ -711,7 +841,7 @@
             writableStacks.set(updated.id, updated);
             this.trigger(PaintingController.EVENT_CHANGED);
             if (activeDataLayer) {
-              activeDataLayer.setLabels(updated.metadata.labels);
+              activeDataLayer.setLabels(CATMAID.WritableStack.coloredLabels(updated));
             }
           })
           .catch(CATMAID.handleError);
@@ -736,6 +866,12 @@
       if (!ws) {
         updateBindings();
         return;
+      }
+
+      // Label volumes paint labels of the label space of the stack, which is
+      // created when painting starts.
+      if (CATMAID.WritableStack.isLabelVolume(ws)) {
+        loadLabelSpace(true).catch(CATMAID.handleError);
       }
 
       try {
@@ -822,6 +958,16 @@
     };
 
     /**
+     * A queued painting function that paints with the value of stroke
+     * settings at the time it runs, which is only known then for new labels.
+     * Nothing is painted if there is no value, e.g. because creating a new
+     * label failed.
+     */
+    var withValue = function(settings, paint) {
+      return () => settings.value === null ? undefined : paint(settings.value);
+    };
+
+    /**
      * Resolves once all painting so far is applied (not necessarily saved).
      */
     this.whenPainted = function() {
@@ -868,20 +1014,28 @@
             }
             let settings = getStrokeSettings(e);
             if (!settings) return;
+            if (settings.newLabel) {
+              // Label volumes create a new label if none is active. Painting
+              // is queued and waits for it.
+              let dtype = this.getDtype();
+              queuePaint(() => this.newLabel().then(value => {
+                settings.value = CATMAID.WritableStack.parseLabelValue(value, dtype);
+              }));
+            }
             if (this.getBrush().type === CATMAID.PaintingLayer.BRUSH_FILL) {
               let fill = layer.fillArea(x, y, settings.value);
               if (settings.options.onlyLabel !== undefined) {
                 // Alt+click only erases areas of the active label.
                 fill.requiredLabel = settings.options.onlyLabel;
               }
-              queuePaint(() => layer.fill(fill));
+              queuePaint(withValue(settings, value => layer.fill(Object.assign(fill, {value}))));
             } else {
               strokeSettings = settings;
               isDrawing = true;
               lastPosition = [x, y];
               view.setPointerCapture(e.pointerId);
               let stroke = layer.strokeVoxels(x, y, x, y, strokeSettings);
-              queuePaint(() => layer.paintVoxels(stroke));
+              queuePaint(withValue(settings, value => layer.paintVoxels(Object.assign(stroke, {value}))));
             }
             return;
           }
@@ -905,8 +1059,9 @@
             lastPosition = [x, y];
             // Voxels are computed right away, the view might change before
             // queued painting runs.
-            let stroke = layer.strokeVoxels(x0, y0, x, y, strokeSettings);
-            queuePaint(() => layer.paintVoxels(stroke));
+            let settings = strokeSettings;
+            let stroke = layer.strokeVoxels(x0, y0, x, y, settings);
+            queuePaint(withValue(settings, value => layer.paintVoxels(Object.assign(stroke, {value}))));
           }
         },
         pointerup: e => {
@@ -981,6 +1136,9 @@
       if (stackChanged && activeStackViewer) {
         this.inactivateBindings(activeStackViewer);
         removePaintingLayer(activeStackViewer);
+      }
+      if (stackChanged && labelSpace && labelSpace.stack_id !== stackViewer.primaryStack.id) {
+        labelSpace = null;
       }
       activeStackViewer = stackViewer;
 
@@ -1062,15 +1220,73 @@
           onWritableStackChanged, this);
       CATMAID.WritableStack.off(CATMAID.WritableStack.EVENT_WRITABLE_STACK_DELETED,
           onWritableStackDeleted, this);
+      CATMAID.LabelSpace.off(CATMAID.LabelSpace.EVENT_LABEL_SPACE_LOADED,
+          onLabelSpaceLoaded, this);
+      CATMAID.LabelSpace.off(CATMAID.LabelSpace.EVENT_LABEL_ADDED,
+          onLabelAdded, this);
+      CATMAID.LabelSpace.off(CATMAID.LabelSpace.EVENT_LABEL_CHANGED,
+          onLabelChanged, this);
+      CATMAID.LabelSpace.off(CATMAID.LabelSpace.EVENT_LABEL_DELETED,
+          onLabelDeleted, this);
 
       return saved;
+    };
+
+    /**
+     * Whether a label space is the one of the stack that is painted on.
+     */
+    var isCurrentLabelSpace = function(labelSpaceId, stackId) {
+      if (labelSpace && labelSpace.id !== null) {
+        return labelSpace.id === labelSpaceId;
+      }
+      return !!activeStackViewer && activeStackViewer.primaryStack.id === stackId;
+    };
+
+    var onLabelSpaceLoaded = function(space) {
+      if (activeStackViewer && activeStackViewer.primaryStack.id === space.stack_id) {
+        labelSpace = space;
+        this.trigger(PaintingController.EVENT_CHANGED);
+      }
+    };
+
+    var onLabelAdded = function(label, stackId) {
+      if (!isCurrentLabelSpace(label.label_space_id, stackId)) return;
+      if (!labelSpace || labelSpace.id === null) {
+        // The new label created the label space.
+        labelSpace = {id: label.label_space_id, stack_id: stackId, labels: []};
+      }
+      if (!labelSpace.labels.some(l => l.id === label.id)) {
+        labelSpace.labels.push(label);
+      }
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    var onLabelChanged = function(label) {
+      if (!labelSpace || labelSpace.id !== label.label_space_id) return;
+      labelSpace.labels = labelSpace.labels.map(l => l.id === label.id ? label : l);
+      this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    var onLabelDeleted = function(labelId, labelSpaceId) {
+      if (!labelSpace || labelSpace.id !== labelSpaceId) return;
+      labelSpace.labels = labelSpace.labels.filter(l => l.id !== labelId);
+      // Painting without active label creates a new label, rather than
+      // continuing with the removed one.
+      for (let [wsId, value] of activeLabels) {
+        let ws = writableStacks.get(wsId);
+        if (value === String(labelId) && ws && CATMAID.WritableStack.isLabelVolume(ws)) {
+          activeLabels.set(wsId, null);
+        }
+      }
+      this.trigger(PaintingController.EVENT_CHANGED);
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
     };
 
     var onWritableStackChanged = function(writableStack) {
       if (writableStacks.has(writableStack.id)) {
         writableStacks.set(writableStack.id, writableStack);
         if (writableStack.id === activeWritableStackId && activeDataLayer) {
-          activeDataLayer.setLabels(writableStack.metadata.labels || []);
+          activeDataLayer.setLabels(CATMAID.WritableStack.coloredLabels(writableStack));
         }
         this.trigger(PaintingController.EVENT_CHANGED);
       }
@@ -1103,6 +1319,14 @@
         onWritableStackChanged, this);
     CATMAID.WritableStack.on(CATMAID.WritableStack.EVENT_WRITABLE_STACK_DELETED,
         onWritableStackDeleted, this);
+    CATMAID.LabelSpace.on(CATMAID.LabelSpace.EVENT_LABEL_SPACE_LOADED,
+        onLabelSpaceLoaded, this);
+    CATMAID.LabelSpace.on(CATMAID.LabelSpace.EVENT_LABEL_ADDED,
+        onLabelAdded, this);
+    CATMAID.LabelSpace.on(CATMAID.LabelSpace.EVENT_LABEL_CHANGED,
+        onLabelChanged, this);
+    CATMAID.LabelSpace.on(CATMAID.LabelSpace.EVENT_LABEL_DELETED,
+        onLabelDeleted, this);
   }
 
   PaintingController.MODES = Object.freeze({
@@ -1115,7 +1339,7 @@
   PaintingController.MAX_BRUSH_SIZE = 400;
 
   PaintingController.NO_ACTIVE_LABEL_HINT =
-      'No active label: right click or A selects the label under the cursor';
+      'No active label: select one, or right click or A selects the label under the cursor';
 
   PaintingController.clampBrushSize = function(size) {
     return Math.max(1, Math.min(PaintingController.MAX_BRUSH_SIZE, Math.round(size)));
@@ -1151,12 +1375,13 @@
   };
 
   /**
-   * Whether the passed in string is a valid default label: empty or a
-   * positive integer that fits into uint64.
+   * Whether the passed in string is a valid default label: empty, a positive
+   * integer that fits into uint64 or a non-zero number (for float32 data).
    */
   PaintingController.isValidDefaultLabel = function(value) {
     return value === '' || (/^[1-9][0-9]*$/.test(value) &&
-        BigInt(value) <= CATMAID.WritableStack.maxLabelValue('uint64'));
+        BigInt(value) <= CATMAID.WritableStack.maxLabelValue('uint64')) ||
+        CATMAID.WritableStack.isValidLabelValue(value, 'float32');
   };
 
   PaintingController.Settings = new CATMAID.Settings(
@@ -1170,7 +1395,8 @@
           brush_size: {
             default: 5
           },
-          // Empty: the first predefined label of a painting layer.
+          // Empty: the first predefined label of raw painting layers, none
+          // for label painting layers.
           label: {
             default: ''
           },
@@ -1180,6 +1406,10 @@
           },
           overwrite: {
             default: true
+          },
+          // The volume type of new painting layers: 'label' or 'raw'.
+          default_volume_type: {
+            default: 'label'
           },
           default_dtype: {
             default: 'uint32'

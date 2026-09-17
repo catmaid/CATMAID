@@ -146,8 +146,9 @@
         // Label selection
         let activeLabel = this.getActiveLabel();
         let labels = controller.getLabels();
-        let labelOptions = [{title: '(none)', value: ''}].concat(
-            labels.map(l => ({title: `${l.name} (${l.value})`, value: l.value})));
+        let isLabelVolume = CATMAID.WritableStack.isLabelVolume(ws);
+        let labelOptions = [{title: isLabelVolume ? '(none, click creates new label)' : '(none)', value: ''}]
+            .concat(labels.map(l => ({title: l.title, value: l.value})));
         if (activeLabel !== null && !labels.some(l => l.value === activeLabel)) {
           labelOptions.push({title: `Label ${activeLabel}`, value: activeLabel});
         }
@@ -159,7 +160,9 @@
         swatch.title = 'Color of the active label';
         p.appendChild(swatch);
         p.appendChild(CATMAID.DOM.createSelectElement('Label', labelOptions,
-            "The label to paint with. Right click or A on a painted voxel selects its label, D selects none.",
+            "The label to paint with. Right click or A on a painted voxel selects its label, D selects none." +
+            (isLabelVolume ? " Without active label, painting creates a new label in the label space of the stack." :
+                " Without active label, nothing is painted."),
             activeLabel === null ? '' : activeLabel,
             event => this.setActiveLabel(event.target.value === '' ? null : event.target.value)));
 
@@ -169,22 +172,32 @@
         labelValueInput.title = 'Paint with any label value: enter it and press Enter';
         labelValueInput.onkeydown = event => {
           if (event.key === 'Enter') {
-            try {
-              let dtype = controller.getDtype();
-              let value = CATMAID.WritableStack.parseLabelValue(labelValueInput.value.trim(), dtype);
-              if (value == 0 || BigInt(value) > CATMAID.WritableStack.maxLabelValue(dtype)) {
-                throw new CATMAID.ValueError('Label values need to be between 1 and ' +
-                    CATMAID.WritableStack.maxLabelValue(dtype));
-              }
-              this.setActiveLabel(value);
-            } catch (error) {
-              CATMAID.handleError(error);
+            let dtype = controller.getDtype();
+            let value = labelValueInput.value.trim();
+            if (!CATMAID.WritableStack.isValidLabelValue(value, dtype)) {
+              CATMAID.warn(CATMAID.WritableStack.isFloatDtype(dtype) ?
+                  'Values need to be non-zero numbers' :
+                  'Label values need to be between 1 and ' + CATMAID.WritableStack.maxLabelValue(dtype));
+              return;
             }
+            this.setActiveLabel(CATMAID.WritableStack.parseLabelValue(value, dtype));
           }
         };
         p.appendChild(labelValueInput);
 
-        if (CATMAID.WritableStack.isOwner(ws)) {
+        if (isLabelVolume) {
+          let newLabel = document.createElement('button');
+          newLabel.appendChild(document.createTextNode('New'));
+          newLabel.title = 'Create a new label in the label space of the stack and paint with it';
+          newLabel.onclick = () => controller.newLabel().catch(CATMAID.handleError);
+          p.appendChild(newLabel);
+
+          let labelSpace = document.createElement('button');
+          labelSpace.appendChild(document.createTextNode('Labels…'));
+          labelSpace.title = 'Show the labels of the label space of the stack, to rename or remove them';
+          labelSpace.onclick = () => this.editLabels();
+          p.appendChild(labelSpace);
+        } else if (CATMAID.WritableStack.isOwner(ws)) {
           let editLabels = document.createElement('button');
           editLabels.appendChild(document.createTextNode('Labels…'));
           editLabels.title = 'Edit the predefined labels of this painting layer';

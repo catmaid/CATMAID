@@ -122,8 +122,11 @@ Painting tool:
 - Brushes can be circles or squares of a configurable size (in voxels of the
   shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
   fill, which replaces the connected area of the clicked label in the visible
-  part of a section. Erase mode (O) paints the background. If "Overwrite" is
-  unchecked (`I` toggles it), only unlabeled voxels are painted.
+  part of a section. Areas that aren't enclosed by other labels (e.g. after a
+  click into empty space), which reach the edge of the visible part of the
+  section, aren't filled. Erase mode (O) paints the background.
+  If "Overwrite" is unchecked (`I` toggles it), only unlabeled voxels are
+  painted.
 
 - In painting mode, modifier keys change what a stroke does while they are
   held: `Ctrl` paints over other labels also if "Overwrite" is unchecked, `Alt`

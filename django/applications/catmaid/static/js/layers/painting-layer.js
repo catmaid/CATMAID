@@ -856,7 +856,8 @@ vec4 labelColor(uvec4 s) {
    * Fill the connected area (4-neighborhood) of the label at the seed of a
    * fill area (see fillArea()) with the current label, within its bounds. If
    * the fill area has a `requiredLabel`, only an area of this label is
-   * filled.
+   * filled. Areas that aren't enclosed by other labels, i.e. that reach the
+   * bounds (e.g. after a click into empty space), aren't filled.
    */
   PaintingLayer.prototype.fill = function({level, seed, min, max, value, requiredLabel}) {
     let editor = this.paintingTool.getEditor();
@@ -885,10 +886,14 @@ vec4 labelColor(uvec4 s) {
         let visited = new Uint8Array(width * (maxY - minY + 1));
         let coords = [];
         let stack = [seed];
+        let enclosed = true;
         visited[(seed[0] - minX) + width * (seed[1] - minY)] = 1;
         while (stack.length > 0) {
           let c = stack.pop();
           coords.push(c);
+          if (c[0] === minX || c[0] === maxX || c[1] === minY || c[1] === maxY) {
+            enclosed = false;
+          }
           for (let [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             let nx = c[0] + dx, ny = c[1] + dy;
             if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
@@ -900,6 +905,11 @@ vec4 labelColor(uvec4 s) {
               stack.push(n);
             }
           }
+        }
+        if (!enclosed) {
+          CATMAID.warn('Only areas enclosed by other labels can be filled, this one ' +
+              'reaches the edge of the visible part of the section');
+          return 0;
         }
         return editor.paint(level, coords, value, {overwrite: true, onlyLabel: target});
       });

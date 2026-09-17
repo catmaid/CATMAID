@@ -481,7 +481,36 @@
         activeLabels.set(activeWritableStackId, value);
         rememberLastUsed('label', value);
       }
+      shareActiveLabel();
       this.trigger(PaintingController.EVENT_CHANGED);
+    };
+
+    /**
+     * Make the active label of a label painting layer the active label of
+     * the label stacks shown in the stack viewer that is painted in (see
+     * CATMAID.LabelAnnotations), so that their layers show it like other
+     * active labels of label stacks. Their filters know only 32 bit labels,
+     * larger labels make no label active there.
+     */
+    let shareActiveLabel = () => {
+      if (!activeStackViewer || !this.isLabelVolume()) return;
+      let value = this.getActiveLabel();
+      let label = value === null || BigInt(value) > BigInt(0xffffffff) ? undefined : Number(value);
+      let stacks = new Map();
+      for (let layer of activeStackViewer.getLayersOfType(CATMAID.StackLayer)) {
+        if (layer.stack && layer.stack.labelMetadata && layer.stack.labelMetadata()) {
+          stacks.set(layer.stack.id, layer.stack);
+        }
+      }
+      for (let stack of stacks.values()) {
+        CATMAID.LabelAnnotations.get(stack)
+          .then(manager => {
+            if (manager.activeLabelID !== label) {
+              manager.activateLabel(label);
+            }
+          })
+          .catch(CATMAID.handleError);
+      }
     };
 
     /**
@@ -871,7 +900,9 @@
       // Label volumes paint labels of the label space of the stack, which is
       // created when painting starts.
       if (CATMAID.WritableStack.isLabelVolume(ws)) {
-        loadLabelSpace(true).catch(CATMAID.handleError);
+        loadLabelSpace(true)
+          .then(() => shareActiveLabel())
+          .catch(CATMAID.handleError);
       }
 
       try {
@@ -1278,6 +1309,7 @@
           activeLabels.set(wsId, null);
         }
       }
+      shareActiveLabel();
       this.trigger(PaintingController.EVENT_CHANGED);
       if (activePaintingLayer) activePaintingLayer.drawCursor();
     };

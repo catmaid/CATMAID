@@ -246,6 +246,8 @@ vec4 labelColor(uvec4 s) {
 
       this.isOrderable = true;
       this.isHideable = true;
+      // Labels are colored here, label stack annotations don't add a filter.
+      this.colorsLabels = true;
       this.writableStack = writableStack;
       this._mirrorId = mirror.id;
       this._colorCacheKeys = new Uint32Array(1 << COLOR_CACHE_BITS);

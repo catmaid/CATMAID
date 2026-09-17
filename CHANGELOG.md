@@ -107,6 +107,11 @@ Painting tool:
   in the focused stack viewer. Labels can be added, renamed, removed and
   selected for painting.
 
+- The active label of a label painting layer is also the active label of label
+  stacks shown in the same stack viewer (labels up to 32 bit). Painting layers
+  on label stacks don't get the label stack's color filter anymore, they color
+  their labels themselves.
+
 - Raw volumes have predefined labels with names and colors (Labels… in the
   tool bar). Without active label, nothing is painted. In both volume types,
   any other label value can be entered. A right click or `A` picks the label

@@ -46,9 +46,10 @@ and <kbd>Ctrl</kbd>+<kbd>Alt</kbd> erases any label. <kbd>Shift</kbd>+click
 merges the active label into the clicked label in the whole painting layer,
 after a confirmation. The brush can be a circle, a square or a fill, which replaces the
 connected area of the clicked label in the visible part of the section. Only
-areas enclosed by other labels are filled: an area that reaches the edge of
-the visible part of the section (e.g. after a click into empty space) isn't
-filled. Its
+areas enclosed by visible labels are filled: an area that reaches the edge of
+the visible part of the section (e.g. after a click into empty space or if its
+boundary isn't fully in view) isn't filled, and neither is anything in a
+hidden painting layer. Its
 size is the diameter in voxels of the shown scale level (up to 400) and can be
 changed in steps of 10 with <kbd>[</kbd> and <kbd>]</kbd>. If <em>Overwrite</em> is unchecked
 (<kbd>I</kbd> toggles it), only unlabeled voxels are painted. The labels to choose

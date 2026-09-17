@@ -845,8 +845,11 @@ vec4 labelColor(uvec4 s) {
   PaintingLayer.prototype.fillArea = function(x, y, value = undefined) {
     let level = this.getPaintLevel();
     let [px, py, z] = this.viewToVoxel(x, y, level);
+    // Only voxels that are at least partly visible: the view ends before the
+    // voxel at its right and bottom edge if the edge is on a voxel border.
     let [minX, minY] = this.viewToVoxel(0, 0, level).map(Math.floor);
-    let [maxX, maxY] = this.viewToVoxel(this.view.width, this.view.height, level).map(Math.floor);
+    let [maxX, maxY] = this.viewToVoxel(this.view.width, this.view.height, level)
+        .map(v => Math.ceil(v) - 1);
     return {level, seed: [Math.floor(px), Math.floor(py), z], min: [minX, minY],
         max: [maxX, maxY],
         value: value === undefined ? this.paintingTool.getPaintValue() : value};
@@ -857,12 +860,21 @@ vec4 labelColor(uvec4 s) {
    * fill area (see fillArea()) with the current label, within its bounds. If
    * the fill area has a `requiredLabel`, only an area of this label is
    * filled. Areas that aren't enclosed by other labels, i.e. that reach the
-   * bounds (e.g. after a click into empty space), aren't filled.
+   * bounds (e.g. after a click into empty space), aren't filled. The bounds
+   * are the visible part of the section (see fillArea()), so boundaries
+   * have to be visible. Nothing is filled if the painting data layer is
+   * hidden.
    */
   PaintingLayer.prototype.fill = function({level, seed, min, max, value, requiredLabel}) {
     let editor = this.paintingTool.getEditor();
     if (!editor) {
       CATMAID.warn('No painting layer selected');
+      return Promise.resolve(0);
+    }
+    // Boundaries have to be visible.
+    if (this.dataLayer && (!this.dataLayer.visible || this.dataLayer.getOpacity() === 0)) {
+      CATMAID.warn('The painting layer is hidden, only areas enclosed by visible ' +
+          'labels can be filled');
       return Promise.resolve(0);
     }
     let z = seed[2];

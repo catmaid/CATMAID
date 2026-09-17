@@ -82,6 +82,38 @@ QUnit.test('Painting brush voxels', function(assert) {
   assert.strictEqual(voxels(10.5, 10.5, 5, 'square').length, 25, 'square of size five');
 });
 
+QUnit.test('Painting fill area bounds', function(assert) {
+  // A 100x50 view at scale 2 (two screen pixels per voxel) whose left edge
+  // is at stack x 10 and top edge at stack y 20.
+  let view = document.createElement('div');
+  let stackViewer = {
+    s: 0,
+    z: 3,
+    scale: 2,
+    getView: () => view,
+    screenPosition: () => ({left: 10, top: 20}),
+    primaryStack: {
+      minZoomLevel: 0,
+      MAX_S: 0,
+      downsample_factors: [{x: 1, y: 1, z: 1}],
+      anisotropy: () => ({x: 1, y: 1, z: 1}),
+    },
+  };
+  let tool = {getEditor: () => null, getPaintValue: () => 1};
+  let layer = new CATMAID.PaintingLayer(stackViewer, tool, null);
+  layer.view.width = 100;
+  layer.view.height = 50;
+  let area = layer.fillArea(20, 10);
+  assert.deepEqual(area.seed, [20, 25, 3], 'seed voxel');
+  assert.deepEqual(area.min, [10, 20], 'first visible voxels');
+  // The view ends exactly at stack x 60 and y 45, voxels 60 and 45 aren't
+  // visible.
+  assert.deepEqual(area.max, [59, 44], 'last visible voxels');
+
+  layer.view.width = 101;
+  assert.deepEqual(layer.fillArea(20, 10).max, [60, 44], 'partly visible voxels count');
+});
+
 QUnit.test('Painting label hash colors', function(assert) {
   let WS = CATMAID.WritableStack;
   // Hash colors are computed with integer math, so that the shader of

@@ -26,6 +26,11 @@
   painting layers needs the optional pyn5 dependency
   (`django/requirements-optional.txt`).
 
+- Each block of a painting layer is a request to CATMAID. To keep block loading
+  from delaying other requests, block requests can be handled by a separate
+  uWSGI instance, see "Separate uWSGI workers for painting layers" in the Nginx
+  documentation.
+
 ### Features and enhancements
 
 Graph Widget 2:

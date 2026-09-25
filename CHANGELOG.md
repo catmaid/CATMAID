@@ -31,6 +31,12 @@
   uWSGI instance, see "Separate uWSGI workers for painting layers" in the Nginx
   documentation.
 
+- Read access to painting layer blocks is cached for
+  `WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT` seconds (default 60, 0 disables
+  it), so that loading blocks doesn't check permissions for every block. With
+  the default per-process cache, removed shares and permissions can take that
+  long to take effect in other processes.
+
 ### Features and enhancements
 
 Graph Widget 2:

@@ -252,6 +252,12 @@ MEDIA_TREENODE_SUBDIRECTORY = 'treenode_archives'
 MEDIA_EXPORT_SUBDIRECTORY = 'export'
 MEDIA_CACHE_SUBDIRECTORY = 'cache'
 MEDIA_WRITABLE_STACK_SUBDIRECTORY = 'writable_stacks'
+# Read access to the N5 blocks of a writable stack (painting layer) is cached
+# for this many seconds per user, so that loading blocks doesn't check
+# permissions for every block. Removed shares take effect right away in the
+# process that removes them, other changes (e.g. project permissions) and
+# other processes with their own cache take up to this long.
+WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT = 60
 
 # Cropping output extension
 CROPPING_OUTPUT_FILE_EXTENSION = "tiff"

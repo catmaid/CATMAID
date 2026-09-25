@@ -148,6 +148,13 @@ allow for the additional workers * threads connections. The second instance
 needs to be started like the first one, e.g. with Supervisor (see
 :ref:`supervisord`).
 
+To keep block requests cheap, CATMAID caches the read access of a user to a
+painting layer for ``WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT`` seconds (60 by
+default, 0 turns caching off). Django's default cache keeps entries per process,
+so a removed share or permission can still allow reading blocks in other uWSGI
+workers until the entry expires. A shared cache (e.g. Redis, configured with
+``CACHES``) makes removed shares take effect right away everywhere.
+
 As an example of the effect, on a laptop with four cores and both instances
 using two workers with two threads, eight clients loading blocks in parallel
 increased the median time of a small API request from 17 ms to 91 ms when

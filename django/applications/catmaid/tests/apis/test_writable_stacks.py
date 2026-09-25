@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pyn5
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from guardian.shortcuts import assign_perm
@@ -37,6 +38,8 @@ class WritableStacksApiTests(CatmaidApiTestCase):
 
     def setUp(self):
         super().setUp()
+        # Cached read access of earlier tests
+        cache.clear()
         # A small stack with three scale levels
         self.stack = Stack.objects.create(title='Painting test stack',
                 dimension=Integer3D(20, 12, 3), resolution=Double3D(4, 4, 40),
@@ -361,6 +364,35 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         self.assertStatus(response)
         self.assertFalse(os.path.exists(root))
         self.assertFalse(WritableStack.objects.filter(id=ws['id']).exists())
+
+    def test_read_access_cache(self):
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_browse', other, project)
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        file_url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/n5/attributes.json'
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/shares',
+                                    {'user_ids': [other.id]})
+        self.assertStatus(response)
+
+        self.fake_authentication(username='test1')
+        self.assertStatus(self.client.get(file_url))
+        # Read access is cached: a share removed without the API still works
+        # until the cache entry expires.
+        WritableStackShare.objects.filter(writable_stack_id=ws['id']).delete()
+        self.assertStatus(self.client.get(file_url))
+        # The cache is only used with a timeout
+        with override_settings(WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT=0):
+            self.assertEqual(403, self.client.get(file_url).status_code)
+        cache.clear()
+        self.assertEqual(403, self.client.get(file_url).status_code)
+        # Denied access isn't cached
+        WritableStackShare.objects.create(writable_stack_id=ws['id'], user=other)
+        self.assertStatus(self.client.get(file_url))
+        # Cached access is only valid for the same project
+        response = self.client.get(f'/{self.test_project_id + 1000}/writable-stacks/{ws["id"]}/n5/attributes.json')
+        self.assertEqual(404, response.status_code)
 
     def test_nearest_label(self):
         self.fake_authentication()

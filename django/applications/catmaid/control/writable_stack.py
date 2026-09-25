@@ -27,6 +27,7 @@ import numpy as np
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -35,8 +36,8 @@ from django.utils.decorators import method_decorator
 from rest_framework.decorators import api_view
 from rest_framework.views import APIView
 
-from catmaid.control.authentication import (requires_user_role,
-        PermissionError)
+from catmaid.control.authentication import (check_user_role,
+        requires_user_role, PermissionError)
 from catmaid.control.common import ConfigurationError, get_request_list
 from catmaid.models import (Project, Stack, StackMirror, UserRole,
         WritableStack, WritableStackShare)
@@ -697,6 +698,43 @@ def get_readable_writable_stack(user: User, project_id, writable_stack_id) -> Wr
     return writable_stack
 
 
+def read_access_cache_key(user_id, writable_stack_id) -> str:
+    return f'catmaid-writable-stack-read-access-{int(user_id)}-{int(writable_stack_id)}'
+
+
+def forget_read_access(user_ids, writable_stack_id) -> None:
+    """Remove cached read access of users to a writable stack, e.g. after a
+    share was removed. This only affects the cache of the current process.
+    """
+    cache.delete_many([read_access_cache_key(user_id, writable_stack_id)
+                       for user_id in user_ids])
+
+
+def get_readable_writable_stack_path(user: User, project_id, writable_stack_id) -> str:
+    """The path of a writable stack the user can read: with browse or
+    annotate permissions in the project (like requires_user_role()) and as
+    owner, superuser or user it is shared with. The result is cached for
+    WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT seconds, so that loading many
+    blocks doesn't check this for every block.
+    """
+    timeout = getattr(settings, 'WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT', 0)
+    key = read_access_cache_key(user.id, writable_stack_id) \
+            if timeout and user.id is not None else None
+    if key:
+        cached = cache.get(key)
+        if cached is not None and cached[0] == int(project_id):
+            return cached[1]
+
+    project = get_object_or_404(Project, pk=project_id)
+    if not check_user_role(user, project, [UserRole.Browse, UserRole.Annotate]):
+        raise PermissionError(f"User '{user.username}' with ID {user.id} does not "
+                              f"have the required permissions in project {int(project_id)}")
+    writable_stack = get_readable_writable_stack(user, project_id, writable_stack_id)
+    if key:
+        cache.set(key, (int(project_id), writable_stack.path), timeout)
+    return writable_stack.path
+
+
 class WritableStackList(APIView):
     """Access to writable stacks."""
 
@@ -901,7 +939,10 @@ class WritableStackDetail(APIView):
                                                   writable_stack_id)
         full_path = os.path.realpath(get_writable_stack_path(writable_stack.path))
         base_path = os.path.realpath(get_writable_stack_path(''))
+        readers = [writable_stack.user_id] + \
+                list(writable_stack.shares.values_list('user_id', flat=True))
         writable_stack.delete()
+        forget_read_access(readers, writable_stack_id)
         # Only remove N5 folders inside the writable stack folder
         if writable_stack.path and full_path.startswith(base_path + os.sep) \
                 and os.path.isdir(full_path):
@@ -943,21 +984,25 @@ class WritableStackShares(APIView):
             WritableStackShare.objects.bulk_create([
                 WritableStackShare(writable_stack=writable_stack, user_id=user_id)
                 for user_id in sorted(user_ids - existing)])
+        forget_read_access(existing - user_ids, writable_stack.id)
 
         return JsonResponse(writable_stack_info(writable_stack, request.user))
 
 
-@requires_user_role([UserRole.Browse, UserRole.Annotate])
+@transaction.non_atomic_requests
 def serve_writable_stack_file(request:HttpRequest, project_id, writable_stack_id,
                               path) -> HttpResponse:
     """Serve a file of the N5 container of a writable stack, if the user owns
-    it or it is shared with them. Responses have an ETag with the content hash,
-    which is the state identifier of blocks. Browsers have to revalidate
-    cached responses.
+    it or it is shared with them and has browse or annotate permissions in the
+    project. Responses have an ETag with the content hash, which is the state
+    identifier of blocks. Browsers have to revalidate cached responses.
+
+    Clients load many blocks, so this is kept cheap: read access is cached
+    (see get_readable_writable_stack_path()) and requests don't run in a
+    transaction.
     """
-    writable_stack = get_readable_writable_stack(request.user, project_id,
-                                                 writable_stack_id)
-    root = os.path.realpath(get_writable_stack_path(writable_stack.path))
+    root = os.path.realpath(get_writable_stack_path(
+            get_readable_writable_stack_path(request.user, project_id, writable_stack_id)))
     full_path = os.path.realpath(os.path.join(root, path))
     if full_path != root and not full_path.startswith(root + os.sep):
         return HttpResponse(status=404)

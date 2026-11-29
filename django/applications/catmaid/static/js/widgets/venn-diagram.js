@@ -245,15 +245,15 @@
         label.empty();
     };
 
-    var click = function() {
+    var click = function(event) {
         clearSelection();
 
         // Prevent this click from bubbling up. We only want the background
         // click handler, if no element was clicked.
-        d3.event.stopPropagation();
+        event.stopPropagation();
 
         // find circles intersected by the click
-        var e = d3.mouse(svg.node()),
+        var e = d3.pointer(event, svg.node()),
             x = e[0],
             y = e[1],
             intersecting = [];
@@ -268,7 +268,7 @@
         });
 
         // Check if removing a group
-        if (d3.event.shiftKey) {
+        if (event.shiftKey) {
             if (1 === intersecting.length) {
                 var gi = intersecting[0];
                 if (confirm("Remove group '" + self.sets[gi].label + "' ?")) {
@@ -320,7 +320,7 @@
     svg.on("click", click);
 
     svg.selectAll('.venn-circle path')
-      .on("mouseover", function(d) {
+      .on("mouseover", function(event, d) {
           d3.select(this).style("fill-opacity", 0.8);
           d3.select(this).style("stroke-width", 2)
               .style("stroke", '#' + self.groups[d.sets[0]].color.getHexString());

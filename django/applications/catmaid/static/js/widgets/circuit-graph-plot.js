@@ -959,15 +959,16 @@
     }, this);
 
     // Define the ranges of the axes
-    var xR = d3.scale.linear().domain(d3.extent(xVector)).nice().range([0, width]);
-    var yR = d3.scale.linear().domain(d3.extent(yVector)).nice().range([height, 0]);
+    var xR = d3.scaleLinear().domain(d3.extent(xVector)).nice().range([0, width]);
+    var yR = d3.scaleLinear().domain(d3.extent(yVector)).nice().range([height, 0]);
+    // The scales of the current zoom level
+    var xZoomed = xR,
+        yZoomed = yR;
 
     // Define the data domains/axes
-    var xAxis = d3.svg.axis().scale(xR)
-                             .orient("bottom")
+    var xAxis = d3.axisBottom(xR)
                              .ticks(10);
-    var yAxis = d3.svg.axis().scale(yR)
-                             .orient("left")
+    var yAxis = d3.axisLeft(yR)
                              .ticks(10);
 
     var svg = d3.select(containerID).append("svg")
@@ -984,31 +985,29 @@
       .style("opacity", "0");
 
     // Function that maps from data domain to plot coordinates
-    var transform = function(d) { return "translate(" + xR(d.x) + "," + yR(d.y) + ")"; };
+    var transform = function(d) { return "translate(" + xZoomed(d.x) + "," + yZoomed(d.y) + ")"; };
 
     // Create a 'g' group for each skeleton, containing a circle and the neuron name
     var elems = svg.selectAll(".state").data(data).enter()
       .append('g')
       .attr('transform', transform);
 
-    var zoomed = function() {
-      // Prevent panning beyond limits
-      var translate = zoom.translate(),
-          scale = zoom.scale(),
-          tx = Math.min(0, Math.max(width * (1 - scale), translate[0])),
-          ty = Math.min(0, Math.max(height * (1 - scale), translate[1]));
-
-      zoom.translate([tx, ty]);
+    var zoomed = function(event) {
+      xZoomed = event.transform.rescaleX(xR);
+      yZoomed = event.transform.rescaleY(yR);
 
       // Scale as well the axes
-      svg.select(".x.axis").call(xAxis);
-      svg.select(".y.axis").call(yAxis);
+      svg.select(".x.axis").call(xAxis.scale(xZoomed));
+      svg.select(".y.axis").call(yAxis.scale(yZoomed));
 
       elems.attr('transform', transform);
     };
 
-    // Variables exist throughout the scope of the function, so zoom is reachable from zoomed
-    var zoom = d3.behavior.zoom().x(xR).y(yR).on("zoom", zoomed);
+    // Panning is limited to the plot area
+    var zoom = d3.zoom()
+      .extent([[0, 0], [width, height]])
+      .translateExtent([[0, 0], [width, height]])
+      .on("zoom", zoomed);
 
     // Assign the zooming behavior to the encapsulating root group
     svg.call(zoom);
@@ -1025,7 +1024,7 @@
        .attr('r', function(d) { return selected[d.id] ? 6 : 3; })
        .style('fill', function(d) { return d.hex; })
        .style('stroke', function(d) { return selected[d.id] ? 'black' : 'grey'; })
-       .on('click', function(d) {
+       .on('click', function(event, d) {
          // Toggle selected:
          var c = d3.select(this);
          if (3 === Number(c.attr('r'))) {
@@ -1050,7 +1049,10 @@
         .attr("class", "x axis")
         .attr("transform", "translate(0," + height + ")")
         .style("shape-rendering", "crispEdges")
-        .call(xAxis);
+        .call(xAxis)
+        // Like before d3 v4, axes use the font of their context
+        .attr("font-size", null)
+        .attr("font-family", null);
     xg.selectAll("path")
         .attr("fill", "none")
         .attr("stroke", "black");
@@ -1070,7 +1072,9 @@
     var yg = svg.append("g")
         .attr("class", "y axis")
         .style("shape-rendering", "crispEdges")
-        .call(yAxis);
+        .call(yAxis)
+        .attr("font-size", null)
+        .attr("font-family", null);
     yg.selectAll("path")
         .attr("fill", "none")
         .attr("stroke", "black");

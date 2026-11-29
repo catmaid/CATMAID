@@ -86,7 +86,7 @@ libraries_js = OrderedDict([
     ('jsTree', ['jstree.js']),
     ('colorpicker', ['colors.js', 'colorPicker.data.js', 'colorPicker.js',
                     'jqColor.js']),
-    ('d3', ['d3.v3.js', 'venn.js', 'colorbrewer.js']),
+    ('d3', ['d3.v7.js', 'venn.js', 'colorbrewer.js']),
     ('msgpack-lite', ['msgpack.min.js']),
     ('numeric', ['numeric-1.2.6.js']),
     ('numjs', ['numjs.min.js']),

@@ -27,27 +27,26 @@
 
     // Create an SVG group for each label.
     var c = paper.append('g').classed('label', true);
-    var t = c.append('text').attr({
-            x: xg,
-            y: yg,
-            'font-size': fontSize + 'pt',
-            fill: '#FFF'})
+    var t = c.append('text')
+        .attr('x', xg)
+        .attr('y', yg)
+        .attr('font-size', fontSize + 'pt')
+        .attr('fill', '#FFF')
         .text(this.text);
     var bbox = t.node().getBBox();
-    c.insert('path', ':first-child').attr({
-            d:  'M' + (x + pad) + ',' + (y - pad) +
+    c.insert('path', ':first-child')
+        .attr('d', 'M' + (x + pad) + ',' + (y - pad) +
                 ' ' + xg + ',' + (yg - pad) +
                 'V' + (yg - bbox.height*(1 - textBaseline)) +
                 'h' + bbox.width +
                 'v' + bbox.height +
                 'L' + (xg + pad) + ',' + (yg + bbox.height*textBaseline) +
-                'z',
-            'stroke-width': pad,
-            'stroke-linejoin': 'round',
-            stroke: '#000',
-            fill: '#000',
-            opacity: 0.75
-        });
+                'z')
+        .attr('stroke-width', pad)
+        .attr('stroke-linejoin', 'round')
+        .attr('stroke', '#000')
+        .attr('fill', '#000')
+        .attr('opacity', 0.75);
 
     this.visibility = function (visible) {
       if (typeof visible === 'undefined')

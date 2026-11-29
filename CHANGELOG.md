@@ -158,6 +158,13 @@ Miscellaneous:
   now 1, which zooms about half as much per mouse wheel step as before (same
   as Graph Widget 2).
 
+- d3 has been updated from v3.4.11 to v7.9.0. Plots look as before, except
+  that axes with a given number of ticks (e.g. scatter plots in Analyze Arbor,
+  Circuit Graph Plot) can show more tick labels, negative tick labels use a
+  proper minus sign, and the "Cardinal spline" and "Monotone" interpolations of
+  the Morphology Plot are drawn slightly differently. The category color
+  schemes (category10, category20, category20b, category20c) are unchanged.
+
 ### Bug fixes
 
 - Graph widget, Annotation Graph, Skeleton History Graph: the "Concentric (in

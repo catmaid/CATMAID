@@ -643,12 +643,10 @@
         container.appendChild(canvas);
         // allow scaling with keeping the aspect ratio
         var svg = d3.select(canvas).append('svg')
-          .attr({
-            'width': '100%',
-            'height': '100%',
-            'viewBox': [0, 0, width, height].join(' '),
-            'preserveAspectRatio': 'xMinYMin',
-          });
+          .attr('width', '100%')
+          .attr('height', '100%')
+          .attr('viewBox', [0, 0, width, height].join(' '))
+          .attr('preserveAspectRatio', 'xMinYMin');
 
         // Sort clusters in a way that NaN clusters are drawn first
         // and create color array.
@@ -672,48 +670,40 @@
         var padding = 40, gutter = 10;
         var all_x = [].concat.apply([], x_coords);
         var all_y = [].concat.apply([], y_coords);
-        var xScale = d3.scale.linear()
+        var xScale = d3.scaleLinear()
           .domain([0, Math.max.apply(Math, all_x)])
           .range([padding, width - gutter]);
-        var yScale = d3.scale.linear()
+        var yScale = d3.scaleLinear()
           .domain([Math.min.apply(Math, all_y), max_y < 1.0 ? 1.0 : max_y])
           .range([height - padding, gutter]);
 
         // draw axis on the left
-        var yAxis = d3.svg.axis()
-          .scale(yScale)
-          .orient('left')
+        var yAxis = d3.axisLeft(yScale)
           .ticks(10);
         var axisGroup = svg.append('g')
           .attr('transform', 'translate(' + padding + ',0)')
           .call(yAxis);
         // Style the axis explicitly, so that exported SVGs look the same
         axisGroup.selectAll('path, line')
-          .attr({
-            'fill': 'none',
-            'stroke': '#000',
-            'shape-rendering': 'crispEdges',
-          });
+          .attr('fill', 'none')
+          .attr('stroke', '#000')
+          .attr('shape-rendering', 'crispEdges');
         axisGroup.selectAll('text')
-          .attr({
-            'font-family': 'sans-serif',
-            'font-size': '11px',
-          });
+          .attr('font-family', 'sans-serif')
+          .attr('font-size', '11px');
 
         // draw one line for each cluster
-        var line = d3.svg.line()
+        var line = d3.line()
           .x(function(d) { return xScale(d[0]); })
           .y(function(d) { return yScale(d[1]); });
         svg.append('g')
           .selectAll('path')
           .data(x_coords.map(function(xs, i) { return d3.zip(xs, y_coords[i]); }))
           .enter().append('path')
-            .attr({
-              'd': line,
-              'fill': 'none',
-              'stroke': function(d, i) { return colors[i]; },
-              'stroke-width': 2,
-            });
+            .attr('d', line)
+            .attr('fill', 'none')
+            .attr('stroke', function(d, i) { return colors[i]; })
+            .attr('stroke-width', 2);
 
         // draw labels 6px below X axis
         var label_y = yScale(0.0) + 6;
@@ -732,15 +722,13 @@
           }
           var label_x = xScale(5 + i * 10);
           var text = svg.append('text')
-            .attr({
-              'x': label_x,
-              'y': label_y,
-              'transform': 'rotate(-90 ' + label_x + ' ' + label_y + ')',
-              'text-anchor': 'end',
-              'dominant-baseline': 'central',
-              'font-family': label_font_family,
-              'font-size': label_font_size,
-            })
+            .attr('x', label_x)
+            .attr('y', label_y)
+            .attr('transform', 'rotate(-90 ' + label_x + ' ' + label_y + ')')
+            .attr('text-anchor', 'end')
+            .attr('dominant-baseline', 'central')
+            .attr('font-family', label_font_family)
+            .attr('font-size', label_font_size)
             .text(dendrogram.ivl[i]);
           // find maximum text width
           max_label_width = Math.max(max_label_width,
@@ -806,14 +794,12 @@
             return;
           }
           svg.append('rect')
-            .attr({
-              'x': xScale(i * 10),
-              'y': gutter,
-              'width': xScale(10) - xScale(0),
-              'height': label_y + max_label_width - gutter,
-              'fill': '#fff',
-              'fill-opacity': 0,
-            })
+            .attr('x', xScale(i * 10))
+            .attr('y', gutter)
+            .attr('width', xScale(10) - xScale(0))
+            .attr('height', label_y + max_label_width - gutter)
+            .attr('fill', '#fff')
+            .attr('fill-opacity', 0)
             .on('mouseover', function() { label.attr('fill', '#0000FF'); })
             .on('mouseout', function() { label.attr('fill', '#000000'); });
         });

@@ -951,8 +951,8 @@
     var skeletons = this.filteredSkeletons(true),
         colorFn;
 
-    if (0 === scheme.indexOf('category') && d3.scale.hasOwnProperty(scheme)) {
-      colorFn = d3.scale[scheme]();
+    if (CATMAID.CategoryColorSchemes.hasOwnProperty(scheme)) {
+      colorFn = CATMAID.categoryColorScale(scheme);
     } else if (colorbrewer.hasOwnProperty(scheme)) {
       var sets = colorbrewer[scheme];
       if (skeletons.size <= 3) {

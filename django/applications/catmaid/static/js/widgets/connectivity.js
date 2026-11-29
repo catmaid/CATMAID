@@ -2067,7 +2067,7 @@
     var colorizer;
     if ('auto' === this.colorMode) {
       colorizer = (function() {
-        var autoColorizer = d3.scale.category10();
+        var autoColorizer = d3.scaleOrdinal(d3.schemeCategory10);
         return function(skeletonIds) {
           names.map(function(_, i) { return autoColorizer(i); });
         };

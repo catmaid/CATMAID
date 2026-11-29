@@ -7754,7 +7754,7 @@
           sc = new SynapseClustering(this.createArbor(), this.getPositions(), synapse_map, options.synapse_clustering_bandwidth),
           density_hill_map = sc.densityHillMap(),
           clusters = sc.clusterMaps(density_hill_map),
-          colorizer = d3.scale.category10(),
+          colorizer = d3.scaleOrdinal(d3.schemeCategory10),
           synapse_treenodes = Object.keys(sc.synapses);
       // Filter out clusters without synapses
       var clusterIDs = Object.keys(clusters).filter(function(id) {

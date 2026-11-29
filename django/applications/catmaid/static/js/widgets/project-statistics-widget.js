@@ -413,19 +413,19 @@
       $('#' + chart_name).empty();
 
       var x = 90, y = 100, radius = 80, height = 200;
-      var colorizer = d3.scale.category10();
+      var colorizer = d3.scaleOrdinal(d3.schemeCategory10);
       var svg = d3.select('#' + chart_name).append('svg')
         .attr('width', '100%')
         .attr('height', height);
 
       // Center the largest slice at the top, other slices follow clockwise.
       var firstAngle = total > 0 ? 2 * Math.PI * slices[0].value / total : 0;
-      var pie = d3.layout.pie()
+      var pie = d3.pie()
         .sort(null)
         .value(function(s) { return s.value; })
         .startAngle(-firstAngle / 2)
         .endAngle(2 * Math.PI - firstAngle / 2);
-      var arc = d3.svg.arc()
+      var arc = d3.arc()
         .innerRadius(0)
         .outerRadius(radius);
       var sectors = svg.append('g')
@@ -433,13 +433,11 @@
         .selectAll('path')
         .data(total > 0 ? pie(slices) : [])
         .enter().append('path')
-          .attr({
-            'd': arc,
-            'fill': function(d, i) { return colorizer(i); },
-            'stroke': '#fff',
-            'stroke-width': 1,
-            'stroke-linejoin': 'round',
-          });
+          .attr('d', arc)
+          .attr('fill', function(d, i) { return colorizer(i); })
+          .attr('stroke', '#fff')
+          .attr('stroke-width', 1)
+          .attr('stroke-linejoin', 'round');
 
       /* Manually draw labels, because the legend can easily grow too large.
        * Therefore, name columns are created manually if the list grows too
@@ -470,24 +468,20 @@
         var color = colorizer(i);
         // Draw leading color circle
         var circle = svg.append('circle')
-          .attr({
-            'cx': l_x + circ_r,
-            'cy': l_y + circ_r,
-            'r': circ_r,
-            'stroke': color,
-            'fill': color,
-          });
+          .attr('cx', l_x + circ_r)
+          .attr('cy', l_y + circ_r)
+          .attr('r', circ_r)
+          .attr('stroke', color)
+          .attr('fill', color);
         var labelText = (s.others ? "Others" : CATMAID.User.safe_get(s.userId).login) +
             " (" + s.value + ")";
         var text = svg.append('text')
-          .attr({
-            'x': l_x + text_indent,
-            'y': l_y + circ_r,
-            'dominant-baseline': 'central',
-            'text-anchor': 'start',
-            'font-family': 'Arial, sans-serif',
-            'font-size': '12px',
-          })
+          .attr('x', l_x + text_indent)
+          .attr('y', l_y + circ_r)
+          .attr('dominant-baseline', 'central')
+          .attr('text-anchor', 'start')
+          .attr('font-family', 'Arial, sans-serif')
+          .attr('font-size', '12px')
           .text(labelText);
         // Find maximum text width
         max_label_width = Math.max(max_label_width, text.node().getBBox().width);
@@ -497,19 +491,19 @@
 
       // Add hover functionality
       sectors
-        .on('mouseover', function(d, i) {
+        .on('mouseover', function(event, d) {
           // Scale everything up
           d3.select(this).interrupt().attr('transform', 'scale(1.1)');
-          labels[i].circle.interrupt().attr('r', 1.5 * circ_r);
-          labels[i].text.attr('font-weight', 800);
+          labels[d.index].circle.interrupt().attr('r', 1.5 * circ_r);
+          labels[d.index].text.attr('font-weight', 800);
         })
-        .on('mouseout', function(d, i) {
+        .on('mouseout', function(event, d) {
           // Scale everything back to normal
-          d3.select(this).transition().duration(500).ease('bounce')
+          d3.select(this).transition().duration(500).ease(d3.easeBounce)
             .attr('transform', 'scale(1)');
-          labels[i].circle.transition().duration(500).ease('bounce')
+          labels[d.index].circle.transition().duration(500).ease(d3.easeBounce)
             .attr('r', circ_r);
-          labels[i].text.attr('font-weight', 400);
+          labels[d.index].text.attr('font-weight', 400);
         });
     };
 
@@ -554,17 +548,17 @@
       }
 
       // Set up scales to map dates and counts to pixels.
-      var dateScale = d3.time.scale()
+      var dateScale = d3.scaleTime()
         .domain([startDate, endDate])
         .range([wPadding, w - wPadding]);
-      var countScale = d3.scale.linear()
+      var countScale = d3.scaleLinear()
         .domain([0, d3.max(data.map(function(x) { return x.count; }))])
         .range([h - hPadding, hPadding]);
 
       // Create a generator that will produce the x,y points defining each line given a count and a day index.
-      var lineGen = d3.svg.line()
+      var lineGen = d3.line()
         .x(function(d, i) { return dateScale(startDate.addDays(i)); })
-        .y(countScale);
+        .y(function(d) { return countScale(d); });
 
       // Create the chart
       var chart = d3.select("div#linechart_treenode_holder").append("svg")
@@ -585,25 +579,26 @@
       }
 
       // Add the x axis.
-      var xAxis = d3.svg.axis()
-        .scale(dateScale)
-        .orient("bottom");
+      var xAxis = d3.axisBottom(dateScale);
       var xAxisGroup = chart.append("g")
         .attr("class", "axis")
           .attr("transform", "translate(0, " + (h - hPadding) + ")")
-        .call(xAxis);
+        .call(xAxis)
+        // Like before d3 v4, the axis uses the font of its context
+        .attr("font-size", null)
+        .attr("font-family", null);
       xAxisGroup.selectAll("text")
         .attr("text-anchor", "start")
         .attr("transform", function(d) {return "rotate(90) translate(8, -" + this.getBBox().height + ")";});
 
       // Add the y axis.
-      var yAxis = d3.svg.axis()
-        .scale(countScale)
-        .orient("right");
+      var yAxis = d3.axisRight(countScale);
       chart.append("g")
         .attr("class", "axis")
           .attr("transform", "translate(" + (w - wPadding) + ", 0)")
-        .call(yAxis);
+        .call(yAxis)
+        .attr("font-size", null)
+        .attr("font-family", null);
 
       // Add the y-axis label.
       chart.append("text")

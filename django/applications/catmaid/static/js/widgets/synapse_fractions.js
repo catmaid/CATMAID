@@ -37,7 +37,7 @@
     this.partner_colors = {};
 
     // Function to generate default colors
-    this.colorFn = d3.scale.category20();
+    this.colorFn = CATMAID.categoryColorScale('category20');
 
     // The loaded data for each arbor
     this.morphologies = {};
@@ -820,12 +820,10 @@
             .append("g")
             .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
 
-    var x = d3.scale.ordinal().rangeRoundBands([0, width], 0.1);
+    var x = d3.scaleBand().rangeRound([0, width]).padding(0.1);
     x.domain(Object.keys(sorted_entries));
 
-    var xAxis = d3.svg.axis()
-      .scale(x)
-      .orient("bottom")
+    var xAxis = d3.axisBottom(x)
       .tickFormat(function(index) {
         return sorted_entries[index].name;
       });
@@ -835,7 +833,10 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(xAxis);
+        .call(xAxis)
+        // Like before d3 v4, axes use the font of their context
+        .attr("font-size", null)
+        .attr("font-family", null);
 
     if (this.rotateXLabels) {
       var rotation = this.rotationXLabels;
@@ -867,12 +868,12 @@
         .attr("stroke", "none")
         .style("text-shadow", "unset")
         .style("font-size", font_size + "px")
-        .on("mousedown", (function(item_index) {
+        .on("mousedown", (function(event, item_index) {
           // Remove item on control+shift+click on its text
-          if (d3.event.shiftKey
-           && d3.event.ctrlKey
-           && !d3.event.altKey
-           && !d3.event.metaKey) {
+          if (event.shiftKey
+           && event.ctrlKey
+           && !event.altKey
+           && !event.metaKey) {
             var entry = sorted_entries[item_index];
             // Find the entry.item in this.items
             for (var i=0; i<this.items.length; ++i) {
@@ -898,10 +899,8 @@
         .style("font-weight", (function(index) { return this.highlightFn(sorted_entries[index].name) ? "bold" : ""; }).bind(this));
     }
 
-    var y = d3.scale.linear().rangeRound([height, 0]);
-    var yAxis = d3.svg.axis()
-      .scale(y)
-      .orient("left")
+    var y = d3.scaleLinear().rangeRound([height, 0]);
+    var yAxis = d3.axisLeft(y)
       .tickFormat(d3.format(".0%"));
 
     var yg = svg.append("g")
@@ -909,7 +908,9 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(yAxis);
+        .call(yAxis)
+        .attr("font-size", null)
+        .attr("font-family", null);
     yg.selectAll("text")
         .style("font-size", font_size + "px")
         .attr("fill", "black")
@@ -952,7 +953,7 @@
       }).bind(this))
       .enter()
         .append('rect')
-        .attr('width', x.rangeBand())
+        .attr('width', x.bandwidth())
         .attr('y', function(d) {
           return y((d.cumulative + d.counts) / d.total);
         })
@@ -965,22 +966,22 @@
         .style("stroke", (function(d, i) {
           return !this.hideSelectionDecorations && this.selected_partners.hasOwnProperty(d.id) ? '#000000' : colors[d.id];
         }).bind(this))
-        .on('mouseout', (function(d) {
+        .on('mouseout', (function(event, d) {
           this.svg_elems.xg.selectAll('text').style('text-shadow', 'unset');
         }).bind(this))
-        .on('mouseover', (function(d) {
+        .on('mouseover', (function(event, d) {
           this.svg_elems.xg.selectAll('text')
             .style('text-shadow', function(index) {
               // indices relative to sorted_entries
               return d.index == index ? '0px 0px 15px red' : 'unset';
             });
         }).bind(this))
-        .on('mousedown', (function(d) {
-          if (d3.event.shiftKey
-           && !d3.event.ctrlKey
-           && !d3.event.altKey
-           && !d3.event.metaKey) {
-            d3.event.preventDefault();
+        .on('mousedown', (function(event, d) {
+          if (event.shiftKey
+           && !event.ctrlKey
+           && !event.altKey
+           && !event.metaKey) {
+            event.preventDefault();
             if (this.selected_partners.hasOwnProperty(d.id)) {
               delete this.selected_partners[d.id];
             } else {
@@ -1008,9 +1009,9 @@
               }, {});
 
               // Open a connectivity matrix, sorted by total synapse count descending
-              var CM = (d3.event.ctrlKey ? WindowMaker.show : WindowMaker.create)("connectivity-matrix");
+              var CM = (event.ctrlKey ? WindowMaker.show : WindowMaker.create)("connectivity-matrix");
 
-              if (d3.event.altKey) {
+              if (event.altKey) {
                 CM.widget.clear(true, true);
               }
 
@@ -1102,7 +1103,7 @@
     });
 
     legend.selectAll('rect')
-      .on("click", function(id) {
+      .on("click", function(event, id) {
         // Move dummy button on top of current legend element
         var offset = $(container).offset();
         var legendPos = this.getBoundingClientRect();
@@ -1121,12 +1122,12 @@
 
     // Select nearest node in skeleton if legend text is clicked
     legend.selectAll('text')
-      .on("mousedown", (function(id) {
-        if (d3.event.shiftKey
-         && !d3.event.altKey
-         && !d3.event.metaKey
-         && !d3.event.ctrlKey) {
-          d3.event.preventDefault();
+      .on("mousedown", (function(event, id) {
+        if (event.shiftKey
+         && !event.altKey
+         && !event.metaKey
+         && !event.ctrlKey) {
+          event.preventDefault();
           if (this.selected_partners.hasOwnProperty(id)) {
             delete this.selected_partners[id];
           } else {
@@ -1139,7 +1140,7 @@
         if ("others" === id) return;
         // negative when it is a group
         if (id < 0) {
-          if ((d3.event.altKey || d3.event.metaKey) && !d3.event.ctrlKey) {
+          if ((event.altKey || event.metaKey) && !event.ctrlKey) {
             // Open group in Selection Table
             var ST = WindowMaker.create("selection-table");
             ST.widget.append(Object.keys(this.groups[id].skids).reduce(function(o, skid) {
@@ -1322,8 +1323,8 @@
 
   SynapseFractions.prototype.onchangeColorScheme = function(c) {
     var scheme = c.options[c.selectedIndex].text;
-    if (0 === scheme.indexOf('category')) {
-      this.colorFn = d3.scale[scheme]();
+    if (CATMAID.CategoryColorSchemes.hasOwnProperty(scheme)) {
+      this.colorFn = CATMAID.categoryColorScale(scheme);
     } else if (colorbrewer.hasOwnProperty(scheme)) {
       this.colorFn = (function(sets) {
         // circular indexing

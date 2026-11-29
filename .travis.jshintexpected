@@ -101,11 +101,11 @@ django/applications/catmaid/static/js/widgets/rename-neurons-dialog.js: line 94,
 
 django/applications/catmaid/static/js/widgets/stats_user_analytics.js: line 151, col 11, 'project_id' is defined but never used.
 
-django/applications/catmaid/static/js/widgets/synapse_fractions.js: line 1794, col 9, 'other' is defined but never used.
+django/applications/catmaid/static/js/widgets/synapse_fractions.js: line 1795, col 9, 'other' is defined but never used.
 django/applications/catmaid/static/js/widgets/synapse_fractions.js: line 9, col 1, 'SkeletonAnnotations' is defined but never used.
 django/applications/catmaid/static/js/widgets/synapse_fractions.js: line 9, col 1, 'SynapseClustering' is defined but never used.
 
-django/applications/catmaid/static/js/widgets/synapse_plot.js: line 764, col 16, 'transform' is defined but never used.
+django/applications/catmaid/static/js/widgets/synapse_plot.js: line 781, col 16, 'transform' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/textlabel.js: line 743, col 7, 'checkbox_editable' is defined but never used.
 django/applications/catmaid/static/js/widgets/textlabel.js: line 879, col 13, 'check' is defined but never used.
@@ -141,8 +141,8 @@ django/applications/catmaid/static/libs/catmaid/skeleton_source_manager.js: line
 
 django/applications/catmaid/static/libs/catmaid/state.js: line 364, col 12, 'returnUndefined' is defined but never used.
 
-django/applications/catmaid/static/libs/catmaid/svgutil.js: line 241, col 9, 'rect' is defined but never used.
-django/applications/catmaid/static/libs/catmaid/svgutil.js: line 749, col 9, 'elems' is defined but never used.
+django/applications/catmaid/static/libs/catmaid/svgutil.js: line 247, col 9, 'rect' is defined but never used.
+django/applications/catmaid/static/libs/catmaid/svgutil.js: line 770, col 9, 'elems' is defined but never used.
 
 django/applications/catmaid/static/libs/catmaid/synapse_clustering.js: line 349, col 7, 'synapses' is defined but never used.
 

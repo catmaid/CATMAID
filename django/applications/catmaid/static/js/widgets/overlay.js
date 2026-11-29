@@ -1035,10 +1035,9 @@ var SkeletonAnnotations = {};
 
     this.paper = d3.select(this.view)
                     .append('svg')
-                    .attr({
-                        width: stackViewer.viewWidth,
-                        height: stackViewer.viewHeight,
-                        style: 'overflow: hidden; position: relative;'});
+                    .attr('width', stackViewer.viewWidth)
+                    .attr('height', stackViewer.viewHeight)
+                    .attr('style', 'overflow: hidden; position: relative;');
 
     this.graphics = CATMAID.SkeletonElementsFactory.createSkeletonElements(
         this,
@@ -3476,14 +3475,14 @@ var SkeletonAnnotations = {};
         -projectViewBox.min[planeDims.y] * stackViewer.pxPerNm());
 
     // Use project coordinates for the SVG's view box
-    this.paper.attr({
-        viewBox: [
+    this.paper
+        .attr('viewBox', [
             projectViewBox.min[planeDims.x],
             projectViewBox.min[planeDims.y],
             projectViewBox.max[planeDims.x] - projectViewBox.min[planeDims.x],
-            projectViewBox.max[planeDims.y] - projectViewBox.min[planeDims.y]].join(' '),
-        width: stackViewer.viewWidth,     // Width and height only need to be updated on
-        height: stackViewer.viewHeight}); // resize.
+            projectViewBox.max[planeDims.y] - projectViewBox.min[planeDims.y]].join(' '))
+        .attr('width', stackViewer.viewWidth)     // Width and height only need to be updated on
+        .attr('height', stackViewer.viewHeight);  // resize.
 
     // Make sure a potential tracing window is up-to-date.
     this.updateTracingWindow();

@@ -588,21 +588,36 @@
             .append("g")
             .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
 
-    var xaxis = d3.svg.axis();
-    var yaxis = d3.svg.axis();
-    var xscale = d3.scale.linear();
-    var yscale = d3.scale.linear();
+    var xscale = d3.scaleLinear();
+    var yscale = d3.scaleLinear();
+    var xaxis = d3.axisBottom(xscale);
+    var yaxis = d3.axisLeft(yscale);
 
-    var xyzoom = d3.behavior.zoom()
-      .x(xscale)
-      .y(yscale)
-      .on("zoom", draw);
-    var xzoom = d3.behavior.zoom()
-      .x(xscale)
-      .on("zoom", draw);
-    var yzoom = d3.behavior.zoom()
-      .y(yscale)
-      .on("zoom", draw);
+    /**
+     * Create a zoom behavior that changes the domain of the passed in scales.
+     * Each zoom step is applied to the current domain, so that all zoom
+     * behaviors work on the same scales.
+     */
+    var makeZoom = function(xs, ys) {
+      var last = d3.zoomIdentity;
+      var rescale = function(scale, k, b) {
+        // The screen position r shows now what was shown at (r - b) / k.
+        scale.domain(scale.range().map(function(r) {
+          return scale.invert((r - b) / k);
+        }));
+      };
+      return d3.zoom().on("zoom", function(event) {
+        var t = event.transform,
+            k = t.k / last.k;
+        if (xs) rescale(xs, k, t.x - last.x * k);
+        if (ys) rescale(ys, k, t.y - last.y * k);
+        last = t;
+        draw();
+      });
+    };
+    var xyzoom = makeZoom(xscale, yscale);
+    var xzoom = makeZoom(xscale, null);
+    var yzoom = makeZoom(null, yscale);
 
     svg.append("svg:rect")
       .attr("class", "zoom xy box")
@@ -633,8 +648,6 @@
     // Set up x axis
     xscale.domain([0, max_dist])
       .range([0, width]);
-    xaxis.scale(xscale)
-      .orient("bottom");
 
     // Set up y axis. Explicit tick values are needed or otherwise d3 will
     // remove ticks when zooming out.
@@ -644,7 +657,7 @@
     }
     yscale.domain([0, this.rows.length -1])
       .range([height, 0]); // domain starts at 1
-    yaxis.scale(yscale)
+    yaxis
       .ticks(this.rows.length + 1)
       .tickValues(tickValues)
       .tickFormat((function(i) {
@@ -652,8 +665,7 @@
           return "";
         }
         return CATMAID.NeuronNameService.getInstance().getName(this.rows[i].pre_skid);
-      }).bind(this))
-      .orient("left");
+      }).bind(this));
 
     // State
     var state = svg.selectAll(".state")
@@ -692,7 +704,7 @@
              return '#' + model.color.getHexString();
            }).bind(this))
            .style('stroke', 'black')
-           .on('click', function(post) {
+           .on('click', function(event, post) {
              SkeletonAnnotations.staticMoveToAndSelectNode(post.treenodeID);
            })
            .append('svg:title') // on mouse over
@@ -706,7 +718,10 @@
           .attr("fill", "none")
           .attr("stroke", "black")
           .style("shape-rendering", "crispEdges")
-          .call(xaxis);
+          .call(xaxis)
+          // Like before d3 v4, axes use the font of their context
+          .attr("font-size", null)
+          .attr("font-family", null);
       xg.append("text")
           .attr("x", width)
           .attr("y", -6)
@@ -722,7 +737,9 @@
           .attr("fill", "none")
           .attr("stroke", "black")
           .style("shape-rendering", "crispEdges")
-          .call(yaxis);
+          .call(yaxis)
+          .attr("font-size", null)
+          .attr("font-family", null);
       yg.append("text")
           .attr("fill", "black")
           .attr("stroke", "none")
@@ -739,7 +756,7 @@
           .append("g")
           .attr("class", "legend")
           .attr("transform", function(d, i) { return "translate(0," + i * 20 + ")"; })
-          .on("click", (function(skid) {
+          .on("click", (function(event, skid) {
             var ais_node = this.morphologies[skid].ais_node;
             if (!ais_node) {
               CATMAID.msg("Warning", "No axon initial segment found for " + CATMAID.NeuronNameService.getInstance().getName(skid));
@@ -769,21 +786,6 @@
       }
 
       function zoomUpdate() {
-        xyzoom = d3.behavior.zoom()
-          .x(xscale)
-          .y(yscale)
-          .on("zoom", draw);
-        xzoom = d3.behavior.zoom()
-          .x(xscale)
-          .on("zoom", draw);
-        yzoom = d3.behavior.zoom()
-          .y(yscale)
-          .on("zoom", draw);
-
-        svg.select('rect.zoom.xy.box').call(xyzoom);
-        svg.select('rect.zoom.x.box').call(xzoom);
-        svg.select('rect.zoom.y.box').call(yzoom);
-
         xg.selectAll("text")
           .attr("fill", "black")
           .attr("stroke", "none");

@@ -607,7 +607,7 @@
         "# Subarbors (" + (n_subs[0] + n_subs[1]) + ")");
 
     if (skids.length > 1) {
-      var colors = d3.scale.category10();
+      var colors = d3.scaleOrdinal(d3.schemeCategory10);
       CATMAID.svgutil.insertPieChart(
           divID,
           this.pie_radius,
@@ -731,7 +731,7 @@
       // * twig cable vs depth
       // * twig cable vs inputs
       // * total cable vs number of twigs
-      var colors = d3.scale.category10();
+      var colors = d3.scaleOrdinal(d3.schemeCategory10);
       var cable_vs_depth = [],
           cable_vs_inputs = [],
           series = [],
@@ -805,7 +805,7 @@
         function(d) {
           CATMAID.TracingTool.goToNearestInNeuronOrSkeleton('skeleton', d.skid);
         },
-        rows.map((function(row, i) { return {name: row[0] + ' (' + total_cable_vs_n_twigs[i].y  + ' twigs)', color: this(i)}; }).bind(d3.scale.category10())),
+        rows.map((function(row, i) { return {name: row[0] + ' (' + total_cable_vs_n_twigs[i].y  + ' twigs)', color: this(i)}; }).bind(d3.scaleOrdinal(d3.schemeCategory10))),
         true, true
       );
 
@@ -817,7 +817,7 @@
         function(d) {
           CATMAID.TracingTool.goToNearestInNeuronOrSkeleton('skeleton', d.skid);
         },
-        rows.map((function(row, i) { return {name: row[0] + ' (' + total_dendritic_backbone_cable_vs_dendritic_twigs[i].y  + ' twigs)', color: this(i)}; }).bind(d3.scale.category10())),
+        rows.map((function(row, i) { return {name: row[0] + ' (' + total_dendritic_backbone_cable_vs_dendritic_twigs[i].y  + ' twigs)', color: this(i)}; }).bind(d3.scaleOrdinal(d3.schemeCategory10))),
         true, true
       );
 

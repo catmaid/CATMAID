@@ -6,6 +6,14 @@
 
   var SVGUtil = {};
 
+  /**
+   * Integer labels for axis ticks. Like in d3 v3, ticks between integers get
+   * no label. The "d" format of d3 v4 and later rounds them instead.
+   */
+  var integerTickFormat = function(d) {
+    return Number.isInteger(d) ? d3.format("d")(d) : "";
+  };
+
   /** Insert a pie chart into the div.
    * title (optional): the text to place on top.
    * entries: an array of key/value maps. Order matters. Like:
@@ -15,10 +23,10 @@
    */
   SVGUtil.insertPieChart = function(divID, radius, entries, title) {
       var extra = title ? 30 : 0;
-    var arc = d3.svg.arc()
+    var arc = d3.arc()
       .outerRadius(radius - 10)
       .innerRadius(0);
-    var pie = d3.layout.pie()
+    var pie = d3.pie()
       .sort(null)
       .value(function(d) { return d.value; });
     var svg = d3.select(divID).append("svg")
@@ -80,22 +88,18 @@
               .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
 
       // Define the data domains/axes
-      var x0 = d3.scale.ordinal().rangeRoundBands([0, width], 0.1);
-      var x1 = d3.scale.ordinal();
-      var y = d3.scale.linear().range([height, 0]);
-      var xAxis = d3.svg.axis().scale(x0)
-                                                       .orient("bottom");
-      // "d" means integer, see
-      // https://github.com/mbostock/d3/wiki/Formatting#wiki-d3_format
-      var yAxis = d3.svg.axis().scale(y)
-                                                       .orient("left")
-                                                       .tickFormat(d3.format("d"));
+      var x0 = d3.scaleBand().rangeRound([0, width]).padding(0.1);
+      var x1 = d3.scaleBand();
+      var y = d3.scaleLinear().range([height, 0]);
+      var xAxis = d3.axisBottom(x0);
+      var yAxis = d3.axisLeft(y)
+                                                       .tickFormat(integerTickFormat);
 
       // Define the ranges of the axes
       // x0: For the counts
       x0.domain(x_axis_labels);
       // x1: For the indices of the series within count bin
-      x1.domain(names).rangeRoundBands([0, x0.rangeBand()]);
+      x1.domain(names).rangeRound([0, x0.bandwidth()]);
       // y: up to the maximum bin count
       var max_count = data.reduce(function(c, block) {
           return block.reduce(function(c, d) {
@@ -105,7 +109,7 @@
       y.domain([0, max_count]);
 
       // Color for the bar chart bars
-      var color = d3.scale.ordinal().range(colors);
+      var color = d3.scaleOrdinal().range(colors);
 
       // Insert the data
       var state = svg.selectAll(".state")
@@ -119,7 +123,7 @@
       state.selectAll("rect")
               .data(function(block) { return block; })
           .enter().append("rect")
-              .attr("width", x1.rangeBand())
+              .attr("width", x1.bandwidth())
               .attr("x", function(d) { return x1(nameMap[d.series.id]); })
               .attr("y", function(d) { return y(d.count); })
               .attr("height", function(d) { return height - y(d.count); })
@@ -175,6 +179,11 @@
 
   /** Fix export formatting issues by explicitly defining SVG properties. */
   SVGUtil.setAxisProperties = function(c) {
+      // Like before d3 v4, axes use the font and fill of their context, which
+      // is needed by axis titles added to them.
+      c.attr("font-size", null)
+          .attr("font-family", null)
+          .attr("fill", null);
       c.selectAll("path")
           .attr("fill", "none")
           .attr("stroke", "black")
@@ -198,7 +207,7 @@
     var n = data.length,
         layers = data.map(function(series, i) {
           return Object.keys(series).map(function(key, k) {
-            return {x: k, y: series[key]};
+            return {x: k, y: series[key], layer: i};
           });
         }),
         m = layers[0].length,
@@ -208,23 +217,20 @@
         width = cwidth - margin.left - margin.right,
         height = cheight - margin.top - margin.bottom;
 
-    var x = d3.scale.ordinal()
+    var x = d3.scaleBand()
       .domain(d3.range(m))
-      .rangeRoundBands([0, width], 0.08);
+      .rangeRound([0, width])
+      .padding(0.08);
 
-    var y = d3.scale.linear()
+    var y = d3.scaleLinear()
       .domain([0, yGroupMax])
       .range([height, 0]);
 
-    var xAxis = d3.svg.axis()
-      .scale(x)
-      .tickFormat(function(d, i) { return x_axis_labels[i]; })
-      .orient("bottom");
+    var xAxis = d3.axisBottom(x)
+      .tickFormat(function(d, i) { return x_axis_labels[i]; });
 
-    var yAxis = d3.svg.axis()
-      .scale(y)
-      .orient("left")
-      .tickFormat(d3.format("d"));
+    var yAxis = d3.axisLeft(y)
+      .tickFormat(integerTickFormat);
 
     var svg = d3.select(container).append("svg")
         .attr("width", width + margin.left + margin.right)
@@ -241,8 +247,8 @@
     var rect = layer.selectAll("rect")
         .data(function(series) { return series; })
       .enter().append("rect")
-        .attr("x", function(d, i, j) { return x(d.x) + x.rangeBand() / n * j; })
-        .attr("width", x.rangeBand() / n)
+        .attr("x", function(d) { return x(d.x) + x.bandwidth() / n * d.layer; })
+        .attr("width", x.bandwidth() / n)
         .attr("y", function(d) { return y(d.y); })
         .attr("height", function(d) { return height - y(d.y); });
 
@@ -324,21 +330,20 @@
     var extract = function(key) {
       return function(e) { return e[key]; };
     };
-    var xR = d3.scale.linear()
+    var xR = d3.scaleLinear()
       .domain(d3.extent(entries.map(extract('x'))))
       .nice()
       .range([0, width]);
-    var yR = d3.scale.linear()
+    var yR = d3.scaleLinear()
       .domain(d3.extent(entries.map(extract('y'))))
       .nice()
       .range([height, 0]);
-    var xAxis = d3.svg.axis()
-      .scale(xR)
-      .orient("bottom")
+    // The scales of the current zoom level
+    var xZoomed = xR,
+        yZoomed = yR;
+    var xAxis = d3.axisBottom(xR)
       .ticks(10);
-    var yAxis = d3.svg.axis()
-      .scale(yR)
-      .orient("left")
+    var yAxis = d3.axisLeft(yR)
       .ticks(10);
 
     var svg = d3.select(container).append("svg")
@@ -356,7 +361,7 @@
 
     // Function that maps from data domain to plot coordinates
     var transform = function(d) {
-      return "translate(" + xR(d.x) + "," + yR(d.y) + ")";
+      return "translate(" + xZoomed(d.x) + "," + yZoomed(d.y) + ")";
     };
 
     var elems = svg.selectAll(".state")
@@ -364,23 +369,23 @@
       .append('g')
       .attr('transform', transform);
 
-    var zoomed = function() {
-      // Prevent panning beyond limits
-      var translate = zoom.translate(),
-          scale = zoom.scale(),
-          tx = Math.min(0, Math.max(width * (1 - scale), translate[0])),
-          ty = Math.min(0, Math.max(height * (1 - scale), translate[1]));
-
-      zoom.translate([tx, ty]);
+    var zoomed = function(event) {
+      xZoomed = event.transform.rescaleX(xR);
+      yZoomed = event.transform.rescaleY(yR);
 
       // Scale as well the axes
-      svg.select(".x.axis").call(xAxis);
-      svg.select(".y.axis").call(yAxis);
+      svg.select(".x.axis").call(xAxis.scale(xZoomed));
+      svg.select(".y.axis").call(yAxis.scale(yZoomed));
 
       elems.attr('transform', transform);
     };
 
-    var zoom = d3.behavior.zoom().x(xR).y(yR).scaleExtent([1, 100]).on("zoom", zoomed);
+    // Panning is limited to the plot area
+    var zoom = d3.zoom()
+      .scaleExtent([1, 100])
+      .extent([[0, 0], [width, height]])
+      .translateExtent([[0, 0], [width, height]])
+      .on("zoom", zoomed);
     // Assign the zooming behavior to the encapsulating root group
     svg.call(zoom);
 
@@ -390,7 +395,7 @@
       .style('fill', function(d) { return d.color; })
       .style('stroke', 'grey');
 
-    if (onclick) elems.on('click', function(d) { if (onclick) onclick(d); });
+    if (onclick) elems.on('click', function(event, d) { if (onclick) onclick(d); });
 
     if (with_names) {
       elems.append('text')
@@ -410,7 +415,10 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(xAxis);
+        .call(xAxis)
+        // Like before d3 v4, axes use the font of their context
+        .attr("font-size", null)
+        .attr("font-family", null);
     xg.selectAll("text")
         .attr("fill", "black")
         .attr("stroke", "none");
@@ -429,7 +437,9 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(yAxis);
+        .call(yAxis)
+        .attr("font-size", null)
+        .attr("font-family", null);
     yg.selectAll("text")
         .attr("fill", "black")
         .attr("stroke", "none");
@@ -695,6 +705,19 @@
    *          ...,
    *          ...];
    */
+  /**
+   * Curves of d3 v4 and later for the interpolation modes of d3 v3, which
+   * are used as interpolation mode names.
+   */
+  SVGUtil.curves = {
+    'basis': d3.curveBasis,
+    'linear': d3.curveLinear,
+    'cardinal': d3.curveCardinal.tension(0.7),
+    'monotone': d3.curveMonotoneX,
+    'step-before': d3.curveStepBefore,
+    'step-after': d3.curveStepAfter,
+  };
+
   SVGUtil.insertMultiLinePlot = function(container, containerID, plot_id, lines, x_label, y_label,
       interpolationMode = 'basis') {
 
@@ -717,14 +740,12 @@
       });
     });
 
-    var xR = d3.scale.linear().domain(d3.extent([xMin, xMax])).nice().range([0, width]);
-    var yR = d3.scale.linear().domain(d3.extent([yMin, yMax])).nice().range([height, 0]);
+    var xR = d3.scaleLinear().domain(d3.extent([xMin, xMax])).nice().range([0, width]);
+    var yR = d3.scaleLinear().domain(d3.extent([yMin, yMax])).nice().range([height, 0]);
 
     // Define the data domains/axes
-    var xAxis = d3.svg.axis().scale(xR)
-                             .orient("bottom");
-    var yAxis = d3.svg.axis().scale(yR)
-                             .orient("left");
+    var xAxis = d3.axisBottom(xR);
+    var yAxis = d3.axisLeft(yR);
 
     var svg = d3.select(containerID).append("svg")
         .attr("id", plot_id)
@@ -740,8 +761,8 @@
       .style("opacity", "0");
 
     // Create a line function
-    var line = d3.svg.line()
-        .interpolate(interpolationMode)
+    var line = d3.line()
+        .curve(SVGUtil.curves[interpolationMode] || d3.curveLinear)
         .x(function(d) { return xR(d.x); })
         .y(function(d) { return yR(d.y); });
 
@@ -762,7 +783,10 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(xAxis);
+        .call(xAxis)
+        // Like before d3 v4, axes use the font of their context
+        .attr("font-size", null)
+        .attr("font-family", null);
     xg.selectAll("text")
         .attr("fill", "black")
         .attr("stroke", "none");
@@ -781,7 +805,9 @@
         .attr("fill", "none")
         .attr("stroke", "black")
         .style("shape-rendering", "crispEdges")
-        .call(yAxis);
+        .call(yAxis)
+        .attr("font-size", null)
+        .attr("font-family", null);
     yg.selectAll("text")
         .attr("fill", "black")
         .attr("stroke", "none");

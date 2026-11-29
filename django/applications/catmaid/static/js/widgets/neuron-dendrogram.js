@@ -899,7 +899,7 @@
     var dendrogramSize;
     if (this.radialDisplay) dendrogramSize = [360 * this.vNodeSpaceFactor, 360 * this.hNodeSpaceFactor];
     else dendrogramSize = [height, width];
-    var dendrogram = d3.layout.cluster()
+    var dendrogram = d3.cluster()
       .size(dendrogramSize)
       .separation(function() { return 1; });
 
@@ -953,16 +953,16 @@
       };
     }
 
-    // Create new SVG
-    var zoomHandler = d3.behavior.zoom()
+    // Create new SVG. The zoom transform includes the layout offset, so that
+    // zooming happens around the mouse pointer.
+    var zoomHandler = d3.zoom()
       .scaleExtent([0.1, 100])
       .on("zoom", zoom.bind(this));
     this.svg = d3.select("#dendrogram" + this.widgetID)
       .append("svg:svg")
         .attr("width", width + margin.left + margin.right)
         .attr("height", height + margin.top + margin.bottom)
-        .call(zoomHandler)
-        .on("mousemove", mouseMove);
+        .call(zoomHandler);
     // Add a background rectangle to get all mouse events for panning and zoom.
     // This is added before the group containing the dendrogram to give the graph
     // a chance to react to mouse events.
@@ -979,10 +979,37 @@
         .attr("transform", "translate(" + this.translation[0] + "," +
             this.translation[1] + ")" + "scale(" + this.scale + ")");
 
-    zoomHandler.scale(this.scale);
+    // Start with the cached translation and scale, without a zoom event
+    this.svg.property("__zoom", d3.zoomIdentity
+        .translate(this.translation[0] + layoutOffset[0], this.translation[1] + layoutOffset[1])
+        .scale(this.scale));
 
-    var nodes = dendrogram.nodes(tree);
-    var links = dendrogram.links(nodes);
+    // Lay out the tree and, like d3 v3 did, store the layout in the tree nodes
+    // themselves: position, parent and children (only if there are any).
+    var nodes = [];
+    var links = [];
+    var root = d3.hierarchy(tree);
+    dendrogram(root);
+    root.eachBefore(function(n) {
+      var d = n.data;
+      d.x = n.x;
+      d.y = n.y;
+      d.depth = n.depth;
+      d.parent = n.parent ? n.parent.data : null;
+      if (n.children) {
+        d.children = n.children.map(function(c) { return c.data; });
+      } else {
+        delete d.children;
+      }
+      nodes.push(d);
+    });
+    nodes.forEach(function(d) {
+      if (d.children) {
+        d.children.forEach(function(c) {
+          links.push({source: d, target: c});
+        });
+      }
+    });
 
     // Add all links
     var upLink = vis.selectAll(".link")
@@ -1005,9 +1032,9 @@
      * dendrogram. The highlighting is done as response to the active node change.
      */
     var nodeClickHandler = function(skid) {
-      return function(n) {
+      return function(event, n) {
         // Don't let the event bubble up
-        d3.event.stopPropagation();
+        event.stopPropagation();
 
         // Select node in tracing layer
         SkeletonAnnotations.staticMoveTo(
@@ -1075,28 +1102,17 @@
       .attr("r", 4.5);
     styleNodeText(node.append("text")).text(nodeName);
 
-    function zoom() {
+    function zoom(event) {
       /* jshint validthis: true */ // `this` is bound to this NeuronDendrogram
-      // Compensate for margin
-      var tx = d3.event.translate[0] + margin.left,
-          ty = d3.event.translate[1] + margin.top;
+      // Compensate for layout offset
+      var tx = event.transform.x - layoutOffset[0],
+          ty = event.transform.y - layoutOffset[1];
       // Store current translation and scale
-      this.scale = d3.event.scale;
+      this.scale = event.transform.k;
       this.translation[0] = tx;
       this.translation[1] = ty;
       // Translate and scale dendrogram
-      vis.attr("transform", "translate(" + tx + "," + ty + ")scale(" + d3.event.scale + ")");
-    }
-
-    /**
-     * Compensate for margin and layout offset.
-     */
-    function mouseMove() {
-      /* jshint validthis: true */ // `this` is the D3 svg object
-      var m = d3.mouse(this);
-      zoomHandler.center([
-          m[0] - layoutOffset[0] - margin.left,
-          m[1] - layoutOffset[1] - margin.top]);
+      vis.attr("transform", "translate(" + tx + "," + ty + ")scale(" + this.scale + ")");
     }
   };
 
@@ -1112,7 +1128,7 @@
     }
 
     // Create XML representation of SVG
-    var svg = this.svg[0][0];
+    var svg = this.svg.node();
     var xml = $.parseXML(new XMLSerializer().serializeToString(svg));
 
     // Find needed CSS rules, others are ignored

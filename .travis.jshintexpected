@@ -37,8 +37,8 @@ django/applications/catmaid/static/js/tools/selector.js: line 48, col 13, 'yp' i
 
 django/applications/catmaid/static/js/tools/tagging-tool.js: line 1, col 10, 'TaggingTool' is defined but never used.
 
-django/applications/catmaid/static/js/widgets/annotation-graph.js: line 186, col 11, 'created' is defined but never used.
-django/applications/catmaid/static/js/widgets/annotation-graph.js: line 249, col 9, 'self' is defined but never used.
+django/applications/catmaid/static/js/widgets/annotation-graph.js: line 196, col 11, 'created' is defined but never used.
+django/applications/catmaid/static/js/widgets/annotation-graph.js: line 259, col 9, 'self' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/bookmark.js: line 175, col 13, 'dialogInstance' is defined but never used.
 

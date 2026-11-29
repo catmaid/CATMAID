@@ -33,6 +33,14 @@
   AnnotationGraph.prototype.destroy = function() {
     this.unregisterInstance();
     this.skeletonSource.destroy();
+    if (this.spreadLayout) {
+      this.spreadLayout.stop();
+      this.spreadLayout = null;
+    }
+    if (this.cy) {
+      this.cy.destroy();
+      this.cy = null;
+    }
   };
 
   AnnotationGraph.prototype.getWidgetConfiguration = function() {
@@ -44,7 +52,7 @@
         CATMAID.DOM.appendSelect(buttons, undefined, "Layout", this.layoutOptions,
             "Select layout for annotation graph", this.layout, function() {
               self.layout = this.value;
-              self.cy.layout(self.layouts[this.value]);
+              self.runLayout();
             });
         CATMAID.DOM.appendNumericField(buttons, "Min nodes", "Display only annotations linked to min N-1 other annotations",
           this.minNodes, undefined, function() {
@@ -92,15 +100,17 @@
               }
             }
           ],
+          // The container isn't part of the page yet and has no size, which
+          // the default grid layout can't handle. The graph is empty anyway.
           layout: {
-            name: this.layout
+            name: 'preset'
           }
         });
 
         this.cy.on('select', function(event) {
           self.skeletonSource.clear();
-          var data = event.cyTarget.data();
-          if (event.cyTarget.isNode() && data) {
+          var data = event.target.data();
+          if (event.target.isNode() && data) {
             self.skeletonSource.clear();
             CATMAID.fetch(project.id + '/annotations/query-targets', 'POST', {
              types: ['neuron'],
@@ -320,7 +330,33 @@
       }, []));
 
     // Refresh layout
-    this.cy.layout(this.layouts[this.layout]);
+    this.runLayout();
+  };
+
+  /**
+   * Run the selected layout. Layouts without options in this.layouts use the
+   * defaults of Cytoscape.js.
+   */
+  AnnotationGraph.prototype.runLayout = function() {
+    var concentric = {
+      'concentric': node => node.degree(),
+      'concentric out': node => node.outdegree(),
+      'concentric in': node => node.indegree(),
+    }[this.layout];
+    var options = concentric ?
+        Object.assign({}, this.layouts.concentric, {concentric: concentric}) :
+        Object.assign({name: this.layout}, this.layouts[this.layout]);
+    // Make room for node labels, like Cytoscape.js 2 did
+    options.nodeDimensionsIncludeLabels = true;
+    if (this.spreadLayout) {
+      this.spreadLayout.stop();
+      this.spreadLayout = null;
+    }
+    if (options.name === 'spread') {
+      this.spreadLayout = CATMAID.runSpreadLayout(this.cy, options);
+      return;
+    }
+    this.cy.layout(options).run();
   };
 
   AnnotationGraph.prototype.layouts = {
@@ -341,36 +377,6 @@
       name: 'random',
       fit: true // whether to fit to viewport
     },
-    arbor: {
-      name: 'arbor',
-      liveUpdate: true, // whether to show the layout as it's running
-      maxSimulationTime: 2000, // max length in ms to run the layout
-      fit: true, // fit to viewport
-      padding: [ 50, 50, 50, 50 ], // top, right, bottom, left
-      ungrabifyWhileSimulating: true, // so you can't drag nodes during layout
-
-      // forces used by arbor (use arbor default on undefined)
-      repulsion: undefined,
-      stiffness: undefined,
-      friction: undefined,
-      gravity: true,
-      fps: undefined,
-      precision: undefined,
-
-      // static numbers or functions that dynamically return what these
-      // values should be for each element
-      nodeMass: undefined,
-      edgeLength: undefined,
-
-      stepSize: 1, // size of timestep in simulation
-
-      // function that returns true if the system is stable to indicate
-      // that the layout can be stopped
-      stableEnergy: function( energy ){
-          var e = energy;
-          return (e.max <= 0.5) || (e.mean <= 0.3);
-      }
-    },
     circle: {
       name: 'circle',
       fit: true, // whether to fit the viewport to the graph
@@ -389,8 +395,8 @@
     },
     cose: {
       name: 'cose',
-      // Number of iterations between consecutive screen positions update (0 -> only updated on the end)
-      refresh: 0,
+      // Only update the screen positions at the end
+      animate: false,
       // Whether to fit the network view after when done
       fit: true,
       // Whether to randomize node positions on the beginning
@@ -500,23 +506,6 @@
       maxFruchtermanReingoldIterations: 50, // Maximum number of initial force-directed iterations
       maxExpandIterations: 4, // Maximum number of expanding iterations
       boundingBox: undefined // Constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-    },
-    springy: {
-      name: 'springy',
-      animate: true, // whether to show the layout as it's running
-      maxSimulationTime: 2000, // max length in ms to run the layout
-      ungrabifyWhileSimulating: false, // so you can't drag nodes during layout
-      fit: true, // whether to fit the viewport to the graph
-      padding: 30, // padding on fit
-      boundingBox: undefined, // constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-      random: false, // whether to use random initial positions
-      infinite: false, // overrides all other options for a forces-all-the-time mode
-      ready: undefined, // callback on layoutready
-      stop: undefined, // callback on layoutstop
-      // springy forces
-      stiffness: 400,
-      repulsion: 400,
-      damping: 0.5
     }
   };
 
@@ -532,9 +521,7 @@
     { value: 'cose',          title: "Compound Spring Embedder" },
     { value: 'preset',        title: "Manual" },
     { value: 'dagre',         title: "Dagre (DAG-based)" },
-    { value: 'cola',          title: "Cola (force-directed)" },
-    { value: 'arbor',         title: "Arbor (force-directed)" },
-    { value: 'springy',       title: "Springy (force-directed)" }
+    { value: 'cola',          title: "Cola (force-directed)" }
   ];
 
 

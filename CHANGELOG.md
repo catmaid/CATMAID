@@ -151,7 +151,19 @@ Miscellaneous:
   that need authentication (e.g. cookies or HTTP authentication) now work.
   Credentials are only sent if a mirror can't be accessed without them.
 
+- The Graph widget, the Annotation Graph and the Skeleton History Graph now use
+  Cytoscape.js 3, like Graph Widget 2. Cytoscape.js 2 has been removed. The
+  Arbor and Springy layouts aren't available anymore, because they don't exist
+  for Cytoscape.js 3. The Graph widget's default mouse wheel sensitivity is
+  now 1, which zooms about half as much per mouse wheel step as before (same
+  as Graph Widget 2).
+
 ### Bug fixes
+
+- Graph widget, Annotation Graph, Skeleton History Graph: the "Concentric (in
+  degree)" layout uses the in-degree. Before, the Graph widget used the degree
+  and the other two widgets didn't lay out the graph at all. The latter was
+  also the case for "Concentric (out degree)".
 
 - Graph widget: synapses between two split neurons are now assigned to the
   right parts. Before, they could turn into self loops, and synapses onto

@@ -12,6 +12,21 @@
 
   "use strict";
 
+  /**
+   * Cytoscape.js caches the visibility of elements and updates it only when
+   * their style is applied again, usually in the next frame. Apply pending
+   * style changes first, so that a visibility check right after a class or
+   * style change is correct.
+   */
+  var isVisible = function(ele) {
+    if (ele.isEdge()) {
+      ele.source().pstyle('display');
+      ele.target().pstyle('display');
+    }
+    ele.pstyle('display');
+    return ele.visible();
+  };
+
   var GroupGraph = function() {
     this.widgetID = this.registerInstance();
     CATMAID.SkeletonSource.call(this, true);
@@ -19,7 +34,7 @@
     // Basic functionality of this widget works with remote skeletons.
     this.supportsRemoteSkeletons = true;
 
-    this.mouseWheelSensitivity = 0.1;
+    this.mouseWheelSensitivity = 1;
 
     this.label_valign = 'top';
     this.label_halign = 'center';
@@ -125,36 +140,6 @@
         name: 'random',
         fit: true // whether to fit to viewport
       },
-      arbor: {
-        name: 'arbor',
-        liveUpdate: true, // whether to show the layout as it's running
-        maxSimulationTime: 2000, // max length in ms to run the layout
-        fit: true, // fit to viewport
-        padding: [ 50, 50, 50, 50 ], // top, right, bottom, left
-        ungrabifyWhileSimulating: true, // so you can't drag nodes during layout
-
-        // forces used by arbor (use arbor default on undefined)
-        repulsion: undefined,
-        stiffness: undefined,
-        friction: undefined,
-        gravity: true,
-        fps: undefined,
-        precision: undefined,
-
-        // static numbers or functions that dynamically return what these
-        // values should be for each element
-        nodeMass: undefined,
-        edgeLength: undefined,
-
-        stepSize: 1, // size of timestep in simulation
-
-        // function that returns true if the system is stable to indicate
-        // that the layout can be stopped
-        stableEnergy: function( energy ){
-            var e = energy;
-            return (e.max <= 0.5) || (e.mean <= 0.3);
-        }
-      },
       circle: {
         name: 'circle',
         fit: true, // whether to fit the viewport to the graph
@@ -173,8 +158,8 @@
       },
       cose: {
         name: 'cose',
-        // Number of iterations between consecutive screen positions update (0 -> only updated on the end)
-        refresh: 0,
+        // Only update the screen positions at the end
+        animate: false,
         // Whether to fit the network view after when done
         fit: true,
         // Whether to randomize node positions on the beginning
@@ -281,26 +266,9 @@
         // If it is set to -1.0 the amount of expansion is automatically
         // calculated based on the minDist, the aspect ratio and the
         // number of nodes
-        maxFruchtermanReingoldIterations: 50, // Maximum number of initial force-directed iterations
+        maxFruchtermanReingoldIterations: 50, // Maximum number of initial force-directed iterations, see CATMAID.runSpreadLayout()
         maxExpandIterations: 4, // Maximum number of expanding iterations
         boundingBox: undefined // Constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-      },
-      springy: {
-        name: 'springy',
-        animate: true, // whether to show the layout as it's running
-        maxSimulationTime: 2000, // max length in ms to run the layout
-        ungrabifyWhileSimulating: false, // so you can't drag nodes during layout
-        fit: true, // whether to fit the viewport to the graph
-        padding: 30, // padding on fit
-        boundingBox: undefined, // constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-        random: false, // whether to use random initial positions
-        infinite: false, // overrides all other options for a forces-all-the-time mode
-        ready: undefined, // callback on layoutready
-        stop: undefined, // callback on layoutstop
-        // springy forces
-        stiffness: 400,
-        repulsion: 400,
-        damping: 0.5
       }
     };
 
@@ -357,7 +325,7 @@
                   const parsedValue = Number(e.srcElement.value);
                   if (!Number.isNaN(parsedValue)) {
                     GG.mouseWheelSensitivity = parsedValue;
-                    GG.cy._private.renderer.wheelSensitivity = GG.mouseWheelSensitivity;
+                    GG.cy.renderer().wheelSensitivity = GG.mouseWheelSensitivity;
                   }
                 }, 5, '', false, 0.01, 0, undefined)],
              ]);
@@ -629,6 +597,11 @@
     CATMAID.NeuronNameService.getInstance().unregister(this);
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_CHANGED, this.handleSkeletonChanged, this);
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_DELETED, this.handleSkeletonDeletion, this);
+    this.stopSpreadLayout();
+    if (this.cy) {
+      this.cy.destroy();
+      this.cy = null;
+    }
   };
 
   GroupGraph.prototype.nextGroupID = function() {
@@ -644,8 +617,8 @@
     if (!this.cy) return [];
     // Collect unique, selected skeleton IDs
     var ids = {};
-    this.cy.nodes(function(i, node) {
-      if (node.selected() && node.visible()) {
+    this.cy.nodes(function(node) {
+      if (node.selected() && isVisible(node)) {
         node.data("skeletons").forEach(function(skeleton) {
           ids[skeleton.id] = true;
         });
@@ -658,7 +631,7 @@
     if (!this.cy) return [];
     // Collect unique skeleton IDs
     var ids = {};
-    this.cy.nodes(function(i, node) {
+    this.cy.nodes(function(node) {
       node.data("skeletons").forEach(function(skeleton) {
         ids[skeleton.id] = true;
       });
@@ -668,7 +641,7 @@
 
   /** One or more for each skeleton_id, depending on the synapse clustering bandwidth and the confidence value for splitting up skeletons at low-confidence edges. */
   GroupGraph.prototype.getNodes = function(skeleton_id) {
-    return this.cy.nodes().filter(function(i, node) {
+    return this.cy.nodes().filter(function(node) {
       return node.data("skeletons").some(function(skeleton) {
         return skeleton_id == skeleton.id; // == and not === to allow number and "number"
       });
@@ -713,7 +686,7 @@
 
   GroupGraph.prototype.getSelectedSkeletonModels = function() {
     return this.cy.nodes().toArray().reduce(function(m, node) {
-      if (node.selected() && node.visible()) {
+      if (node.selected() && isVisible(node)) {
         GroupGraph.prototype._asModels(m, node);
       }
       return m;
@@ -748,7 +721,7 @@
     // In case shift is pressed, the mousewheel sensitivity will be changed so
     // that zooming happens in smaller steps.
     if (event.key === 'Shift' && this.cy) {
-      this.cy._private.renderer.wheelSensitivity = 0.5 * this.mouseWheelSensitivity;
+      this.cy.renderer().wheelSensitivity = 0.5 * this.mouseWheelSensitivity;
     } else if (event.key === 'Delete') {
       this.removeSelected();
       return true;
@@ -759,7 +732,7 @@
     // In case shift is pressed, the mousewheel sensitivity will be set back to
     // normal.
     if (event.key === 'Shift' && this.cy) {
-      this.cy._private.renderer.wheelSensitivity = this.mouseWheelSensitivity;
+      this.cy.renderer().wheelSensitivity = this.mouseWheelSensitivity;
     } else if (event.key === 'j') {
       // Letter 'J' (would prefer shift+G)
       this.group();
@@ -916,7 +889,7 @@
 
   GroupGraph.prototype.init = function() {
     var options = {
-      ready: function() {},
+      container: document.getElementById("cyelement" + this.widgetID),
       style: cytoscape.stylesheet()
         .selector("node")
             .css({
@@ -980,22 +953,21 @@
             }),
         boxSelectionEnabled: true,
     };
-    var sel = $("#cyelement" + this.widgetID);
-    sel.cytoscape(options).css('background', 'white');
-    this.cy = sel.cytoscape("get");
+    options.container.style.background = 'white';
+    this.cy = cytoscape(options);
 
-    this.cy._private.renderer.wheelSensitivity = this.mouseWheelSensitivity;
+    this.cy.renderer().wheelSensitivity = this.mouseWheelSensitivity;
 
     // this.cy.nodes().bind("mouseover", function(e) {
     //   // console.log('node mouseover', e);
     // });
 
     var unselect = (function(evt) {
-      delete this.entries[evt.cyTarget.id()];
+      delete this.entries[evt.target.id()];
     }).bind(this.selection);
 
-    this.cy.on('click', 'node', {}, (function(evt){
-      var node = evt.cyTarget;
+    this.cy.on('click', 'node', (function(evt){
+      var node = evt.target;
       if (evt.originalEvent.altKey) {
         // Select in the overlay
         var models = node.data('skeletons');
@@ -1009,8 +981,8 @@
       }
     }).bind(this));
 
-    this.cy.on('click', 'edge', {}, function(evt){
-      var edge = this,
+    this.cy.on('click', 'edge', function(evt){
+      var edge = evt.target,
           props = edge.data();
       if (props.directed && evt.originalEvent.altKey) {
         var source = '' + props.source,
@@ -1061,18 +1033,18 @@
       }
     });
 
-    this.cy.on('select', 'node', {}, (function(evt) {
-      this.entries[evt.cyTarget.id()] = {node: evt.cyTarget,
+    this.cy.on('select', 'node', (function(evt) {
+      this.entries[evt.target.id()] = {node: evt.target,
                                          order: this.counter++};
     }).bind(this.selection));
 
-    this.cy.on('unselect', 'node', {}, unselect);
-    this.cy.on('remove', 'node', {}, unselect);
+    this.cy.on('unselect', 'node', unselect);
+    this.cy.on('remove', 'node', unselect);
 
-    this.cy.on('mouseup', 'node', {}, (function(evt) {
+    this.cy.on('mouseup', 'node', (function(evt) {
       if (this.grid_snap) {
-        var list = (undefined === this.selection.entries[evt.cyTarget.id()] ?
-          [evt.cyTarget]
+        var list = (undefined === this.selection.entries[evt.target.id()] ?
+          [evt.target]
           : Object.keys(this.selection.entries).map(function(nodeID) { return this.cy.nodes("[id='" + nodeID + "']"); }, this));
         list.forEach(function(node) {
           var p = node.position();
@@ -1086,19 +1058,30 @@
   // The index is relied upon by the updateLayout function
   GroupGraph.prototype.layoutStrings = ["Spread (force-directed)", "Hierarchical", "Grid", "Circle",
            "Concentric (degree)", "Concentric (out degree)", "Concentric (in degree)",
-           "Random", "Compound Spring Embedder", "Manual", "Dagre (DAG-based)", "Cola (force-directed)",
-           "Arbor (force-directed)", "Springy (force-directed)"];
+           "Random", "Compound Spring Embedder", "Manual", "Dagre (DAG-based)", "Cola (force-directed)"];
 
   /** Unlocks locked nodes, if any, when done. */
   GroupGraph.prototype.updateLayout = function(index = 0, callback = undefined) {
-    var name = ['spread', 'breadthfirst', 'grid', 'circle', 'concentric', 'concentric out', 'concentric in', 'random', 'cose', 'preset', 'dagre', 'cola', 'arbor', 'springy'][index];
+    var name = ['spread', 'breadthfirst', 'grid', 'circle', 'concentric', 'concentric out', 'concentric in', 'random', 'cose', 'preset', 'dagre', 'cola'][index];
     var options = this.createLayoutOptions(name);
     options.stop = function() { if (callback) callback(); };
-    this.cy.layout( options );
+    this.stopSpreadLayout();
+    if ('spread' === name) {
+      this.spreadLayout = CATMAID.runSpreadLayout(this.cy, options);
+    } else {
+      this.cy.layout( options ).run();
+    }
+  };
+
+  GroupGraph.prototype.stopSpreadLayout = function() {
+    if (this.spreadLayout) {
+      this.spreadLayout.stop();
+      this.spreadLayout = null;
+    }
   };
 
   GroupGraph.prototype.applyToNodes = function(fn, selected) {
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (selected && !node.selected()) return;
       node[fn]();
     });
@@ -1122,12 +1105,14 @@
     // clone, to avoid modifying the original
     options = $.extend({}, options);
     options.fit = this.layout_fit;
+    // Make room for node labels, like Cytoscape.js 2 did
+    options.nodeDimensionsIncludeLabels = true;
 
     if (original) {
       // Define the concentric value function: returns numeric value for each node, placing higher nodes in levels towards the centre
-      if      ('concentric'     === original) options.concentric = function() { return this.degree(); };
-      else if ('concentric in ' === original) options.concentric = function() { return this.indegree(); };
-      else if ('concentric out' === original) options.concentric = function() { return this.outdegree(); };
+      if      ('concentric'     === original) options.concentric = function(node) { return node.degree(); };
+      else if ('concentric in'  === original) options.concentric = function(node) { return node.indegree(); };
+      else if ('concentric out' === original) options.concentric = function(node) { return node.outdegree(); };
     }
 
     return options;
@@ -1136,7 +1121,7 @@
   GroupGraph.prototype.updateNeuronNames = function() {
     // Batch node property changes
     this.cy.startBatch();
-    this.cy.nodes().each((function(i, node) {
+    this.cy.nodes().forEach((function(node) {
       var models = node.data('skeletons');
       // skip groups
       if (1 === models.length) {
@@ -1654,24 +1639,24 @@
         hidden = {},
         locked = {},
         arrow_shapes = {};
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       var id = node.id();
       positions[id] = node.position();
       if (!(id in sizes)) {
         sizes[id] = {width: node.width(), height: node.height()};
       }
       if (node.selected()) selected[id] = true;
-      if (node.hidden()) hidden[id] = true;
+      if (!isVisible(node)) hidden[id] = true;
       if (node.locked()) locked[id] = true;
       var s = node.data('arrowshape');
       if (s) arrow_shapes[id] = s;
     });
 
     // Store visibility and selection state of edges as well
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var id = edge.id();
       if (edge.selected()) selected[id] = true;
-      if (edge.hidden()) hidden[id] = true;
+      if (!isVisible(edge)) hidden[id] = true;
       var s = edge.data('arrow');
       if (s) arrow_shapes[id] = s;
     });
@@ -1747,7 +1732,7 @@
     // Batch node property changes
     this.cy.startBatch();
 
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       // Lock old nodes into place and restore their position
       var id = node.id();
       if (id in sizes) {
@@ -1777,7 +1762,7 @@
 
     var edge_threshold = this.edge_threshold;
 
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var id = edge.id();
       // Restore selection state
       if (id in selected) edge.select();
@@ -1819,7 +1804,7 @@
     this.updateLayout(
         this.selectedLayoutIndex,
         (function() {
-          this.cy.nodes().each(function(i, node) {
+          this.cy.nodes().forEach(function(node) {
             // All old nodes and newly formed groups (from old nodes) are locked
             var id = node.id();
             // Restore locked state
@@ -1833,7 +1818,7 @@
       this.trim_node_labels = false;
       // Restore
       var originalNames = this.originalNames;
-      this.cy.nodes().each(function(i, element) {
+      this.cy.nodes().forEach(function(element) {
         if (element.id() in originalNames) {
           element.data('label', originalNames[element.id()]);
         }
@@ -1844,7 +1829,7 @@
       this.trim_node_labels = true;
       this.originalNames = {};
       var originalNames = this.originalNames;
-      this.cy.nodes().each(function(i, element) {
+      this.cy.nodes().forEach(function(element) {
         if (element.isNode()) {
           var label = element.data().label;
           originalNames[element.id()] = label;
@@ -1886,7 +1871,7 @@
     let needsUpdate= false;
 
     // Inspect each node, remove node if all its skeletons are to be removed
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       var models = node.data('skeletons'),
           removedModels = models.filter(m => skids[m.id]);
       if (removedModels.length === models.length) {
@@ -1937,7 +1922,7 @@
 
     // Determine which nodes to update, which to remove, and which to add anew
     let groupMemberUpdates = [];
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       var skeletons = node.data('skeletons');
 
       // Iterate a copy of the node's skeleton models
@@ -2009,7 +1994,7 @@
       });
 
       if (to_update.length > 0) {
-        this.cy.edges().each((function(i, edge) {
+        this.cy.edges().forEach((function(edge) {
           var props = edge.data();
           if (props.directed) return;
           edge.data('color', colors[props.id.substring(0, props.id.indexOf('_'))]);
@@ -2233,14 +2218,14 @@
     var nodes = this.getNodes(skeleton_id),
         css = {};
     if (0 === nodes.length) return;
-    nodes.each(function(i, node) {
+    nodes.forEach(function(node) {
       css[node.id()] = {w: node.css('width'),
                         h: node.css('height')};
     });
     nodes.animate({css: {width: '100px',
                          height: '100px'}},
                   {duration: 1000,
-                   complete: function() { nodes.each(function(i, node) {
+                   complete: function() { nodes.forEach(function(node) {
                      var p = css[node.id()];
                      node.css('width', p.w)
                          .css('height', p.h);
@@ -2263,7 +2248,7 @@
     }
 
     for (let linkTypeId of this.selectedLinkTypes) {
-      let linkTypeEdges = this.cy.edges().filter(function(i, edge) {
+      let linkTypeEdges = this.cy.edges().filter(function(edge) {
         return edge.data('link_type') == linkTypeId &&
             (edge.data('directed') || linkTypeId !== 'synaptic-connector');
       });
@@ -2290,7 +2275,7 @@
       return s ? s : 'triangle';
     };
 
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       if (edge.data('directed')) {
         if ("source" === mode || "target" === mode) {
           labelColor = edge[mode]().data('color'); // color of the source or target node
@@ -2313,8 +2298,8 @@
     var ids = {};
     var items = ['Creator "CATMAID"\nVersion 1.0\ngraph ['];
 
-    this.cy.nodes(function(i, node) {
-      if (node.hidden()) return;
+    this.cy.nodes(function(node, i) {
+      if (!isVisible(node)) return;
       var props = node.data(); // props.id, props.color, props.skeletons, props.node_count, props.label,
       let exportId = linearizeIds ? i : props.id;
       ids[props.id] = exportId;
@@ -2338,7 +2323,7 @@
       items.push("]");
     });
 
-    this.cy.edges(function(i, edge) {
+    this.cy.edges(function(edge) {
       var props = edge.data();
       var risk = props.risk ? ['risk ' + props.risk, 'label "' + props.label + '"'] : [];
       items.push(["edge [",
@@ -2406,8 +2391,8 @@
             splits.push([node.id(), partners, node.data('skeletons')[0].id]);
           }
         };
-    nodes.each((function(i, node) {
-      if (node.selected() && node.visible()) {
+    nodes.forEach((function(node) {
+      if (node.selected() && isVisible(node)) {
         node.data("skeletons").forEach(function(skeleton) {
           if (this.subgraphs[skeleton.id]) {
             find(node, min_downstream, 'downstream_skids');
@@ -2496,8 +2481,8 @@
     if (!this[origin]) this[origin] = {};
     var origins = this[origin];
     var count = Object.keys(origins).length;
-    this.cy.nodes().each((function(i, node) {
-      if (node.visible() && node.selected()) {
+    this.cy.nodes().forEach((function(node) {
+      if (isVisible(node) && node.selected()) {
         // Collect node IDs so that groups can be evaluated dynamically
         origins[node.id()] = true;
       }
@@ -2530,7 +2515,7 @@
   };
 
   GroupGraph.prototype.nodesWillChangeFor = function(skid) {
-    this.getNodes(skid).each((function(i, node) {
+    this.getNodes(skid).forEach((function(node) {
       this.removeFromPathOrigins(node.id());
     }).bind(this));
   };
@@ -2549,8 +2534,8 @@
     var collect = function(nodes, set, subgraphs, direction, min_synapses) {
       var skids = {},
           split_skids = {};
-      nodes.each(function(i, node) {
-        if (set[node.id()] && node.visible()) {
+      nodes.forEach(function(node) {
+        if (set[node.id()] && isVisible(node)) {
           node.data('skeletons').forEach(function(skeleton) {
             if (subgraphs[skeleton.id]) {
               var map = node.data(direction); // upstream_skids or downstream_skids
@@ -2603,7 +2588,7 @@
 
     var end = (function() {
       var all = {};
-      this.cy.nodes().each(function(i, node) {
+      this.cy.nodes().forEach(function(node) {
         // If any of the new skeletons is present but hidden, make it visible
         node.data('skeletons').forEach(function(skeleton) {
           if (new_skids[skeleton.id]) node.removeClass('hidden');
@@ -2644,7 +2629,7 @@
   GroupGraph.prototype.hideSelected = function() {
     if (!this.cy) return;
     var hidden = 0;
-    this.cy.elements().each(function(i, e) {
+    this.cy.elements().forEach(function(e) {
       if (e.selected()) {
         e.addClass('hidden'); // if it's a node, hides edges too
         e.unselect();
@@ -2657,8 +2642,8 @@
       */
     });
     // Work-around cytoscapejs bug
-    this.cy.edges().each(function(i, e) {
-      if (e.hidden()) e.css('text-opacity', 0);
+    this.cy.edges().forEach(function(e) {
+      if (!isVisible(e)) e.css('text-opacity', 0);
     });
     $('#graph_show_hidden' + this.widgetID).val('Show hidden' + (0 === hidden ? '' : ' (' + hidden + ')')).prop('disabled', false);
   };
@@ -2680,7 +2665,7 @@
       // If no node is selected explicitely, just remove the selected Cytoscape
       // element. This should usually be an edge.
       var nRemoved = 0;
-      this.cy.elements().each(function(i, e) {
+      this.cy.elements().forEach(function(e) {
         if (e.selected()) {
           e.unselect();
           e.remove();
@@ -2705,7 +2690,7 @@
         // If the node is part of a split subgraph, also remove all other nodes
         // in the subgraph.
         if (this.subgraphs.hasOwnProperty(skid)) {
-          this.cy.nodes().filter(function (i, splitNode) {
+          this.cy.nodes().filter(function(splitNode) {
             return splitNode.data('skeletons').some(function (model) {
               return model.id === skid;
             });
@@ -2742,7 +2727,7 @@
 
   GroupGraph.prototype.getSkeletonHexColors = function() {
     var colors = {};
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       var color = node.data('color');
       node.data('skeletons').forEach(function(model) {
         if (!colors[model.id]) colors[model.id] = color;
@@ -2754,11 +2739,11 @@
   /** Return an object with skeleton ID as keys and a {inputs: <total-inputs>, outputs: <total-outputs>} as values. */
   GroupGraph.prototype.getNodesIO = function() {
     var io = {};
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       io[node.id()] = {inputs: 0,
                        outputs: 0};
     });
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var e = edge.data();
       if (e.directed) {
         io[e.target].inputs += e.weight;
@@ -2784,10 +2769,8 @@
 
     this.setState('color_mode', mode);
 
-    this.cy.nodes().off({'select': this.color_circles_of_hell_upstream,
-                         'unselect': this.color_circles_of_hell_upstream});
-    this.cy.nodes().off({'select': this.color_circles_of_hell_downstream,
-                         'unselect': this.color_circles_of_hell_downstream});
+    this.cy.nodes().off('select unselect', this.color_circles_of_hell_upstream);
+    this.cy.nodes().off('select unselect', this.color_circles_of_hell_downstream);
 
     if ('source' === mode) {
       // Color by the color given in the SkeletonModel
@@ -2796,7 +2779,7 @@
         // Color state was not preserved. This can occur when updateGraph resets state.
         return;
       }
-      this.cy.nodes().each(function(i, node) {
+      this.cy.nodes().forEach(function(node) {
         node.data('color', colors[node.data('skeletons')[0]]); // use first skeleton
       });
       this.removeState('colors');
@@ -2813,7 +2796,7 @@
           function(status, text) {
             if (status !== 200) return;
             var json = JSON.parse(text);
-            cy.nodes().each(function(i, node) {
+            cy.nodes().forEach(function(node) {
               var skeletons = node.data("skeletons");
               // Compute average
               var percent_reviewed = skeletons.reduce(function(sum, model) {
@@ -2831,7 +2814,7 @@
       // and mixed nodes span the hue axis from red to green, with balanced input/output nodes being yellow.
       var ios = this.getNodesIO();
       var color = new THREE.Color();
-      this.cy.nodes().each(function(i, node) {
+      this.cy.nodes().forEach(function(node) {
         var io = ios[node.id()];
         var hex;
         if (0 === io.inputs) {
@@ -2848,7 +2831,7 @@
       // with the centrality value mapped to the range from white to red.
       // Disconnected nodes are white.
       var graph = jsnx.DiGraph();
-      this.cy.edges().each(function(i, edge) {
+      this.cy.edges().forEach(function(edge) {
         var d = edge.data();
         graph.add_edge(d.source, d.target, {weight: d.weight});
       });
@@ -2862,7 +2845,7 @@
         }, 0);
 
         // Set centrality of disconnected nodes to zero
-        this.cy.nodes().each(function(i, node) {
+        this.cy.nodes().forEach(function(node) {
           if (!bc.hasOwnProperty(node.id())) bc[node.id()] = 0;
         });
 
@@ -2870,7 +2853,7 @@
         if (0 === max) max = 1;
 
         var color = new THREE.Color();
-        this.cy.nodes().each(function(i, node) {
+        this.cy.nodes().forEach(function(node) {
           var c = bc[node.id()] / max;
           // Map centrality to a color between white (0) and red (1)
           node.data('color', '#' + color.setHSL(0, c, 1 - (c / 2)).getHexString());
@@ -2883,8 +2866,7 @@
 
     } else if (0 === mode.indexOf('circles_of_hell_')) {
       var fnName = 'color_circles_of_hell_' + mode.substring(16);
-      this.cy.nodes().on({'select': this[fnName],
-                          'unselect': this[fnName]});
+      this.cy.nodes().on('select unselect', this[fnName]);
       this[fnName]();
     }
 
@@ -2965,7 +2947,7 @@
 
     circles.push(disconnected);
 
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       circles.some(function(circle, i) {
         // Use the lowest circle found
         if (node.id() in circle) {
@@ -2991,8 +2973,8 @@
         skeletons = [],
         names = [],
         indices = {};
-    this.cy.nodes().each(function(i, node) {
-      if (node.hidden()) return;
+    this.cy.nodes().forEach(function(node, i) {
+      if (!isVisible(node)) return;
       var id = node.id();
       ids.push(id);
       indices[id] = i;
@@ -3000,8 +2982,8 @@
       names.push(node.data('label'));
     });
     var AdjM = ids.map(function() { return new Uint32Array(ids.length); });
-    this.cy.edges().each((i, edge) => {
-      if (edge.hidden()) return;
+    this.cy.edges().forEach((edge) => {
+      if (!isVisible(edge)) return;
       var e = edge.data();
       // If the edges's link type is directed, we will ignore undirected edges.
       let linkType = this.linkTypeDirected.get(e.link_type);
@@ -3111,10 +3093,13 @@
     };
 
     var renderer = cy.renderer();
+    // Edge geometry is only computed when edges are drawn. Computing their
+    // bounding box makes sure it exists, also before the first frame.
+    cy.edges().boundingBox();
 
     // Add all edges, for now, draw from node centers
-    this.cy.edges().each(function(i, edge) {
-      if (edge.hidden()) {
+    this.cy.edges().forEach(function(edge) {
+      if (!isVisible(edge)) {
         return;
       }
 
@@ -3188,8 +3173,8 @@
     });
 
     // Add all nodes to SVG
-    this.cy.nodes().each(function(i, node) {
-      if (node.hidden()) {
+    this.cy.nodes().forEach(function(node) {
+      if (!isVisible(node)) {
         return;
       }
       var data = node.data();
@@ -3208,7 +3193,7 @@
       var halign = style["text-halign"];
       var w = node.width();
       var h = node.height();
-      var labelHeight = node._private.rstyle.labelHeight;
+      var labelHeight = node._private.rstyle.labelHeight || 0;
       // Label position relative to node position
       var dx = 0;
       var dy = 0;
@@ -3260,7 +3245,7 @@
     // Optionally, use only selected nodes
     var nodes = this.cy.nodes();
     if (onlySelected) {
-      nodes = nodes.filter(function(i, node) {
+      nodes = nodes.filter(function(node) {
         return node.selected();
       });
       if (0 === nodes.size()) {
@@ -3327,7 +3312,7 @@
           name: 'preset',
           fit: false,
         };
-        this.cy.layout( options );
+        this.cy.layout( options ).run();
       }).bind(this), 100);
     }
   };
@@ -3363,7 +3348,7 @@
    */
   GroupGraph.prototype.getSelectedGroups = function() {
     var groups = [];
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (node.selected()) {
         var data = node.data();
         var models = data.skeletons.reduce(function(o, model) { o[model.id] = model.clone(); return o; }, {});
@@ -3587,7 +3572,7 @@
   GroupGraph.prototype.group = function() {
     var position;
     var color;
-    var models = this.cy.nodes().filter(function(i, node) {
+    var models = this.cy.nodes().filter(function(node) {
       return node.selected();
     }).toArray().reduce((function(o, node) {
       // Side effect 1: remove node from this.groups if it was one
@@ -3624,7 +3609,7 @@
   GroupGraph.prototype.ungroup = function() {
     var groups = this.groups;
     var count = 0;
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       let group = groups[node.id()];
       if (node.selected() && group) {
         delete groups[node.id()];
@@ -3640,8 +3625,8 @@
    * as arguments.
    */
   GroupGraph.prototype.iterateEdges = function(fn) {
-    this.cy.edges().each(function(i, edge) {
-      if (edge.hidden()) return;
+    this.cy.edges().forEach(function(edge) {
+      if (!isVisible(edge)) return;
       var e = edge.data();
       if (!e.directed) return; // intra-edge of a neuron split by synapse clustering
       fn(edge, e);
@@ -3869,7 +3854,7 @@
   GroupGraph.prototype.quantificationDialog = function() {
     var n_synapses = 0,
         n_edges = 0;
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       if (edge.data('directed')) {
         n_synapses += edge.data('weight');
         n_edges += 1;
@@ -4004,7 +3989,7 @@
         this.cy.nodes().css('text-opacity', 0);
       }
       this.cy.endBatch();
-      this.cy.layout(p.layout);
+      this.cy.layout(p.layout).run();
     });
   };
 
@@ -4041,7 +4026,7 @@
     var copier = function(elem) {
       return {
         data: $.extend(true, {}, elem.data()),
-        classes: elem.hidden() ? 'hidden' : ''
+        classes: !isVisible(elem) ? 'hidden' : ''
       };
     };
 
@@ -4293,7 +4278,7 @@
     var edge_threshold = this.edge_threshold;
     var edge_confidence_threshold = this.edge_confidence_threshold;
     this.cy.startBatch();
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var props = edge.data();
       if (props.directed) {
         var count = _filterSynapses(props.confidence, edge_confidence_threshold);
@@ -4335,7 +4320,7 @@
   GroupGraph.prototype.groupEquallyNamed = function() {
     var seen = {};
 
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
         var name = node.data("label");
         var list = seen[name];
         if (undefined === list) {
@@ -4381,7 +4366,7 @@
   GroupGraph.prototype.groupEquallyColored = function() {
     let seen = new Map();
 
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
         var name = node.data("color");
         var list = seen.get(name);
         if (undefined === list) {
@@ -4590,7 +4575,7 @@
     // Collect node ids
     var ids = {};
     var to_deselect = [];
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (node.selected()) {
         if (existing_ids[node.id()]) {
           // for clarity, deselect the node that won't be part of this selection
@@ -4644,7 +4629,7 @@
   GroupGraph.prototype.activateSelection = function(activate) {
     var sel = this.getActiveSelection();
     if (!sel) return;
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (sel.ids[node.id()]) {
         if (activate) node.select();
         else node.unselect();
@@ -4658,7 +4643,7 @@
     Object.keys(this.selections).forEach(function(name) {
       $.extend(ids, this.selections[name]);
     }, this);
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (ids[node.id()]) node.select();
     });
   };
@@ -4682,10 +4667,10 @@
   GroupGraph.prototype.setArrowShapeToSelectedNodes = function() {
     var select = $('#gg_edge_arrow_shape' + this.widgetID)[0];
     var shape = select.options[select.selectedIndex].text;
-    var nodes = this.cy.nodes().filter(function(i, node) { return node.selected(); }).toArray();
+    var nodes = this.cy.nodes().filter(function(node) { return node.selected(); }).toArray();
     if (0 === nodes.length) return CATMAID.warn("Select source nodes first!");
     this.cy.startBatch();
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var node = edge.source();
       if (node.selected()) {
         node.data('arrowshape', shape); // storing the arrow shape in the source node
@@ -4711,7 +4696,7 @@
     if (!this.selections) return;
 
     var nodesById = {};
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       nodesById[node.id()] = node;
     });
 
@@ -4779,7 +4764,7 @@
     var bounds = {topleft: null,
                   bottomright: null};
 
-    gg.cy.nodes().each(function(i, node) {
+    gg.cy.nodes().forEach(function(node) {
       var position = node.position();
       if (null === bounds.topleft) {
         bounds.topleft = {x: position.x,
@@ -4837,7 +4822,7 @@
 
   /** Fade all edges, keeping at 100% opacity only those relevant to select nodes across columns. */
   GroupGraph.prototype.showRelevantEdgesToColumns = function() {
-    if (0 === this.cy.nodes().filter(function(i, node) { return node.selected(); }).size()) {
+    if (0 === this.cy.nodes().filter(function(node) { return node.selected(); }).size()) {
       return CATMAID.warn("Select at least one node first!");
     }
 
@@ -4851,10 +4836,10 @@
 
     // Show edges from nodes on the column to the left of the node's column
     var showIncommingEdges = function(node) {
-      if (!node.visible()) return;
+      if (!isVisible(node)) return;
       var column_index = getColumnIndex(node.id());
-      node.connectedEdges().each(function(i, edge) {
-        if (!edge.visible()) return;
+      node.connectedEdges().forEach(function(edge) {
+        if (!isVisible(edge)) return;
         if (getColumnIndex(edge.source().id()) === column_index - 1) {
            edge.style('opacity', 1.0);
            if (column_index - 1 > 0) {
@@ -4867,10 +4852,10 @@
 
     // Show edges onto nodes on the column to the right of the node's column
     var showOutgoingEdges = function(node) {
-      if (!node.visible()) return;
+      if (!isVisible(node)) return;
       var column_index = getColumnIndex(node.id());
-      node.connectedEdges().each(function(i, edge) {
-        if (!edge.visible()) return;
+      node.connectedEdges().forEach(function(edge) {
+        if (!isVisible(edge)) return;
         if (getColumnIndex(edge.target().id()) === column_index + 1) {
            edge.style('opacity', 1.0);
            if (column_index + 1 < columns.length -1) {
@@ -4885,7 +4870,7 @@
 
     this.cy.edges().style('opacity', opacity);
 
-    this.cy.nodes().each(function(i, node) {
+    this.cy.nodes().forEach(function(node) {
       if (node.selected()) {
         showIncommingEdges(node);
         showOutgoingEdges(node);
@@ -4902,7 +4887,7 @@
 
   GroupGraph.prototype.hideSelfEdges = function() {
     this.cy.startBatch();
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       if (edge.source().id() === edge.target().id()) {
         edge.hide();
       }
@@ -4925,8 +4910,8 @@
    */
   GroupGraph.prototype.setVisibilityOfEdgesBySynapseType = function(visible, type) {
     this.cy.startBatch();
-    this.cy.edges().each(function(i, edge) {
-      if (visible === edge.visible()) return; // nothing to change
+    this.cy.edges().forEach(function(edge) {
+      if (visible === isVisible(edge)) return; // nothing to change
       var node_source = edge.source();
       var is_src_axon = node_source.id().endsWith("_axon");
       var is_src_dendrite = node_source.id().endsWith("_dendrite");
@@ -4959,7 +4944,7 @@
     if (!this.selections) return;
     var getColumnIndex = this.createGetSelectionIndexFn();
     this.cy.startBatch();
-    this.cy.edges().each(function(i, edge) {
+    this.cy.edges().forEach(function(edge) {
       var indexSrc = getColumnIndex(edge.source().id()),
           indexTgt = getColumnIndex(edge.target().id());
       if (undefined === indexSrc || undefined === indexTgt || indexSrc + 1 !== indexTgt) {
@@ -4989,7 +4974,7 @@
    */
   GroupGraph.prototype.findUnconnectedNodes = function() {
     let connectedNodes = new Set(this.cy.edges().connectedNodes().map(n => n.id()));
-    return this.cy.nodes().filter((i, node) => {
+    return this.cy.nodes().filter((node) => {
       return !connectedNodes.has(node.id());
     });
   };

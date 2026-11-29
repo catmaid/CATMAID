@@ -1,5 +1,5 @@
 /* global
-  cytoscape3,
+  cytoscape,
   InstanceRegistry,
   project,
   saveAs,
@@ -610,7 +610,7 @@
   };
 
   GraphWidget2.prototype.init = function() {
-    this.cy = cytoscape3({
+    this.cy = cytoscape({
       container: document.getElementById(`graph_widget_2_cy_${this.widgetID}`),
       style: this.getStylesheet(),
       boxSelectionEnabled: true,
@@ -2186,7 +2186,7 @@
     // is needed to ignore hidden, part and undirected edges.
     let nodes = this.cy.nodes().filter(node => GraphWidget2.isShown(node));
     let edges = this.getShownLinkEdges().filter(edge => edge.data('directed'));
-    let graph = cytoscape3({
+    let graph = cytoscape({
       headless: true,
       elements: {
         nodes: nodes.map(node => ({data: {id: node.id()}})),

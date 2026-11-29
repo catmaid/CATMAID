@@ -48,6 +48,14 @@
     this.unregisterInstance();
     this.skeletonSource.destroy();
     CATMAID.NeuronNameService.getInstance().unregister(this);
+    if (this.spreadLayout) {
+      this.spreadLayout.stop();
+      this.spreadLayout = null;
+    }
+    if (this.cy) {
+      this.cy.destroy();
+      this.cy = null;
+    }
   };
 
   SkeletonHistoryGraph.prototype.getWidgetConfiguration = function() {
@@ -75,7 +83,7 @@
         CATMAID.DOM.appendSelect(buttons, undefined, "Layout", this.layoutOptions,
             "Select layout for skeleton history graph", this.layout, function() {
               self.layout = this.value;
-              self.cy.layout(self.layouts[this.value]);
+              self.runLayout();
             });
         CATMAID.DOM.appendButton(buttons, 'Relayout',
             'Reload skeleton history data and redraw graph without keeping previous positions',
@@ -154,16 +162,18 @@
               }
             }
           ],
+          // The container isn't part of the page yet and has no size, which
+          // the default grid layout can't handle. The graph is empty anyway.
           layout: {
-            name: this.layout
+            name: 'preset'
           }
         });
 
         this.cy.on('click', function(event) {
           if (event.originalEvent.ctrlKey) {
             let skeletonId;
-            if (event.cyTarget.data) {
-              skeletonId = event.cyTarget.data()['skeleton_id'];
+            if (event.target.data) {
+              skeletonId = event.target.data()['skeleton_id'];
             }
             if (skeletonId === undefined) {
               return;
@@ -174,8 +184,8 @@
 
         this.cy.on('select', function(event) {
           self.skeletonSource.clear();
-          var data = event.cyTarget.data();
-          if (event.cyTarget.isNode() && data) {
+          var data = event.target.data();
+          if (event.target.isNode() && data) {
             self.skeletonSource.clear();
             let models = {};
             models[data.id] = new CATMAID.SkeletonModel(data.id);
@@ -232,21 +242,21 @@
 
   SkeletonHistoryGraph.prototype.getNodes = function(skeleton_id) {
     return this.cy.nodes().filter(
-        (i, node) => node.data("skeleton_id") == skeleton_id);
+        node => node.data("skeleton_id") == skeleton_id);
   };
 
   SkeletonHistoryGraph.prototype.highlight = function(skeleton_id) {
     var nodes = this.getNodes(skeleton_id),
         css = {};
     if (0 === nodes.length) return;
-    nodes.each(function(i, node) {
+    nodes.forEach(function(node) {
       css[node.id()] = {w: node.css('width'),
                         h: node.css('height')};
     });
     nodes.animate({css: {width: '100px',
                          height: '100px'}},
                   {duration: 1000,
-                   complete: function() { nodes.each(function(i, node) {
+                   complete: function() { nodes.forEach(function(node) {
                      var p = css[node.id()];
                      node.css('width', p.w)
                          .css('height', p.h);
@@ -371,7 +381,7 @@
       .then(() => {
         // Remember positions and sizes
         let positions = {}, sizes = {}, selected = {};
-        this.cy.nodes().each((i, node) => {
+        this.cy.nodes().forEach((node) => {
           var id = node.id();
           if (keepProperties) {
             positions[id] = node.position();
@@ -387,7 +397,7 @@
 
         if (!this.skeletonHistoryData) {
           // Refresh layout
-          this.cy.layout(this.layouts[this.layout]);
+          this.runLayout();
           return;
         }
 
@@ -481,7 +491,7 @@
         // Batch node property changes
         this.cy.startBatch();
 
-        this.cy.nodes().each(function(i, node) {
+        this.cy.nodes().forEach(function(node) {
           // Lock old nodes into place and restore their position
           var id = node.id();
           if (id in sizes) {
@@ -495,7 +505,7 @@
           if (id in selected) node.select();
         });
 
-        this.cy.edges().each((i, edge) => {
+        this.cy.edges().forEach((edge) => {
           var id = edge.id();
           // Restore selection state
           if (id in selected) edge.select();
@@ -503,13 +513,39 @@
         this.cy.endBatch();
 
         // Refresh layout
-        let options = $.extend({}, this.layouts[this.layout]);
-        options.stop = () => this.cy.nodes().each(
-              (i, node) => node.unlock());
-        this.cy.layout(options);
+        this.runLayout(() => this.cy.nodes().forEach(
+              node => node.unlock()));
       })
       .then(this.redraw.bind(this))
       .catch(CATMAID.handleError);
+  };
+
+  /**
+   * Run the selected layout and call the optional stop callback when it is
+   * done. Layouts without options in this.layouts use the defaults of
+   * Cytoscape.js.
+   */
+  SkeletonHistoryGraph.prototype.runLayout = function(stop) {
+    let concentric = {
+      'concentric': node => node.degree(),
+      'concentric out': node => node.outdegree(),
+      'concentric in': node => node.indegree(),
+    }[this.layout];
+    let options = concentric ?
+        Object.assign({}, this.layouts.concentric, {concentric: concentric}) :
+        Object.assign({name: this.layout}, this.layouts[this.layout]);
+    if (stop) options.stop = stop;
+    // Make room for node labels, like Cytoscape.js 2 did
+    options.nodeDimensionsIncludeLabels = true;
+    if (this.spreadLayout) {
+      this.spreadLayout.stop();
+      this.spreadLayout = null;
+    }
+    if (options.name === 'spread') {
+      this.spreadLayout = CATMAID.runSpreadLayout(this.cy, options);
+      return;
+    }
+    this.cy.layout(options).run();
   };
 
   SkeletonHistoryGraph.prototype.updateNeuronNames = function() {
@@ -534,36 +570,6 @@
       name: 'random',
       fit: true // whether to fit to viewport
     },
-    arbor: {
-      name: 'arbor',
-      liveUpdate: true, // whether to show the layout as it's running
-      maxSimulationTime: 2000, // max length in ms to run the layout
-      fit: true, // fit to viewport
-      padding: [ 50, 50, 50, 50 ], // top, right, bottom, left
-      ungrabifyWhileSimulating: true, // so you can't drag nodes during layout
-
-      // forces used by arbor (use arbor default on undefined)
-      repulsion: undefined,
-      stiffness: undefined,
-      friction: undefined,
-      gravity: true,
-      fps: undefined,
-      precision: undefined,
-
-      // static numbers or functions that dynamically return what these
-      // values should be for each element
-      nodeMass: undefined,
-      edgeLength: undefined,
-
-      stepSize: 1, // size of timestep in simulation
-
-      // function that returns true if the system is stable to indicate
-      // that the layout can be stopped
-      stableEnergy: function( energy ){
-          var e = energy;
-          return (e.max <= 0.5) || (e.mean <= 0.3);
-      }
-    },
     circle: {
       name: 'circle',
       fit: true, // whether to fit the viewport to the graph
@@ -582,8 +588,8 @@
     },
     cose: {
       name: 'cose',
-      // Number of iterations between consecutive screen positions update (0 -> only updated on the end)
-      refresh: 0,
+      // Only update the screen positions at the end
+      animate: false,
       // Whether to fit the network view after when done
       fit: true,
       // Whether to randomize node positions on the beginning
@@ -693,23 +699,6 @@
       maxFruchtermanReingoldIterations: 50, // Maximum number of initial force-directed iterations
       maxExpandIterations: 4, // Maximum number of expanding iterations
       boundingBox: undefined // Constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-    },
-    springy: {
-      name: 'springy',
-      animate: true, // whether to show the layout as it's running
-      maxSimulationTime: 2000, // max length in ms to run the layout
-      ungrabifyWhileSimulating: false, // so you can't drag nodes during layout
-      fit: true, // whether to fit the viewport to the graph
-      padding: 30, // padding on fit
-      boundingBox: undefined, // constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
-      random: false, // whether to use random initial positions
-      infinite: false, // overrides all other options for a forces-all-the-time mode
-      ready: undefined, // callback on layoutready
-      stop: undefined, // callback on layoutstop
-      // springy forces
-      stiffness: 400,
-      repulsion: 400,
-      damping: 0.5
     }
   };
 
@@ -725,9 +714,7 @@
     { value: 'cose',          title: "Compound Spring Embedder" },
     { value: 'preset',        title: "Manual" },
     { value: 'dagre',         title: "Dagre (DAG-based)" },
-    { value: 'cola',          title: "Cola (force-directed)" },
-    { value: 'arbor',         title: "Arbor (force-directed)" },
-    { value: 'springy',       title: "Springy (force-directed)" }
+    { value: 'cola',          title: "Cola (force-directed)" }
   ];
 
 

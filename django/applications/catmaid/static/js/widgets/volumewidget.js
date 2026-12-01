@@ -2030,6 +2030,20 @@
       } else if (!mesh[1] || 0 === mesh[1].length) {
         CATMAID.warn("Couldn't generate volume from degenerative points");
         meshNeedsUpdate = true;
+      } else if (volume.meshCheck && !volume.meshCheck.closed) {
+        // The mesh can still be saved, but inside/outside tests may fail.
+        var check = volume.meshCheck;
+        CATMAID.warn(`The mesh isn't watertight: ${check.nOpenEdges} edge(s) ` +
+            `border a hole and ${check.nNonManifoldEdges} edge(s) are shared ` +
+            `by more than two triangles` +
+            (volume.closeHoles === false ? '. Enable "Close holes" to fix this.' : '.'));
+      } else if (volume.meshCheck && volume.meshCheck.repair) {
+        var before = volume.meshCheck.repair.before;
+        CATMAID.msg("Closed holes", `The mesh is now watertight. Before, ` +
+            `${before.nOpenEdges} edge(s) bordered a hole and ` +
+            `${before.nNonManifoldEdges} edge(s) were shared by more than two ` +
+            `triangles. ${volume.meshCheck.repair.nAddedTetrahedra} ` +
+            `tetrahedra were added.`);
       }
       volume.meshNeedsSync = meshNeedsUpdate;
       return !meshNeedsUpdate;
@@ -2142,6 +2156,13 @@
               "applied to individual triangles of the mesh. Otherwise, alpha " +
               "is used to filter the tetrahedra of the 3D triangulation.",
               function(e) { volume.set("filterTriangles", this.checked); }));
+
+          $content.append(CATMAID.DOM.createCheckboxSetting("Close holes",
+              volume.closeHoles, "If checked, the mesh is made watertight: " +
+              "every edge is shared by exactly two triangles. Triangles that " +
+              "don't enclose any volume are removed and where parts of the " +
+              "shape touch only along an edge, the gap between them is filled.",
+              function(e) { volume.set("closeHoles", this.checked); }));
         }
 
         // Get available filter strategeis

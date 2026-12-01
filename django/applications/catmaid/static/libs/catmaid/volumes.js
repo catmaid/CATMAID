@@ -384,7 +384,9 @@
    */
   CATMAID.ConvexHullVolume.prototype.createMesh = function(points) {
     // Compute the convex hull
-    return GeometryTools.convexHull(points);
+    var faces = GeometryTools.convexHull(points);
+    this.meshCheck = CATMAID.checkTriangleMesh([points, faces]);
+    return faces;
   };
 
   /**
@@ -507,6 +509,9 @@
     CATMAID.ConvexHullVolume.call(this, options);
     this.set("alpha", options.alpha || 5000);
     this.set("filterTriangles", false);
+    // Whether holes and edges shared by more than two triangles should be
+    // removed from the mesh, so that it encloses a volume.
+    this.set("closeHoles", CATMAID.tools.getDefined(options.closeHoles, true));
     // This field will hold an interval based mesh representation
     this.intervalMesh = null;
   };
@@ -526,8 +531,10 @@
   CATMAID.AlphaShapeVolume.prototype.set = function(field, value, forceOverride) {
     // If the alpha field was changed and a mesh is already available, there is
     // no update required, because alpha ranges are stored for individual
-    // triangles.
-    var refreshMesh = this.mesh && field === 'alpha' && value !== this.alpha;
+    // triangles. The same is true for closing holes, which works on the
+    // existing tetrahedra.
+    var refreshMesh = this.mesh && (field === 'alpha' || field === 'closeHoles') &&
+        value !== this[field];
 
     // If the triangle field was selected and the interval mesh has already
     // 2-simplices available, no mesh update is required. If it is deselected
@@ -568,24 +575,58 @@
       return;
     }
 
+    var points = this.intervalMesh.points;
+    var tetrahedra = this.intervalMesh.cells ? this.intervalMesh.cells[3] : null;
+    if (!tetrahedra) {
+      this.meshCheck = null;
+      return [];
+    }
+
     // Our alpha is already the inverse (1/a)
     var faces, alpha = this.alpha;
+    // Allow only tetraheda that have a circumradius < alpha. We can't use the
+    // interval based filtering here, because tetrahedrea are (in 3D) by
+    // interior to the alpha shape by definition. Therefore all tetraheda are
+    // filtered by their radius and the resulting boundary set is computed.
+    var radii = this.intervalMesh.meta[3].r;
+    var inShape = radii.map(function(r) {
+      return r < alpha;
+    });
+    // The boundary faces of the selected tetrahedra, oriented outwards
+    var boundary = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+
     if (this.filterTriangles) {
+      // Allow only faces on the boundary. Next to the faces of the selected
+      // tetrahedra, these are faces of the alpha complex that don't belong to
+      // any selected tetrahedron.
+      var orientedFaces = new Map(boundary.map(function(f) {
+        return [faceKey(f), f];
+      }));
       faces = this.intervalMesh.cells[2].filter(function(c, i) {
-        // Allow only faces on the boundary
         return this.b[i] < alpha && this.i[i] > alpha;
-      }, this.intervalMesh.meta[2]);
+      }, this.intervalMesh.meta[2]).map(function(f) {
+        return orientedFaces.get(faceKey(f)) || f;
+      });
     } else {
-      var cells = this.intervalMesh.cells[3].filter(function(c, i) {
-        // Allow only tetraheda that have a circumradius < alpha. We can't use
-        // the interval based filtering here, because tetrahedrea are (in 3D) by
-        // interior to the alpha shape by definition. Therefore all tetraheda
-        // are filtered by their radius and the resulting boundary set is
-        // computed.
-        return this.r[i] < alpha;
-      }, this.intervalMesh.meta[3]);
-      faces = GeometryTools.simplicialComplexBoundary(cells);
+      faces = boundary;
     }
+
+    // Holes and edges shared by more than two triangles make it impossible to
+    // tell what is inside the mesh. If wanted, they are removed by only using
+    // faces of tetrahedra and by adding the tetrahedra around such edges that
+    // are needed to make the surface manifold.
+    var meshCheck = CATMAID.checkTriangleMesh([points, faces]);
+    if (!meshCheck.closed && this.closeHoles) {
+      var nAddedTetrahedra = CATMAID.closeNonManifoldEdges(tetrahedra, radii, inShape);
+      faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+      var repairedMeshCheck = CATMAID.checkTriangleMesh([points, faces]);
+      repairedMeshCheck.repair = {
+        before: meshCheck,
+        nAddedTetrahedra: nAddedTetrahedra,
+      };
+      meshCheck = repairedMeshCheck;
+    }
+    this.meshCheck = meshCheck;
 
     return faces;
   };
@@ -601,6 +642,317 @@
     this.intervalMesh = CATMAID.alphaIntervalComplex(points, lowestSimplexK);
     var mesh = this.filterMesh();
     return mesh;
+  };
+
+  /**
+   * Get a key for an undirected edge, unique for a given number of points.
+   */
+  function edgeKey(a, b, nPoints) {
+    return a < b ? a * nPoints + b : b * nPoints + a;
+  }
+
+  /**
+   * Get a key for a triangle, independent of its orientation.
+   */
+  function faceKey(face) {
+    return face.slice().sort(function(a, b) { return a - b; }).join(',');
+  }
+
+  /**
+   * Check if a triangle mesh is closed: every edge has to be shared by exactly
+   * two triangles. Edges with only one triangle are the rim of a hole, edges
+   * with more than two triangles are non-manifold. In both cases it isn't
+   * possible to tell reliably whether a point is inside the mesh.
+   *
+   * @param {Array} mesh A two-element list of points and faces. Each face is a
+   *                     list of three point indices.
+   * @returns {Object} Number of faces, edges, open edges, non-manifold edges and
+   *                   degenerate faces, as well as a "closed" field.
+   */
+  CATMAID.checkTriangleMesh = function(mesh) {
+    var nPoints = mesh[0].length, faces = mesh[1];
+    var edgeUse = new Map();
+    var nDegenerateFaces = 0;
+    for (var i=0; i<faces.length; ++i) {
+      var f = faces[i];
+      if (f[0] === f[1] || f[1] === f[2] || f[0] === f[2]) {
+        ++nDegenerateFaces;
+        continue;
+      }
+      for (var j=0; j<3; ++j) {
+        var key = edgeKey(f[j], f[(j + 1) % 3], nPoints);
+        edgeUse.set(key, (edgeUse.get(key) || 0) + 1);
+      }
+    }
+    var nOpenEdges = 0, nNonManifoldEdges = 0;
+    for (var n of edgeUse.values()) {
+      if (n === 1) {
+        ++nOpenEdges;
+      } else if (n > 2) {
+        ++nNonManifoldEdges;
+      }
+    }
+    return {
+      nFaces: faces.length,
+      nEdges: edgeUse.size,
+      nOpenEdges: nOpenEdges,
+      nNonManifoldEdges: nNonManifoldEdges,
+      nDegenerateFaces: nDegenerateFaces,
+      closed: faces.length > 0 && nOpenEdges === 0 && nNonManifoldEdges === 0 &&
+          nDegenerateFaces === 0,
+    };
+  };
+
+  /**
+   * Get the orientation of a list of tetrahedra from a triangulation, which
+   * all have the same orientation. To avoid rounding problems with flat
+   * tetrahedra, the sign of the largest one is used.
+   */
+  function getTetrahedraOrientation(points, tetrahedra) {
+    var orientation = 0;
+    for (var t=0; t<tetrahedra.length; ++t) {
+      var c = tetrahedra[t];
+      var a = points[c[0]], b = points[c[1]], d = points[c[2]], e = points[c[3]];
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      var vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+      var wx = e[0] - a[0], wy = e[1] - a[1], wz = e[2] - a[2];
+      var det = ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) +
+          uz * (vx * wy - vy * wx);
+      if (Math.abs(det) > Math.abs(orientation)) {
+        orientation = det;
+      }
+    }
+    return orientation;
+  }
+
+  /**
+   * Get the boundary faces of the selected tetrahedra of a triangulation. Faces
+   * are oriented to point outwards.
+   *
+   * @param {Array} points     List of points
+   * @param {Array} tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Array} inShape    For each tetrahedron, whether it is selected
+   */
+  CATMAID.getTetrahedraBoundary = function(points, tetrahedra, inShape) {
+    // With a positive orientation, these faces of a tetrahedron point outwards.
+    var flip = getTetrahedraOrientation(points, tetrahedra) < 0;
+    var faces = new Map();
+    for (var t=0; t<tetrahedra.length; ++t) {
+      if (!inShape[t]) {
+        continue;
+      }
+      var c = tetrahedra[t];
+      var tetrahedronFaces = [[c[1], c[2], c[3]], [c[0], c[3], c[2]],
+          [c[0], c[1], c[3]], [c[0], c[2], c[1]]];
+      for (var i=0; i<4; ++i) {
+        var f = tetrahedronFaces[i];
+        var key = faceKey(f);
+        // A face shared by two selected tetrahedra is inside the shape.
+        if (faces.has(key)) {
+          faces.delete(key);
+        } else {
+          faces.set(key, flip ? [f[0], f[2], f[1]] : f);
+        }
+      }
+    }
+    return Array.from(faces.values());
+  };
+
+  /**
+   * Order the tetrahedra around an edge, so that neighbors share a face. If the
+   * edge is on the convex hull, the ring is open and starts and ends with a
+   * tetrahedron that has a face on the hull.
+   *
+   * @returns {Object} The ordered tetrahedron indices and whether the ring is
+   *                   closed, or null if the tetrahedra don't form a ring.
+   */
+  function getEdgeRing(a, b, tetrahedronIndices, tetrahedra) {
+    var others = tetrahedronIndices.map(function(t) {
+      return tetrahedra[t].filter(function(v) { return v !== a && v !== b; });
+    });
+    // Two tetrahedra around the edge share a face if they share one of their
+    // other vertices.
+    var byVertex = new Map();
+    for (var i=0; i<others.length; ++i) {
+      for (var j=0; j<others[i].length; ++j) {
+        var v = others[i][j];
+        var list = byVertex.get(v);
+        if (!list) {
+          byVertex.set(v, list = []);
+        }
+        list.push(i);
+      }
+    }
+    var start = 0, entry = others[0][0], closed = true;
+    for (var i=0; i<others.length && closed; ++i) {
+      for (var j=0; j<others[i].length; ++j) {
+        if (byVertex.get(others[i][j]).length === 1) {
+          start = i;
+          entry = others[i][j];
+          closed = false;
+          break;
+        }
+      }
+    }
+    var ring = [];
+    var current = start;
+    while (ring.length < others.length) {
+      ring.push(tetrahedronIndices[current]);
+      var exit = others[current][0] === entry ? others[current][1] : others[current][0];
+      var neighbors = byVertex.get(exit);
+      var next = neighbors.length === 2 ?
+          (neighbors[0] === current ? neighbors[1] : neighbors[0]) : -1;
+      if (next === -1 || next === start) {
+        break;
+      }
+      current = next;
+      entry = exit;
+    }
+    return ring.length === others.length ? { ring: ring, closed: closed } : null;
+  }
+
+  /**
+   * Get the gaps between the selected tetrahedra around an edge. If there is
+   * more than one gap, the edge is shared by more than two boundary faces. For
+   * edges on the convex hull, the outside is a gap that can't be filled. The
+   * cost of a gap is the largest radius of its tetrahedra, i.e. the alpha
+   * needed to fill it.
+   */
+  function getEdgeGaps(ring, closed, inShape, radii) {
+    var n = ring.length;
+    var first = -1, last = -1;
+    for (var i=0; i<n; ++i) {
+      if (inShape[ring[i]]) {
+        if (first === -1) {
+          first = i;
+        }
+        last = i;
+      }
+    }
+    if (first === -1) {
+      return [];
+    }
+    var gaps = [];
+    var gap = null;
+    // Start after a selected tetrahedron so that no gap wraps around. In an
+    // open ring, the tetrahedra before the first and after the last selected
+    // one belong to the outside.
+    var end = closed ? first + n : last;
+    for (var i=first+1; i<=end; ++i) {
+      var t = ring[i % n];
+      if (inShape[t]) {
+        if (gap) {
+          gaps.push(gap);
+          gap = null;
+        }
+      } else {
+        if (!gap) {
+          gap = { tetrahedra: [], cost: 0, outside: false };
+        }
+        gap.tetrahedra.push(t);
+        var r = radii[t];
+        gap.cost = Math.max(gap.cost, Number.isNaN(r) ? Number.POSITIVE_INFINITY : r);
+      }
+    }
+    if (!closed) {
+      gaps.push({ tetrahedra: [], cost: Number.POSITIVE_INFINITY, outside: true });
+    }
+    return gaps;
+  }
+
+  /**
+   * Add tetrahedra to a selection of tetrahedra from a triangulation so that
+   * no edge of its boundary is shared by more than two faces. Around such an
+   * edge, all gaps between the selected tetrahedra are filled, except for the
+   * gap that would need the largest alpha to be filled. Because tetrahedra are
+   * only added, this ends at the latest with the convex hull.
+   *
+   * @param {Array} tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Array} radii      Circumradius of each tetrahedron
+   * @param {Array} inShape    For each tetrahedron, whether it is selected.
+   *                           Will be updated.
+   * @returns {Number} The number of added tetrahedra
+   */
+  CATMAID.closeNonManifoldEdges = function(tetrahedra, radii, inShape) {
+    var nPoints = 0;
+    for (var t=0; t<tetrahedra.length; ++t) {
+      nPoints = Math.max(nPoints, tetrahedra[t][0], tetrahedra[t][1],
+          tetrahedra[t][2], tetrahedra[t][3]);
+    }
+    ++nPoints;
+
+    // Map each edge to the tetrahedra it belongs to
+    var edgeTetrahedra = new Map();
+    for (var t=0; t<tetrahedra.length; ++t) {
+      var c = tetrahedra[t];
+      for (var j=0; j<3; ++j) {
+        for (var k=j+1; k<4; ++k) {
+          var key = edgeKey(c[j], c[k], nPoints);
+          var list = edgeTetrahedra.get(key);
+          if (!list) {
+            edgeTetrahedra.set(key, list = []);
+          }
+          list.push(t);
+        }
+      }
+    }
+
+    // Check all edges of selected tetrahedra. Edges of added tetrahedra are
+    // checked again.
+    var queue = [], queued = new Set();
+    var enqueue = function(t) {
+      var c = tetrahedra[t];
+      for (var j=0; j<3; ++j) {
+        for (var k=j+1; k<4; ++k) {
+          var key = edgeKey(c[j], c[k], nPoints);
+          if (!queued.has(key)) {
+            queued.add(key);
+            queue.push(key);
+          }
+        }
+      }
+    };
+    for (var t=0; t<tetrahedra.length; ++t) {
+      if (inShape[t]) {
+        enqueue(t);
+      }
+    }
+
+    var nAdded = 0;
+    while (queue.length > 0) {
+      var key = queue.pop();
+      queued.delete(key);
+      var a = Math.floor(key / nPoints), b = key - a * nPoints;
+      var edgeRing = getEdgeRing(a, b, edgeTetrahedra.get(key), tetrahedra);
+      if (!edgeRing) {
+        continue;
+      }
+      var gaps = getEdgeGaps(edgeRing.ring, edgeRing.closed, inShape, radii);
+      if (gaps.length < 2) {
+        continue;
+      }
+      // Keep the gap open that needs the largest alpha to be filled. The
+      // outside of the convex hull is never filled.
+      var keep = 0;
+      for (var i=1; i<gaps.length; ++i) {
+        if (gaps[i].outside || (!gaps[keep].outside && gaps[i].cost > gaps[keep].cost)) {
+          keep = i;
+        }
+      }
+      for (var i=0; i<gaps.length; ++i) {
+        if (i === keep) {
+          continue;
+        }
+        for (var j=0; j<gaps[i].tetrahedra.length; ++j) {
+          var t = gaps[i].tetrahedra[j];
+          inShape[t] = true;
+          ++nAdded;
+          enqueue(t);
+        }
+      }
+    }
+
+    return nAdded;
   };
 
   /**
@@ -649,8 +1001,9 @@
 
     if (0 === r.length) {
       return {
-        'simplices': null,
-        'intervals': null,
+        'points': points,
+        'cells': null,
+        'meta': null,
       };
     }
 
@@ -799,12 +1152,12 @@
         } else {
           // The simlex is not part of the convex hull and it lies in the interior
           // if and only if all its d-dimensional super-simplices are part of the
-          // alpha-complex.
+          // alpha-complex, i.e. alpha is larger than the largest of their radii.
           var dSimplexIndicesT = dSimplexMap[t];
           var maxDsa = dMeta.r[dSimplexIndicesT[0]];
           for (var ds=1, dsmax=dSimplexIndicesT.length; ds<dsmax; ++ds) {
             var dsa = dMeta.r[dSimplexIndicesT[ds]];
-            if (dsa < maxDsa) {
+            if (dsa > maxDsa) {
               maxDsa = dsa;
             }
           }
@@ -819,6 +1172,7 @@
     }
 
     return {
+      'points': points,
       'cells': simplices,
       'meta': meta,
       'maxD': d,

@@ -49,3 +49,90 @@ QUnit.test('Volume test', function( assert ) {
 
 });
 
+QUnit.test('Volumes: closed mesh check', function(assert) {
+  var points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [-1, 1, 1]];
+  var tetrahedron = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+
+  var check = CATMAID.checkTriangleMesh([points, tetrahedron]);
+  assert.ok(check.closed, "A tetrahedron surface is closed");
+  assert.strictEqual(check.nEdges, 6, "A tetrahedron surface has six edges");
+
+  check = CATMAID.checkTriangleMesh([points, tetrahedron.slice(1)]);
+  assert.notOk(check.closed, "A surface with a missing triangle isn't closed");
+  assert.strictEqual(check.nOpenEdges, 3, "The missing triangle's edges are open");
+
+  // A second tetrahedron that shares only the edge 1-2 with the first one
+  var touching = tetrahedron.concat([[1, 2, 4], [1, 4, 5], [1, 5, 2], [2, 5, 4]]);
+  check = CATMAID.checkTriangleMesh([points, touching]);
+  assert.notOk(check.closed, "Two tetrahedra touching at an edge aren't closed");
+  assert.strictEqual(check.nNonManifoldEdges, 1, "The shared edge is non-manifold");
+  assert.strictEqual(check.nOpenEdges, 0, "Two tetrahedra touching at an edge have no open edges");
+
+  check = CATMAID.checkTriangleMesh([points, [[0, 1, 1]]]);
+  assert.strictEqual(check.nDegenerateFaces, 1, "Faces with repeated points are found");
+});
+
+QUnit.test('Volumes: closing non-manifold edges', function(assert) {
+  // Four tetrahedra around the edge 0-1
+  var points = [[0, 0, -1], [0, 0, 1], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]];
+  var tetrahedra = [[0, 1, 2, 3], [0, 1, 3, 4], [0, 1, 4, 5], [0, 1, 5, 2]];
+  var radii = [1, 1, 1, 2];
+  // Opposite tetrahedra only share the edge 0-1
+  var inShape = [true, false, true, false];
+
+  var faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+  var check = CATMAID.checkTriangleMesh([points, faces]);
+  assert.strictEqual(check.nNonManifoldEdges, 1, "Opposite tetrahedra share a non-manifold edge");
+
+  var nAdded = CATMAID.closeNonManifoldEdges(tetrahedra, radii, inShape);
+  assert.strictEqual(nAdded, 1, "One tetrahedron is added");
+  assert.deepEqual(inShape, [true, true, true, false],
+      "The gap that needs the smaller alpha is filled");
+
+  faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+  assert.ok(CATMAID.checkTriangleMesh([points, faces]).closed, "The boundary is closed");
+  assert.ok(signedVolume(points, faces) > 0, "Faces point outwards");
+});
+
+QUnit.test('Volumes: alpha shapes are closed', function(assert) {
+  // A small point set with an alpha shape that has a non-manifold edge for
+  // an alpha of 30.
+  var points = [[51, 18, 16], [15, 28, 93], [1, 89, 14], [23, 28, 79],
+      [41, 54, 90], [45, 18, 43], [84, 33, 25], [60, 11, 96], [56, 82, 58],
+      [2, 73, 93], [62, 43, 67], [92, 72, 97]];
+
+  [false, true].forEach(function(filterTriangles) {
+    var mode = filterTriangles ? "Triangle filter" : "Tetrahedra filter";
+    var volume = new CATMAID.AlphaShapeVolume({alpha: 30, closeHoles: false});
+    volume.filterTriangles = filterTriangles;
+    var faces = volume.createMesh(points);
+    assert.notOk(volume.meshCheck.closed, mode + ": the mesh isn't closed without repair");
+    assert.ok(volume.meshCheck.nNonManifoldEdges > 0,
+        mode + ": non-manifold edges are found");
+
+    volume.closeHoles = true;
+    faces = volume.filterMesh();
+    assert.ok(volume.meshCheck.closed, mode + ": the mesh is closed after repair");
+    assert.ok(CATMAID.checkTriangleMesh([points, faces]).closed,
+        mode + ": the returned faces are closed");
+    assert.ok(volume.meshCheck.repair, mode + ": the repair is reported");
+    assert.ok(signedVolume(points, faces) > 0, mode + ": faces point outwards");
+  });
+
+  // Without non-manifold edges, nothing is changed
+  var volume = new CATMAID.AlphaShapeVolume({alpha: 1000});
+  volume.filterTriangles = true;
+  volume.createMesh(points);
+  assert.ok(volume.meshCheck.closed, "A large alpha creates a closed mesh");
+  assert.notOk(volume.meshCheck.repair, "A closed mesh isn't repaired");
+});
+
+function signedVolume(points, faces) {
+  return faces.reduce(function(sum, f) {
+    var a = points[f[0]], b = points[f[1]], c = points[f[2]];
+    return sum + (a[0] * (b[1] * c[2] - b[2] * c[1]) -
+        a[1] * (b[0] * c[2] - b[2] * c[0]) +
+        a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+  }, 0);
+}
+

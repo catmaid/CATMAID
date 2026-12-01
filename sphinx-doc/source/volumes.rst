@@ -88,7 +88,19 @@ out particular tetrahedra, or optionally triangles).
 
 Pressing the "Add new volume" button will generate the mesh. Keep in mind that
 volumes are materialized after they are created and currently can't be edited
-after creation. The screenshot below is taken during the volume generation
+after creation.
+
+After a mesh is generated, CATMAID checks whether it is watertight: every edge
+has to be shared by exactly two triangles. Otherwise it can't be told reliably
+whether a point is inside the volume. Alpha shapes aren't always watertight:
+parts of the shape can touch along a single edge, and with the "Filter
+triangles" option, triangles that don't enclose any volume can be part of it.
+With the "Close holes" option, which is enabled by default, such triangles are
+removed and the gaps between touching parts are filled, using the tetrahedra
+that need the smallest alpha. A message tells when this happened and a
+warning is shown if a mesh isn't watertight.
+
+The screenshot below is taken during the volume generation
 using alpha shapes on a set of filtered skeletons. It shows a preview from the
 Volume Manager and as can be seen, disconnected meshes are supported as well.
 

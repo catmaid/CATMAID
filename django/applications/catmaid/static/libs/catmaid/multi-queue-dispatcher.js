@@ -41,7 +41,7 @@
     }
 
     dispatch() {
-      if (this.availableCapacity()) {
+      if (this.availableCapacity() > 0) {
         if (this._allowSetDispatch) {
           let toDispatch = this._getAllQueued();
           if (!toDispatch) return;

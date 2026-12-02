@@ -47,13 +47,20 @@
         }
 
         promise.finally(() => {
-          for (const key in toRequest) {
+          for (const key of toRequest) {
             this._pending.delete(key);
           }
         });
       }
 
       return Promise.all(loadingPromises);
+    }
+
+    /**
+     * Get the pending promise for a key, if any.
+     */
+    get(key) {
+      return this._pending.get(key);
     }
 
     expire(key) {

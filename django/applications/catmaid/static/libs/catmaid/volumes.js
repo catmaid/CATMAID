@@ -577,7 +577,8 @@
 
     var points = this.intervalMesh.points;
     var tetrahedra = this.intervalMesh.cells ? this.intervalMesh.cells[3] : null;
-    if (!tetrahedra) {
+    var neighbors = this.intervalMesh.neighbors;
+    if (!tetrahedra || !neighbors) {
       this.meshCheck = null;
       return [];
     }
@@ -589,26 +590,28 @@
     // interior to the alpha shape by definition. Therefore all tetraheda are
     // filtered by their radius and the resulting boundary set is computed.
     var radii = this.intervalMesh.meta[3].r;
-    var inShape = radii.map(function(r) {
-      return r < alpha;
-    });
-    // The boundary faces of the selected tetrahedra, oriented outwards
-    var boundary = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+    var inShape = new Uint8Array(radii.length);
+    for (var t=0; t<radii.length; ++t) {
+      inShape[t] = radii[t] < alpha ? 1 : 0;
+    }
 
     if (this.filterTriangles) {
       // Allow only faces on the boundary. Next to the faces of the selected
       // tetrahedra, these are faces of the alpha complex that don't belong to
-      // any selected tetrahedron.
-      var orientedFaces = new Map(boundary.map(function(f) {
-        return [faceKey(f), f];
-      }));
-      faces = this.intervalMesh.cells[2].filter(function(c, i) {
-        return this.b[i] < alpha && this.i[i] > alpha;
-      }, this.intervalMesh.meta[2]).map(function(f) {
-        return orientedFaces.get(faceKey(f)) || f;
+      // any selected tetrahedron. Faces point away from the tetrahedron they
+      // were created from, which is flipped if only its neighbor is selected.
+      var meta = this.intervalMesh.meta[2];
+      faces = [];
+      this.intervalMesh.cells[2].forEach(function(f, i) {
+        if (meta.b[i] < alpha && meta.i[i] > alpha) {
+          var neighbor = meta.neighbor[i];
+          var flip = !inShape[meta.tetrahedron[i]] && neighbor !== -1 && inShape[neighbor];
+          faces.push(flip ? [f[0], f[2], f[1]] : f);
+        }
       });
     } else {
-      faces = boundary;
+      // The boundary faces of the selected tetrahedra, oriented outwards
+      faces = CATMAID.getTetrahedraBoundary(tetrahedra, neighbors, inShape);
     }
 
     // Holes and edges shared by more than two triangles make it impossible to
@@ -617,8 +620,9 @@
     // are needed to make the surface manifold.
     var meshCheck = CATMAID.checkTriangleMesh([points, faces]);
     if (!meshCheck.closed && this.closeHoles) {
-      var nAddedTetrahedra = CATMAID.closeNonManifoldEdges(tetrahedra, radii, inShape);
-      faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+      var nAddedTetrahedra = CATMAID.closeNonManifoldEdges(tetrahedra, neighbors,
+          radii, inShape);
+      faces = CATMAID.getTetrahedraBoundary(tetrahedra, neighbors, inShape);
       var repairedMeshCheck = CATMAID.checkTriangleMesh([points, faces]);
       repairedMeshCheck.repair = {
         before: meshCheck,
@@ -649,13 +653,6 @@
    */
   function edgeKey(a, b, nPoints) {
     return a < b ? a * nPoints + b : b * nPoints + a;
-  }
-
-  /**
-   * Get a key for a triangle, independent of its orientation.
-   */
-  function faceKey(face) {
-    return face.slice().sort(function(a, b) { return a - b; }).join(',');
   }
 
   /**
@@ -703,112 +700,229 @@
     };
   };
 
+  // The faces of a tetrahedron [c0, c1, c2, c3] as indices into it. Face j
+  // leaves out vertex j. If the tetrahedron is positively oriented, all faces
+  // point outwards.
+  var TETRAHEDRON_FACES = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
+
   /**
-   * Get the orientation of a list of tetrahedra from a triangulation, which
-   * all have the same orientation. To avoid rounding problems with flat
-   * tetrahedra, the sign of the largest one is used.
+   * Find the neighbors of all tetrahedra of a triangulation.
+   *
+   * @param {Array}  tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Number} nPoints    The number of points
+   * @returns {Int32Array} For tetrahedron t, entry 4t + j is the tetrahedron on
+   *                       the other side of face j, or -1 on the convex hull.
    */
-  function getTetrahedraOrientation(points, tetrahedra) {
-    var orientation = 0;
-    for (var t=0; t<tetrahedra.length; ++t) {
+  CATMAID.getTetrahedronNeighbors = function(tetrahedra, nPoints) {
+    var nTetrahedra = tetrahedra.length;
+    // The tetrahedra of each point, as consecutive lists in one array
+    var offsets = new Int32Array(nPoints + 1);
+    for (var t=0; t<nTetrahedra; ++t) {
+      for (var j=0; j<4; ++j) {
+        ++offsets[tetrahedra[t][j] + 1];
+      }
+    }
+    for (var i=0; i<nPoints; ++i) {
+      offsets[i + 1] += offsets[i];
+    }
+    var next = offsets.slice(0, nPoints);
+    var pointTetrahedra = new Int32Array(4 * nTetrahedra);
+    for (var t=0; t<nTetrahedra; ++t) {
+      for (var j=0; j<4; ++j) {
+        pointTetrahedra[next[tetrahedra[t][j]]++] = t;
+      }
+    }
+
+    var neighbors = new Int32Array(4 * nTetrahedra).fill(-1);
+    for (var t=0; t<nTetrahedra; ++t) {
+      var c = tetrahedra[t];
+      for (var j=0; j<4; ++j) {
+        if (neighbors[4 * t + j] !== -1) {
+          continue;
+        }
+        var a = c[(j + 1) % 4], b = c[(j + 2) % 4], d = c[(j + 3) % 4];
+        // Find the other tetrahedron of point a that also has b and d
+        for (var k=offsets[a], end=offsets[a + 1]; k<end; ++k) {
+          var u = pointTetrahedra[k];
+          var cu = tetrahedra[u];
+          if (u === t || cu.indexOf(b) === -1 || cu.indexOf(d) === -1) {
+            continue;
+          }
+          for (var m=0; m<4; ++m) {
+            if (cu[m] !== a && cu[m] !== b && cu[m] !== d) {
+              neighbors[4 * t + j] = u;
+              neighbors[4 * u + m] = t;
+              break;
+            }
+          }
+          break;
+        }
+      }
+    }
+    return neighbors;
+  };
+
+  /**
+   * Swap the first two vertices of a tetrahedron, which flips its orientation.
+   */
+  function flipTetrahedron(tetrahedra, neighbors, t) {
+    var c = tetrahedra[t];
+    var v = c[0];
+    c[0] = c[1];
+    c[1] = v;
+    var n = neighbors[4 * t];
+    neighbors[4 * t] = neighbors[4 * t + 1];
+    neighbors[4 * t + 1] = n;
+  }
+
+  /**
+   * Give all tetrahedra of a triangulation a positive orientation. The
+   * largest tetrahedron is oriented by its volume, all others by their
+   * neighbors: two neighbors have to give their shared face opposite
+   * orientations. Unlike volumes, this works also for flat tetrahedra.
+   * Tetrahedra and neighbors are updated in place.
+   *
+   * @param {Array}      points     List of points
+   * @param {Array}      tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Int32Array} neighbors  Neighbors as returned by getTetrahedronNeighbors()
+   */
+  CATMAID.orientTetrahedra = function(points, tetrahedra, neighbors) {
+    var nTetrahedra = tetrahedra.length;
+    var volumes = new Float64Array(nTetrahedra);
+    for (var t=0; t<nTetrahedra; ++t) {
       var c = tetrahedra[t];
       var a = points[c[0]], b = points[c[1]], d = points[c[2]], e = points[c[3]];
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
       var vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
       var wx = e[0] - a[0], wy = e[1] - a[1], wz = e[2] - a[2];
-      var det = ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) +
+      volumes[t] = ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) +
           uz * (vx * wy - vy * wx);
-      if (Math.abs(det) > Math.abs(orientation)) {
-        orientation = det;
+    }
+    // Start with the largest tetrahedron. A triangulation is connected, but
+    // just in case, other parts would start with their first tetrahedron.
+    var largest = 0;
+    for (var t=1; t<nTetrahedra; ++t) {
+      if (Math.abs(volumes[t]) > Math.abs(volumes[largest])) {
+        largest = t;
       }
     }
-    return orientation;
-  }
+    var visited = new Uint8Array(nTetrahedra);
+    var queue = new Int32Array(nTetrahedra);
+    for (var s=-1; s<nTetrahedra; ++s) {
+      var seed = s === -1 ? largest : s;
+      if (visited[seed]) {
+        continue;
+      }
+      if (volumes[seed] < 0) {
+        flipTetrahedron(tetrahedra, neighbors, seed);
+      }
+      visited[seed] = 1;
+      var head = 0, tail = 0;
+      queue[tail++] = seed;
+      while (head < tail) {
+        var t = queue[head++];
+        var c = tetrahedra[t];
+        for (var j=0; j<4; ++j) {
+          var u = neighbors[4 * t + j];
+          if (u === -1 || visited[u]) {
+            continue;
+          }
+          // The shared face, as oriented by t and by u
+          var f = TETRAHEDRON_FACES[j];
+          var f0 = c[f[0]], f1 = c[f[1]], f2 = c[f[2]];
+          var cu = tetrahedra[u];
+          var g = TETRAHEDRON_FACES[neighbors.subarray(4 * u, 4 * u + 4).indexOf(t)];
+          var g0 = cu[g[0]], g1 = cu[g[1]];
+          // Both orientations are the same if one is a rotation of the other.
+          if ((g0 === f0 && g1 === f1) || (g0 === f1 && g1 === f2) ||
+              (g0 === f2 && g1 === f0)) {
+            flipTetrahedron(tetrahedra, neighbors, u);
+          }
+          visited[u] = 1;
+          queue[tail++] = u;
+        }
+      }
+    }
+  };
 
   /**
-   * Get the boundary faces of the selected tetrahedra of a triangulation. Faces
-   * are oriented to point outwards.
+   * Get the boundary faces of the selected tetrahedra of a triangulation, which
+   * have to be positively oriented. Faces point outwards.
    *
-   * @param {Array} points     List of points
-   * @param {Array} tetrahedra List of tetrahedra, each a list of four point indices
-   * @param {Array} inShape    For each tetrahedron, whether it is selected
+   * @param {Array}      tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Int32Array} neighbors  Neighbors as returned by getTetrahedronNeighbors()
+   * @param {Array}      inShape    For each tetrahedron, whether it is selected
    */
-  CATMAID.getTetrahedraBoundary = function(points, tetrahedra, inShape) {
-    // With a positive orientation, these faces of a tetrahedron point outwards.
-    var flip = getTetrahedraOrientation(points, tetrahedra) < 0;
-    var faces = new Map();
+  CATMAID.getTetrahedraBoundary = function(tetrahedra, neighbors, inShape) {
+    var faces = [];
     for (var t=0; t<tetrahedra.length; ++t) {
       if (!inShape[t]) {
         continue;
       }
       var c = tetrahedra[t];
-      var tetrahedronFaces = [[c[1], c[2], c[3]], [c[0], c[3], c[2]],
-          [c[0], c[1], c[3]], [c[0], c[2], c[1]]];
-      for (var i=0; i<4; ++i) {
-        var f = tetrahedronFaces[i];
-        var key = faceKey(f);
+      for (var j=0; j<4; ++j) {
         // A face shared by two selected tetrahedra is inside the shape.
-        if (faces.has(key)) {
-          faces.delete(key);
-        } else {
-          faces.set(key, flip ? [f[0], f[2], f[1]] : f);
+        var u = neighbors[4 * t + j];
+        if (u === -1 || !inShape[u]) {
+          var f = TETRAHEDRON_FACES[j];
+          faces.push([c[f[0]], c[f[1]], c[f[2]]]);
         }
       }
     }
-    return Array.from(faces.values());
+    return faces;
   };
 
   /**
-   * Order the tetrahedra around an edge, so that neighbors share a face. If the
-   * edge is on the convex hull, the ring is open and starts and ends with a
-   * tetrahedron that has a face on the hull.
+   * Get the vertex of a tetrahedron that isn't one of three others.
+   */
+  function getOtherVertex(c, a, b, d) {
+    for (var m=0; m<4; ++m) {
+      if (c[m] !== a && c[m] !== b && c[m] !== d) {
+        return c[m];
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Order the tetrahedra around the edge a-b of tetrahedron t, so that
+   * neighbors share a face. If the edge is on the convex hull, the ring is open
+   * and starts and ends with a tetrahedron that has a face on the hull.
    *
    * @returns {Object} The ordered tetrahedron indices and whether the ring is
    *                   closed, or null if the tetrahedra don't form a ring.
    */
-  function getEdgeRing(a, b, tetrahedronIndices, tetrahedra) {
-    var others = tetrahedronIndices.map(function(t) {
-      return tetrahedra[t].filter(function(v) { return v !== a && v !== b; });
-    });
-    // Two tetrahedra around the edge share a face if they share one of their
-    // other vertices.
-    var byVertex = new Map();
-    for (var i=0; i<others.length; ++i) {
-      for (var j=0; j<others[i].length; ++j) {
-        var v = others[i][j];
-        var list = byVertex.get(v);
-        if (!list) {
-          byVertex.set(v, list = []);
+  function getEdgeRing(t, a, b, tetrahedra, neighbors) {
+    var c = tetrahedra[t];
+    var others = c.filter(function(v) { return v !== a && v !== b; });
+    var ring = [t];
+    // Walk around the edge in one direction: leave each tetrahedron through
+    // the face that doesn't have the vertex shared with the previous one. If
+    // the hull is reached, walk in the other direction, too.
+    for (var direction=0; direction<2; ++direction) {
+      var current = t, entry = others[direction];
+      while (true) {
+        var cc = tetrahedra[current];
+        var next = neighbors[4 * current + cc.indexOf(entry)];
+        if (next === t) {
+          return { ring: ring, closed: true };
         }
-        list.push(i);
-      }
-    }
-    var start = 0, entry = others[0][0], closed = true;
-    for (var i=0; i<others.length && closed; ++i) {
-      for (var j=0; j<others[i].length; ++j) {
-        if (byVertex.get(others[i][j]).length === 1) {
-          start = i;
-          entry = others[i][j];
-          closed = false;
+        if (next === -1) {
           break;
         }
+        if (ring.length > tetrahedra.length) {
+          return null;
+        }
+        entry = getOtherVertex(cc, a, b, entry);
+        current = next;
+        if (direction === 0) {
+          ring.push(next);
+        } else {
+          ring.unshift(next);
+        }
       }
     }
-    var ring = [];
-    var current = start;
-    while (ring.length < others.length) {
-      ring.push(tetrahedronIndices[current]);
-      var exit = others[current][0] === entry ? others[current][1] : others[current][0];
-      var neighbors = byVertex.get(exit);
-      var next = neighbors.length === 2 ?
-          (neighbors[0] === current ? neighbors[1] : neighbors[0]) : -1;
-      if (next === -1 || next === start) {
-        break;
-      }
-      current = next;
-      entry = exit;
-    }
-    return ring.length === others.length ? { ring: ring, closed: closed } : null;
+    return { ring: ring, closed: false };
   }
 
   /**
@@ -867,13 +981,14 @@
    * gap that would need the largest alpha to be filled. Because tetrahedra are
    * only added, this ends at the latest with the convex hull.
    *
-   * @param {Array} tetrahedra List of tetrahedra, each a list of four point indices
-   * @param {Array} radii      Circumradius of each tetrahedron
-   * @param {Array} inShape    For each tetrahedron, whether it is selected.
-   *                           Will be updated.
+   * @param {Array}      tetrahedra List of tetrahedra, each a list of four point indices
+   * @param {Int32Array} neighbors  Neighbors as returned by getTetrahedronNeighbors()
+   * @param {Array}      radii      Circumradius of each tetrahedron
+   * @param {Array}      inShape    For each tetrahedron, whether it is selected.
+   *                                Will be updated.
    * @returns {Number} The number of added tetrahedra
    */
-  CATMAID.closeNonManifoldEdges = function(tetrahedra, radii, inShape) {
+  CATMAID.closeNonManifoldEdges = function(tetrahedra, neighbors, radii, inShape) {
     var nPoints = 0;
     for (var t=0; t<tetrahedra.length; ++t) {
       nPoints = Math.max(nPoints, tetrahedra[t][0], tetrahedra[t][1],
@@ -881,24 +996,9 @@
     }
     ++nPoints;
 
-    // Map each edge to the tetrahedra it belongs to
-    var edgeTetrahedra = new Map();
-    for (var t=0; t<tetrahedra.length; ++t) {
-      var c = tetrahedra[t];
-      for (var j=0; j<3; ++j) {
-        for (var k=j+1; k<4; ++k) {
-          var key = edgeKey(c[j], c[k], nPoints);
-          var list = edgeTetrahedra.get(key);
-          if (!list) {
-            edgeTetrahedra.set(key, list = []);
-          }
-          list.push(t);
-        }
-      }
-    }
-
     // Check all edges of selected tetrahedra. Edges of added tetrahedra are
-    // checked again.
+    // checked again. The queue holds a tetrahedron and the two points of each
+    // edge.
     var queue = [], queued = new Set();
     var enqueue = function(t) {
       var c = tetrahedra[t];
@@ -907,7 +1007,7 @@
           var key = edgeKey(c[j], c[k], nPoints);
           if (!queued.has(key)) {
             queued.add(key);
-            queue.push(key);
+            queue.push(t, c[j], c[k]);
           }
         }
       }
@@ -920,10 +1020,9 @@
 
     var nAdded = 0;
     while (queue.length > 0) {
-      var key = queue.pop();
-      queued.delete(key);
-      var a = Math.floor(key / nPoints), b = key - a * nPoints;
-      var edgeRing = getEdgeRing(a, b, edgeTetrahedra.get(key), tetrahedra);
+      var b = queue.pop(), a = queue.pop(), edgeTetrahedron = queue.pop();
+      queued.delete(edgeKey(a, b, nPoints));
+      var edgeRing = getEdgeRing(edgeTetrahedron, a, b, tetrahedra, neighbors);
       if (!edgeRing) {
         continue;
       }
@@ -945,7 +1044,7 @@
         }
         for (var j=0; j<gaps[i].tetrahedra.length; ++j) {
           var t = gaps[i].tetrahedra[j];
-          inShape[t] = true;
+          inShape[t] = 1;
           ++nAdded;
           enqueue(t);
         }
@@ -1046,6 +1145,64 @@
   };
 
   /**
+   * Get the triangles of a 3D triangulation and their alpha intervals (see
+   * alphaIntervalComplex()). A triangle is part of the alpha complex from its
+   * own circumradius on, if its circumsphere is empty, otherwise from the
+   * smaller radius of its tetrahedra on. It is in the interior from the larger
+   * radius of its tetrahedra on, unless it is on the convex hull.
+   *
+   * @returns {Object} The triangles, each oriented like in the tetrahedron it
+   *                   was taken from, and their intervals and radii in "meta",
+   *                   along with that tetrahedron and its neighbor.
+   */
+  function getTriangleIntervals(points, tetrahedra, neighbors, radii) {
+    var triangles = [], b = [], i = [], r = [], tetrahedron = [], neighbor = [];
+    var trianglePoints = new Array(3);
+    for (var t=0; t<tetrahedra.length; ++t) {
+      var c = tetrahedra[t];
+      for (var j=0; j<4; ++j) {
+        // Take shared triangles only from one of their tetrahedra
+        var u = neighbors[4 * t + j];
+        if (u !== -1 && u < t) {
+          continue;
+        }
+        var f = TETRAHEDRON_FACES[j];
+        var triangle = [c[f[0]], c[f[1]], c[f[2]]];
+        for (var k=0; k<3; ++k) {
+          trianglePoints[k] = points[triangle[k]];
+        }
+        var sphere = CATMAID.getCircumsphere(trianglePoints);
+        // The circumsphere is empty if the points opposite to the triangle
+        // aren't inside of it.
+        var oppositePoints = [points[c[j]]];
+        if (u !== -1) {
+          oppositePoints.push(points[getOtherVertex(tetrahedra[u],
+              triangle[0], triangle[1], triangle[2])]);
+        }
+        var empty = CATMAID.sphereIsEmpty(sphere.center,
+            sphere.radius * sphere.radius, oppositePoints);
+        var minRadius = u === -1 ? radii[t] : Math.min(radii[t], radii[u]);
+        triangles.push(triangle);
+        b.push(empty ? sphere.radius : minRadius);
+        i.push(u === -1 ? Number.POSITIVE_INFINITY : Math.max(radii[t], radii[u]));
+        r.push(sphere.radius);
+        tetrahedron.push(t);
+        neighbor.push(u);
+      }
+    }
+    return {
+      triangles: triangles,
+      meta: {
+        b: b,
+        i: i,
+        r: r,
+        tetrahedron: tetrahedron,
+        neighbor: neighbor,
+      },
+    };
+  }
+
+  /**
    * Calculate alpha complex.
    *
    * @param {integer} minD Minimum simplex order for which to provide intervals
@@ -1063,15 +1220,25 @@
         'points': points,
         'cells': null,
         'meta': null,
+        'neighbors': null,
       };
     }
-
-    // The boundary is the delaunay triangulation (i.e. the convex hull)
-    var boundary = GeometryTools.simplicialComplexBoundary(r);
 
     // Order of start simplex, e.g. if there are four points we start with a
     // 3-simplex.
     var d = r[0].length - 1;
+
+    // In 3D, the neighbors of all tetrahedra are needed to find faces and to
+    // orient all tetrahedra positively.
+    var neighbors = null;
+    if (d === 3) {
+      neighbors = CATMAID.getTetrahedronNeighbors(r, points.length);
+      CATMAID.orientTetrahedra(points, r, neighbors);
+    }
+
+    // The boundary of the delaunay triangulation (i.e. the convex hull), only
+    // computed if needed.
+    var boundary = null;
 
     // Simplices will have one entry for each d >= k >= minD, each one being an
     // array of simplices for each dimension.
@@ -1123,6 +1290,19 @@
     // Iterate over all lower order simplices until minimum order is reached
     minD = minD || 0;
     for (var k=d-1; k>=minD; --k) {
+      // Triangles of tetrahedra can be found faster with the neighbors of the
+      // tetrahedra.
+      if (k === 2 && d === 3) {
+        var triangleIntervals = getTriangleIntervals(points, r, neighbors, meta[3].r);
+        simplices[2] = triangleIntervals.triangles;
+        meta[2] = triangleIntervals.meta;
+        continue;
+      }
+
+      if (!boundary) {
+        boundary = GeometryTools.simplicialComplexBoundary(r);
+      }
+
       // Find all k-simplices
       var kSimplices = util.unique(util.skeleton(simplices[k+1], k));
       simplices[k] = kSimplices;
@@ -1235,6 +1415,7 @@
       'points': points,
       'cells': simplices,
       'meta': meta,
+      'neighbors': neighbors,
       'maxD': d,
       'minD': minD
     };

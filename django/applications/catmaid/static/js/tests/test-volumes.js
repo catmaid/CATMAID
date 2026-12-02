@@ -77,19 +77,22 @@ QUnit.test('Volumes: closing non-manifold edges', function(assert) {
   var points = [[0, 0, -1], [0, 0, 1], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]];
   var tetrahedra = [[0, 1, 2, 3], [0, 1, 3, 4], [0, 1, 4, 5], [0, 1, 5, 2]];
   var radii = [1, 1, 1, 2];
+  var neighbors = CATMAID.getTetrahedronNeighbors(tetrahedra, points.length);
+  assert.deepEqual(Array.from(neighbors), [-1, -1, 1, 3, -1, -1, 2, 0, -1, -1, 3, 1, -1, -1, 0, 2],
+      "Neighbors are found across faces");
   // Opposite tetrahedra only share the edge 0-1
-  var inShape = [true, false, true, false];
+  var inShape = new Uint8Array([1, 0, 1, 0]);
 
-  var faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+  var faces = CATMAID.getTetrahedraBoundary(tetrahedra, neighbors, inShape);
   var check = CATMAID.checkTriangleMesh([points, faces]);
   assert.strictEqual(check.nNonManifoldEdges, 1, "Opposite tetrahedra share a non-manifold edge");
 
-  var nAdded = CATMAID.closeNonManifoldEdges(tetrahedra, radii, inShape);
+  var nAdded = CATMAID.closeNonManifoldEdges(tetrahedra, neighbors, radii, inShape);
   assert.strictEqual(nAdded, 1, "One tetrahedron is added");
-  assert.deepEqual(inShape, [true, true, true, false],
+  assert.deepEqual(Array.from(inShape), [1, 1, 1, 0],
       "The gap that needs the smaller alpha is filled");
 
-  faces = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+  faces = CATMAID.getTetrahedraBoundary(tetrahedra, neighbors, inShape);
   assert.ok(CATMAID.checkTriangleMesh([points, faces]).closed, "The boundary is closed");
   assert.ok(signedVolume(points, faces) > 0, "Faces point outwards");
 });
@@ -172,8 +175,31 @@ QUnit.test('Volumes: circumspheres', function(assert) {
 });
 
 QUnit.test('Volumes: Delaunay triangulation', function(assert) {
-  // A random point set and a grid, in which many points are cospherical and
-  // coplanar, which needs exact orientation tests.
+  getDelaunayTestPoints().forEach(function(test) {
+    checkTriangulation(assert, "GeometryTools, " + test[0], test[1],
+        GeometryTools.delaunayTriangulate(test[1]));
+  });
+});
+
+QUnit.test('Volumes: orienting tetrahedra', function(assert) {
+  var points = getDelaunayTestPoints()[0][1];
+  var tetrahedra = GeometryTools.delaunayTriangulate(points);
+  // Flip every third tetrahedron
+  tetrahedra.forEach(function(t, i) {
+    if (i % 3 === 0) {
+      var v = t[2];
+      t[2] = t[3];
+      t[3] = v;
+    }
+  });
+  checkTriangulation(assert, "Inconsistent orientations", points, tetrahedra);
+});
+
+/**
+ * A random point set and a grid, in which many points are cospherical and
+ * coplanar.
+ */
+function getDelaunayTestPoints() {
   var seed = 1;
   var random = function() {
     seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -191,33 +217,34 @@ QUnit.test('Volumes: Delaunay triangulation', function(assert) {
       }
     }
   }
+  return [['random points', randomPoints], ['grid points', gridPoints]];
+}
 
-  [['Random points', randomPoints], ['Grid points', gridPoints]].forEach(function(test) {
-    var name = test[0], points = test[1];
-    var tetrahedra = GeometryTools.delaunayTriangulate(points);
-    var inShape = tetrahedra.map(function() { return true; });
-    var hull = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
-    assert.ok(CATMAID.checkTriangleMesh([points, hull]).closed,
-        name + ": the boundary of all tetrahedra is closed");
+/**
+ * Orient a Delaunay triangulation and check that it is valid: no tetrahedron
+ * is inverted and together they fill the convex hull exactly once. With
+ * cospherical points, some tetrahedra can be flat.
+ */
+function checkTriangulation(assert, name, points, tetrahedra) {
+  var neighbors = CATMAID.getTetrahedronNeighbors(tetrahedra, points.length);
+  CATMAID.orientTetrahedra(points, tetrahedra, neighbors);
+  var inShape = tetrahedra.map(function() { return true; });
+  var hull = CATMAID.getTetrahedraBoundary(tetrahedra, neighbors, inShape);
+  assert.ok(CATMAID.checkTriangleMesh([points, hull]).closed,
+      name + ": the boundary of all tetrahedra is closed");
 
-    // No tetrahedron is inverted and together they fill the convex hull
-    // exactly once. With cospherical points, some tetrahedra can be flat.
-    var orientations = new Set(tetrahedra.map(function(t) {
-      return Math.sign(signedVolume(points, [[t[0], t[1], t[2]], [t[0], t[2], t[3]],
-          [t[0], t[3], t[1]], [t[1], t[3], t[2]]]));
-    }));
-    orientations.delete(0);
-    assert.strictEqual(orientations.size, 1,
-        name + ": all tetrahedra that aren't flat have the same orientation");
-    var tetrahedraVolume = tetrahedra.reduce(function(sum, t) {
-      return sum + Math.abs(signedVolume(points, [[t[0], t[1], t[2]], [t[0], t[2], t[3]],
-          [t[0], t[3], t[1]], [t[1], t[3], t[2]]]));
-    }, 0);
-    var hullVolume = signedVolume(points, hull);
-    assert.ok(Math.abs(tetrahedraVolume - hullVolume) < 1e-6 * hullVolume,
-        name + ": the tetrahedra fill the convex hull");
+  // The outward pointing faces of a positively oriented tetrahedron
+  var volumes = tetrahedra.map(function(t) {
+    return signedVolume(points, [[t[1], t[2], t[3]], [t[0], t[3], t[2]],
+        [t[0], t[1], t[3]], [t[0], t[2], t[1]]]);
   });
-});
+  assert.ok(volumes.every(function(v) { return v >= 0; }),
+      name + ": all tetrahedra that aren't flat are positively oriented");
+  var tetrahedraVolume = volumes.reduce(function(sum, v) { return sum + v; }, 0);
+  var hullVolume = signedVolume(points, hull);
+  assert.ok(Math.abs(tetrahedraVolume - hullVolume) < 1e-6 * hullVolume,
+      name + ": the tetrahedra fill the convex hull");
+}
 
 function signedVolume(points, faces) {
   // Relative to a point of the mesh to keep rounding errors small

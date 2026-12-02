@@ -147,6 +147,7 @@
               return block;
             })
             .finally(() => {
+              request.settle();
               if (this._requests.get(blockKey) === request) {
                 this._requests.delete(blockKey);
               }
@@ -207,23 +208,58 @@
   ImageBlock.Cache.PRIORITY_PREFETCH = 0;
   ImageBlock.Cache.PRIORITY_VIEW = 1;
 
+  // Time in ms a running block request without readers is kept before it is
+  // aborted. Running requests are often almost done or needed again soon
+  // (e.g. when browsing quickly), aborting them right away would waste them.
+  ImageBlock.Cache.RUNNING_REQUEST_ABORT_DELAY = 500;
+
   /**
    * A source request for a single block, shared by all reads of the block. It
    * is aborted once all its abortable readers are aborted, unless it also has
-   * a reader that can't be aborted.
+   * a reader that can't be aborted. Requests that haven't started yet (see
+   * `started`, set by the worker pool) are aborted right away, running
+   * requests only if no new reader was added after a short delay.
    */
   class BlockRequest {
     constructor(priority, onAbort) {
       this.priority = priority;
+      this.started = false;
       this._controller = new AbortController();
       this.signal = this._controller.signal;
       this._onAbort = onAbort;
       this._abortableReaders = 0;
       this._pinned = false;
+      this._abortTimeout = null;
       this.promise = null;
     }
 
+    _abort() {
+      this._abortTimeout = null;
+      this._onAbort();
+      this._controller.abort();
+    }
+
+    _scheduleAbort() {
+      if (this.started) {
+        this._abortTimeout = window.setTimeout(() => this._abort(),
+            ImageBlock.Cache.RUNNING_REQUEST_ABORT_DELAY);
+      } else {
+        this._abort();
+      }
+    }
+
+    /**
+     * Called once the request is done.
+     */
+    settle() {
+      window.clearTimeout(this._abortTimeout);
+      this._abortTimeout = null;
+    }
+
     addReader(signal) {
+      // A new reader keeps a request alive that is about to be aborted.
+      this.settle();
+
       if (!signal) {
         this._pinned = true;
         return this.promise;
@@ -235,8 +271,7 @@
           reject(CATMAID.PromiseWorker.abortReason(signal));
           this._abortableReaders--;
           if (this._abortableReaders === 0 && !this._pinned) {
-            this._onAbort();
-            this._controller.abort();
+            this._scheduleAbort();
           }
         };
         signal.addEventListener('abort', abort, {once: true});

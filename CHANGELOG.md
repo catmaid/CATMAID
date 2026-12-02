@@ -168,8 +168,8 @@ Miscellaneous:
 
 - Image block layers (N5 mirrors): blocks of the current view are now loaded
   before prefetched blocks. Block requests that aren't needed anymore (e.g.
-  after moving to another location or closing a stack) are now canceled, also
-  if they are already running.
+  after moving to another location or closing a stack) are now canceled.
+  Running requests are canceled if they aren't needed again within 500 ms.
 
 - Image block layers: a failed N5 block request doesn't block one of the
   loading workers anymore.

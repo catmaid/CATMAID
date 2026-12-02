@@ -78,6 +78,7 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
       }
 
       if (entry.cleanup) entry.cleanup();
+      entry.options.started = true;
       worker.postMessage(entry.message, {signal: entry.options.signal})
         .then(result => entry.resolve(result))
         .catch(error => entry.reject(error))
@@ -92,7 +93,8 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
    * changed while the message is queued. If `options.signal` is aborted, a
    * queued message is removed from the queue and its promise is rejected. If
    * the message is already running and its worker is abortable, the worker is
-   * asked to cancel it.
+   * asked to cancel it. Once a message is sent to a worker, `options.started`
+   * is set to true.
    */
   postMessage(message, options = {}) {
     let signal = options.signal;

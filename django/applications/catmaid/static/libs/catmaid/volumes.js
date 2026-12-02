@@ -367,10 +367,11 @@
               return;
             }
 
-            // Compute mesh
-            var mesh = createMesh(points);
-
-            result[name] = [points, mesh];
+            // Compute mesh, which can be done asynchronously
+            return Promise.resolve(createMesh(points))
+              .then(function(mesh) {
+                result[name] = [points, mesh];
+              });
           });
       }))
       .then(function() {
@@ -391,7 +392,9 @@
 
   /**
    * Create a triangle mesh from the filtered nodes of the currently selected
-   * neuron source. The current filter rules are taken into account.
+   * neuron source. The current filter rules are taken into account. The
+   * createMesh function returns the faces for a list of points, or a promise
+   * that resolves with them.
    */
   CATMAID.ConvexHullVolume.createTriangleMeshes = function(skeletons, compartments,
       respectRadius, createMesh, onSuccess) {
@@ -638,14 +641,20 @@
   /**
    * Create the actual mesh from point cloud. This is a separate method to make
    * it easier for sub-types to override.
+   *
+   * @returns {Promise} Resolves with the faces of the mesh
    */
   CATMAID.AlphaShapeVolume.prototype.createMesh = function(points) {
     // Don't compute 2-simplices if no triangles are needed (i.e. tetrahedra
     // will be looked at.
     var lowestSimplexK = this.filterTriangles ? 2 : 3;
-    this.intervalMesh = CATMAID.alphaIntervalComplex(points, lowestSimplexK);
-    var mesh = this.filterMesh();
-    return mesh;
+    var self = this;
+    return CATMAID.getDelaunayTetrahedra(points)
+      .then(function(tetrahedra) {
+        self.intervalMesh = CATMAID.alphaIntervalComplex(points, lowestSimplexK,
+            tetrahedra);
+        return self.filterMesh();
+      });
   };
 
   /**
@@ -1055,6 +1064,127 @@
   };
 
   /**
+   * Qhull (http://www.qhull.org), compiled to WebAssembly (libs/qhull-wasm).
+   * Calling its qhw_run function follows qhull-wasm's own JavaScript API
+   * (https://github.com/magland/qhull-wasm, MIT license).
+   */
+  CATMAID.Qhull = {
+    // The URL of the module. By default, it is loaded from the static files.
+    moduleURL: null,
+
+    _promise: null,
+
+    /**
+     * Load the WebAssembly module once.
+     *
+     * @returns {Promise} Resolves with a function that runs Qhull for a list of
+     *                    points, dimension and option string.
+     */
+    load: function() {
+      if (!this._promise) {
+        var url = this.moduleURL || CATMAID.makeStaticURL('libs/qhull-wasm/qhull.js');
+        // This is done inside a Function so that browsers that don't support
+        // dynamic imports can still parse this file.
+        this._promise = (new Function('url', 'return import(url)'))(url)
+          .then(function(module) {
+            return module.default();
+          })
+          .then(function(Module) {
+            var run = Module.cwrap("qhw_run", "number", ["number", "number", "number", "number"]);
+            var free = Module.cwrap("qhw_free", null, ["number"]);
+            return function(points, dim, options) {
+              return runQhull(Module, run, free, points, dim, options);
+            };
+          });
+      }
+      return this._promise;
+    },
+
+    /**
+     * Compute the Delaunay triangulation of 3D points.
+     *
+     * @returns {Promise} Resolves with a list of tetrahedra, each a list of
+     *                    four point indices. They aren't oriented consistently.
+     */
+    delaunay: function(points) {
+      return this.load()
+        .then(function(qhull) {
+          // Qhull's default options for Delaunay triangulations
+          return qhull(points, 3, "qhull d Qt Qbb Qc Qz");
+        });
+    },
+  };
+
+  /**
+   * Run Qhull on a list of points and return its facets as lists of point
+   * indices.
+   */
+  function runQhull(Module, run, free, points, dim, options) {
+    var coordinates = new Float64Array(points.length * dim);
+    for (var i=0; i<points.length; ++i) {
+      for (var k=0; k<dim; ++k) {
+        coordinates[i * dim + k] = points[i][k];
+      }
+    }
+    var pointsPtr = Module._malloc(coordinates.length * 8);
+    Module.HEAPF64.set(coordinates, pointsPtr / 8);
+    var optionBytes = new TextEncoder().encode(options + "\0");
+    var optionsPtr = Module._malloc(optionBytes.length);
+    Module.HEAPU8.set(optionBytes, optionsPtr);
+
+    var resultPtr = 0;
+    try {
+      resultPtr = run(dim, points.length, pointsPtr, optionsPtr);
+      if (!resultPtr) {
+        throw new CATMAID.Error("Qhull: out of memory");
+      }
+      // The result is a list of 32 bit integers: status, dimension, number of
+      // facets and for each facet its number of points and the points.
+      var result = Module.HEAP32;
+      var w = resultPtr / 4;
+      var status = result[w++];
+      ++w;
+      var nFacets = result[w++];
+      if (status !== 0) {
+        throw new CATMAID.Error("Qhull failed with exit code " + status);
+      }
+      var facets = new Array(nFacets);
+      for (var f=0; f<nFacets; ++f) {
+        var count = result[w++];
+        var facet = new Array(count);
+        for (var j=0; j<count; ++j) {
+          facet[j] = result[w++];
+        }
+        facets[f] = facet;
+      }
+      return facets;
+    } finally {
+      if (resultPtr) {
+        free(resultPtr);
+      }
+      Module._free(optionsPtr);
+      Module._free(pointsPtr);
+    }
+  }
+
+  /**
+   * Compute the Delaunay triangulation of 3D points, with Qhull if possible. If
+   * it can't be loaded or fails, e.g. for less than four points or points in a
+   * plane, the slower triangulation of GeometryTools is used.
+   *
+   * @returns {Promise} Resolves with a list of tetrahedra, each a list of four
+   *                    point indices.
+   */
+  CATMAID.getDelaunayTetrahedra = function(points) {
+    return CATMAID.Qhull.delaunay(points)
+      .catch(function(error) {
+        console.warn("Using a slower Delaunay triangulation, because Qhull " +
+            "can't be used: " + error);
+        return GeometryTools.delaunayTriangulate(points);
+      });
+  };
+
+  /**
    * Test if the sphere defined by its center and radius is empty with respect to
    * the passed in points. Test checks squared distance between each point and the
    * sphere center, if it is equal/smaller radius, true is returned. False otherwise.
@@ -1205,15 +1335,19 @@
   /**
    * Calculate alpha complex.
    *
-   * @param {integer} minD Minimum simplex order for which to provide intervals
+   * @param {Array}   points     List of points
+   * @param {integer} minD       Minimum simplex order for which to provide intervals
+   * @param {Array}   tetrahedra Optional, the Delaunay triangulation of the
+   *                             points, e.g. from getDelaunayTetrahedra(). It
+   *                             is computed if not provided.
    */
-  CATMAID.alphaIntervalComplex = function(points, minD) {
+  CATMAID.alphaIntervalComplex = function(points, minD, tetrahedra) {
     var util = GeometryTools.simplicialComplex;
     var getCircumsphere = CATMAID.getCircumsphere;
     var sphereIsEmpty = CATMAID.sphereIsEmpty;
 
     // Get all Delaunay tetrahedrons
-    var r = GeometryTools.delaunayTriangulate(points);
+    var r = tetrahedra || GeometryTools.delaunayTriangulate(points);
 
     if (0 === r.length) {
       return {

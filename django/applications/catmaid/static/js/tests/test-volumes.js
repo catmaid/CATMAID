@@ -104,30 +104,42 @@ QUnit.test('Volumes: alpha shapes are closed', function(assert) {
       [41, 54, 90], [45, 18, 43], [84, 33, 25], [60, 11, 96], [56, 82, 58],
       [2, 73, 93], [62, 43, 67], [92, 72, 97]];
 
-  [false, true].forEach(function(filterTriangles) {
+  var done = assert.async();
+  CATMAID.Qhull.moduleURL = QHULL_TEST_URL;
+
+  Promise.all([false, true].map(function(filterTriangles) {
     var mode = filterTriangles ? "Triangle filter" : "Tetrahedra filter";
     var volume = new CATMAID.AlphaShapeVolume({alpha: 30, closeHoles: false});
     volume.filterTriangles = filterTriangles;
-    var faces = volume.createMesh(points);
-    assert.notOk(volume.meshCheck.closed, mode + ": the mesh isn't closed without repair");
-    assert.ok(volume.meshCheck.nNonManifoldEdges > 0,
-        mode + ": non-manifold edges are found");
+    return volume.createMesh(points)
+      .then(function(faces) {
+        assert.notOk(volume.meshCheck.closed, mode + ": the mesh isn't closed without repair");
+        assert.ok(volume.meshCheck.nNonManifoldEdges > 0,
+            mode + ": non-manifold edges are found");
 
-    volume.closeHoles = true;
-    faces = volume.filterMesh();
-    assert.ok(volume.meshCheck.closed, mode + ": the mesh is closed after repair");
-    assert.ok(CATMAID.checkTriangleMesh([points, faces]).closed,
-        mode + ": the returned faces are closed");
-    assert.ok(volume.meshCheck.repair, mode + ": the repair is reported");
-    assert.ok(signedVolume(points, faces) > 0, mode + ": faces point outwards");
-  });
-
-  // Without non-manifold edges, nothing is changed
-  var volume = new CATMAID.AlphaShapeVolume({alpha: 1000});
-  volume.filterTriangles = true;
-  volume.createMesh(points);
-  assert.ok(volume.meshCheck.closed, "A large alpha creates a closed mesh");
-  assert.notOk(volume.meshCheck.repair, "A closed mesh isn't repaired");
+        volume.closeHoles = true;
+        faces = volume.filterMesh();
+        assert.ok(volume.meshCheck.closed, mode + ": the mesh is closed after repair");
+        assert.ok(CATMAID.checkTriangleMesh([points, faces]).closed,
+            mode + ": the returned faces are closed");
+        assert.ok(volume.meshCheck.repair, mode + ": the repair is reported");
+        assert.ok(signedVolume(points, faces) > 0, mode + ": faces point outwards");
+      });
+  }))
+  .then(function() {
+    // Without non-manifold edges, nothing is changed
+    var volume = new CATMAID.AlphaShapeVolume({alpha: 1000});
+    volume.filterTriangles = true;
+    return volume.createMesh(points)
+      .then(function() {
+        assert.ok(volume.meshCheck.closed, "A large alpha creates a closed mesh");
+        assert.notOk(volume.meshCheck.repair, "A closed mesh isn't repaired");
+      });
+  })
+  .catch(function(error) {
+    assert.ok(false, "Alpha shapes can be created: " + error);
+  })
+  .then(done);
 });
 
 QUnit.test('Volumes: convex hull and alpha shape options', function(assert) {
@@ -175,10 +187,44 @@ QUnit.test('Volumes: circumspheres', function(assert) {
 });
 
 QUnit.test('Volumes: Delaunay triangulation', function(assert) {
-  getDelaunayTestPoints().forEach(function(test) {
+  var done = assert.async();
+  CATMAID.Qhull.moduleURL = QHULL_TEST_URL;
+  var testPoints = getDelaunayTestPoints();
+
+  testPoints.forEach(function(test) {
     checkTriangulation(assert, "GeometryTools, " + test[0], test[1],
         GeometryTools.delaunayTriangulate(test[1]));
   });
+
+  Promise.all(testPoints.map(function(test) {
+    return CATMAID.Qhull.delaunay(test[1])
+      .then(function(tetrahedra) {
+        checkTriangulation(assert, "Qhull, " + test[0], test[1], tetrahedra);
+      });
+  }))
+  .catch(function(error) {
+    assert.ok(false, "Qhull can be used: " + error);
+  })
+  .then(done);
+});
+
+QUnit.test('Volumes: Delaunay triangulation without Qhull', function(assert) {
+  var done = assert.async();
+  var sandbox = sinon.sandbox.create();
+  sandbox.stub(CATMAID.Qhull, 'delaunay').returns(Promise.reject(new Error("Not available")));
+  sandbox.stub(console, 'warn');
+  var points = getDelaunayTestPoints()[0][1];
+  CATMAID.getDelaunayTetrahedra(points)
+    .then(function(tetrahedra) {
+      checkTriangulation(assert, "Without Qhull", points, tetrahedra);
+    })
+    .catch(function(error) {
+      assert.ok(false, "GeometryTools is used without Qhull: " + error);
+    })
+    .then(function() {
+      sandbox.restore();
+      done();
+    });
 });
 
 QUnit.test('Volumes: orienting tetrahedra', function(assert) {
@@ -194,6 +240,9 @@ QUnit.test('Volumes: orienting tetrahedra', function(assert) {
   });
   checkTriangulation(assert, "Inconsistent orientations", points, tetrahedra);
 });
+
+// The Qhull module in the source tree, as served by Karma
+var QHULL_TEST_URL = '/base/django/applications/catmaid/static/libs/qhull-wasm/qhull.js';
 
 /**
  * A random point set and a grid, in which many points are cospherical and

@@ -131,8 +131,13 @@ Miscellaneous:
 - Admin: add project actions to clone a project with all its stack relations and
   with/without volumes.
 
-- Volume Manager: alpha shapes are created more than ten times faster, e.g. in 2
-  s instead of 30 s for 1500 points. Their tetrahedron radii are now exact
+- Volume Manager: alpha shapes are created much faster, e.g. in less than a
+  second instead of 30 s for 1500 points, and in a few seconds for 20000
+  points. Changing alpha takes a fraction of a second. The Delaunay
+  triangulation now uses Qhull, compiled to WebAssembly (`libs/qhull-wasm`). If
+  it can't be loaded, the previous triangulation is used, which is now also
+  more than ten times faster. The previous triangulation could contain a few
+  overlapping tetrahedra, Qhull's is exact. Tetrahedron radii are now exact
   enough, and flat tetrahedra aren't part of alpha shapes anymore.
 
 ### Bug fixes

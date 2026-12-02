@@ -19,7 +19,13 @@ module.exports = function(config) {
       // Execute potential setup code
       'django/static/js/tests/pretest.js',
       // Include front-end tests
-      'django/applications/catmaid/static/js/tests/*.js'
+      'django/applications/catmaid/static/js/tests/*.js',
+      // Serve the Qhull WebAssembly module, which tests load on demand
+      {
+        pattern: 'django/applications/catmaid/static/libs/qhull-wasm/qhull.*',
+        included: false,
+        served: true
+      }
     ],
     preprocessors: {},
     reporters: ['progress'],

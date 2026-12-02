@@ -868,7 +868,11 @@
               CATMAID.N5ImageBlockSource.wasmModule,
               this.rootURL,
             ]),
-          };}
+          };},
+          2, 8, 300000,
+          // Workers mostly wait for block requests, so they can handle
+          // several at the same time.
+          2
         );
       });
     }

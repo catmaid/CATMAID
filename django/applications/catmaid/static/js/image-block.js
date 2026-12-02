@@ -204,26 +204,27 @@
   ImageBlock.Cache.DEFAULT_CAPACITY = 256;
 
   // Blocks that are needed for the current view are loaded before blocks that
-  // are only prefetched.
+  // are only prefetched. Requests that nobody needs anymore have the lowest
+  // priority until they are aborted.
+  ImageBlock.Cache.PRIORITY_UNUSED = -1;
   ImageBlock.Cache.PRIORITY_PREFETCH = 0;
   ImageBlock.Cache.PRIORITY_VIEW = 1;
 
-  // Time in ms a running block request without readers is kept before it is
-  // aborted. Running requests are often almost done or needed again soon
-  // (e.g. when browsing quickly), aborting them right away would waste them.
-  ImageBlock.Cache.RUNNING_REQUEST_ABORT_DELAY = 500;
+  // Time in ms a block request without readers is kept before it is aborted.
+  // Such requests are often needed again soon (e.g. when browsing quickly) or
+  // are almost done. Aborting them right away would waste them, and idle
+  // workers can still use the time to fill the cache.
+  ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY = 500;
 
   /**
    * A source request for a single block, shared by all reads of the block. It
    * is aborted once all its abortable readers are aborted, unless it also has
-   * a reader that can't be aborted. Requests that haven't started yet (see
-   * `started`, set by the worker pool) are aborted right away, running
-   * requests only if no new reader was added after a short delay.
+   * a reader that can't be aborted. Until then, the request has the lowest
+   * priority and new readers can still use it.
    */
   class BlockRequest {
     constructor(priority, onAbort) {
       this.priority = priority;
-      this.started = false;
       this._controller = new AbortController();
       this.signal = this._controller.signal;
       this._onAbort = onAbort;
@@ -240,12 +241,9 @@
     }
 
     _scheduleAbort() {
-      if (this.started) {
-        this._abortTimeout = window.setTimeout(() => this._abort(),
-            ImageBlock.Cache.RUNNING_REQUEST_ABORT_DELAY);
-      } else {
-        this._abort();
-      }
+      this.priority = ImageBlock.Cache.PRIORITY_UNUSED;
+      this._abortTimeout = window.setTimeout(() => this._abort(),
+          ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY);
     }
 
     /**

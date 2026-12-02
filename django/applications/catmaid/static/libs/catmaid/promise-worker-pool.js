@@ -2,15 +2,25 @@
 
 'use strict';
 
+/**
+ * A pool of workers that are sent messages in order of priority.
+ *
+ * @param messagesPerWorker The number of messages a worker handles at the
+ *                          same time. Workers that mostly wait for network
+ *                          requests can handle more than one.
+ */
 CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
-  constructor(factory, minWorkers=2, maxWorkers=8, idleTime=300000) {
+  constructor(factory, minWorkers=2, maxWorkers=8, idleTime=300000, messagesPerWorker=1) {
     this._factory = factory;
     this._idle = new Set();
     this._busy = new Set();
+    // Initialized workers and the number of messages they currently handle.
+    this._load = new Map();
     this._messageQueue = [];
     this.minWorkers = minWorkers;
     this.maxWorkers = maxWorkers;
     this.idleTime = idleTime;
+    this.messagesPerWorker = messagesPerWorker;
     this._idleTimeout = null;
 
     Array(this.minWorkers).fill().map(() => this.spawn());
@@ -29,6 +39,7 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
       }
 
       this._idle.delete(worker);
+      this._load.delete(worker);
       worker.terminate();
     }
   }
@@ -36,13 +47,27 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
   spawn() {
     let {worker, init} = this._factory();
     this._busy.add(worker);
-    return init(worker).then(() => this.complete(worker));
+    return init(worker).then(() => {
+      this._load.set(worker, 0);
+      return this._fill(worker);
+    });
   }
 
   complete(worker) {
-    if (this._messageQueue.length) {
+    this._load.set(worker, this._load.get(worker) - 1);
+    return this._fill(worker);
+  }
+
+  /**
+   * Send queued messages to a worker while it has capacity, or mark it as
+   * idle if it has nothing to do.
+   */
+  _fill(worker) {
+    while (this._messageQueue.length && this._load.get(worker) < this.messagesPerWorker) {
       this.dispatch(worker);
-    } else {
+    }
+
+    if (this._load.get(worker) === 0) {
       this._idle.add(worker);
       this._busy.delete(worker);
       window.clearTimeout(this._idleTimeout);
@@ -50,6 +75,22 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
     }
 
     return worker;
+  }
+
+  /**
+   * Get an initialized worker that can handle another message, preferring
+   * idle workers.
+   */
+  _available() {
+    if (this._idle.size) {
+      return this._idle.values().next().value;
+    }
+    for (let worker of this._busy) {
+      let load = this._load.get(worker);
+      if (load !== undefined && load < this.messagesPerWorker) {
+        return worker;
+      }
+    }
   }
 
   /**
@@ -76,9 +117,9 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
         this._idle.delete(worker);
         this._busy.add(worker);
       }
+      this._load.set(worker, this._load.get(worker) + 1);
 
       if (entry.cleanup) entry.cleanup();
-      entry.options.started = true;
       worker.postMessage(entry.message, {signal: entry.options.signal})
         .then(result => entry.resolve(result))
         .catch(error => entry.reject(error))
@@ -93,8 +134,7 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
    * changed while the message is queued. If `options.signal` is aborted, a
    * queued message is removed from the queue and its promise is rejected. If
    * the message is already running and its worker is abortable, the worker is
-   * asked to cancel it. Once a message is sent to a worker, `options.started`
-   * is set to true.
+   * asked to cancel it.
    */
   postMessage(message, options = {}) {
     let signal = options.signal;
@@ -119,8 +159,9 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
 
       this._messageQueue.push(entry);
 
-      if (this._idle.size) {
-        this.dispatch(this._idle.values().next().value);
+      let worker = this._available();
+      if (worker) {
+        this.dispatch(worker);
       } else if (this.size() < this.maxWorkers) {
         // The new worker takes the next message once it is initialized.
         this.spawn();
@@ -142,6 +183,7 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
     }
     this._idle.clear();
     this._busy.clear();
+    this._load.clear();
     this._messageQueue = [];
   }
 };

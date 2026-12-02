@@ -739,8 +739,8 @@
       let n1 = BigInt(1);
       let max = attrs.get_dimensions().map((d, i) => {
         let b = BigInt(bs[i]);
-        // - 1 because this is inclusive.
-        return (d + n1) / b + (d % b != n0  ? n1 : n0) - n1;
+        // The number of blocks is ceil(d / b), - 1 because this is inclusive.
+        return d / b + (d % b != n0  ? n1 : n0) - n1;
       });
       // FIXME: check conversion is valid
       let maxNum = new Array(max.length);
@@ -1153,8 +1153,8 @@
       let n1 = BigInt(1);
       let max = attrs.get_dimensions(zoomLevel).map((d, i) => {
         let b = BigInt(bs[i]);
-        // - 1 because this is inclusive.
-        return (d + n1) / b + (d % b != n0  ? n1 : n0) - n1;
+        // The number of blocks is ceil(d / b), - 1 because this is inclusive.
+        return d / b + (d % b != n0  ? n1 : n0) - n1;
       });
       // FIXME: check conversion is valid
       let maxNum = new Array(max.length);

@@ -159,6 +159,16 @@
     }
 
     /**
+     * Abort all block requests that have no readers anymore right away rather
+     * than after `UNUSED_REQUEST_ABORT_DELAY`, e.g. when a layer is closed.
+     */
+    abortUnused() {
+      for (let request of Array.from(this._requests.values())) {
+        request.abortIfUnused();
+      }
+    }
+
+    /**
      * Whether a block is cached.
      */
     has(zoomLevel, x, y, z) {
@@ -244,6 +254,13 @@
       this.priority = ImageBlock.Cache.PRIORITY_UNUSED;
       this._abortTimeout = window.setTimeout(() => this._abort(),
           ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY);
+    }
+
+    abortIfUnused() {
+      if (this._abortTimeout !== null) {
+        window.clearTimeout(this._abortTimeout);
+        this._abort();
+      }
     }
 
     /**

@@ -75,6 +75,8 @@
       // The constructor unregisters before the cache is initialized if the
       // source doesn't provide image blocks.
       if (this._blockCache) {
+        // Nothing will need the reads of this layer again soon.
+        this._blockCache.abortUnused();
         this._blockCache.queue.get('prefetch' + this.stackViewer.getId()).length = 0;
         this._blockCache.off(
             CATMAID.ImageBlock.Cache.EVENT_BLOCK_CHANGED,

@@ -1655,6 +1655,7 @@ var NUM_EXPAND = 5
 var EPSILON     = 1.1102230246251565e-16
 var ERRBOUND3   = (3.0 + 16.0 * EPSILON) * EPSILON
 var ERRBOUND4   = (7.0 + 56.0 * EPSILON) * EPSILON
+var ERRBOUND5   = 32.0 * EPSILON
 
 function cofactor(m, c) {
   var result = new Array(m.length-1)
@@ -1735,6 +1736,7 @@ return d[d.length-1];};return ", funcName].join("")
 
 var orientation3Exact = orientation(3)
 var orientation4Exact = orientation(4)
+var orientation5Exact = orientation(5)
 
 var CACHED = [
   function orientation0() { return 0 },
@@ -1795,6 +1797,39 @@ var CACHED = [
       return det
     }
     return orientation4Exact(a,b,c,d)
+  },
+  // Added for CATMAID (not part of robust-orientation): a floating point
+  // filter for the 4D orientation tests of the 3D Delaunay triangulation,
+  // which otherwise always uses exact arithmetic. The determinant of the
+  // differences to e is computed from 2x2 minors. If it is larger than its
+  // error bound, its sign is correct, otherwise the exact test is used.
+  function orientation5(a,b,c,d,e) {
+    var ax = a[0] - e[0], ay = a[1] - e[1], az = a[2] - e[2], aw = a[3] - e[3]
+    var bx = b[0] - e[0], by = b[1] - e[1], bz = b[2] - e[2], bw = b[3] - e[3]
+    var cx = c[0] - e[0], cy = c[1] - e[1], cz = c[2] - e[2], cw = c[3] - e[3]
+    var dx = d[0] - e[0], dy = d[1] - e[1], dz = d[2] - e[2], dw = d[3] - e[3]
+    // 2x2 minors of the first two and the last two rows
+    var p0 = ax * by, q0 = bx * ay, abxy = p0 - q0, abxyP = Math.abs(p0) + Math.abs(q0)
+    var p1 = ax * bz, q1 = bx * az, abxz = p1 - q1, abxzP = Math.abs(p1) + Math.abs(q1)
+    var p2 = ax * bw, q2 = bx * aw, abxw = p2 - q2, abxwP = Math.abs(p2) + Math.abs(q2)
+    var p3 = ay * bz, q3 = by * az, abyz = p3 - q3, abyzP = Math.abs(p3) + Math.abs(q3)
+    var p4 = ay * bw, q4 = by * aw, abyw = p4 - q4, abywP = Math.abs(p4) + Math.abs(q4)
+    var p5 = az * bw, q5 = bz * aw, abzw = p5 - q5, abzwP = Math.abs(p5) + Math.abs(q5)
+    var r0 = cx * dy, s0 = dx * cy, cdxy = r0 - s0, cdxyP = Math.abs(r0) + Math.abs(s0)
+    var r1 = cx * dz, s1 = dx * cz, cdxz = r1 - s1, cdxzP = Math.abs(r1) + Math.abs(s1)
+    var r2 = cx * dw, s2 = dx * cw, cdxw = r2 - s2, cdxwP = Math.abs(r2) + Math.abs(s2)
+    var r3 = cy * dz, s3 = dy * cz, cdyz = r3 - s3, cdyzP = Math.abs(r3) + Math.abs(s3)
+    var r4 = cy * dw, s4 = dy * cw, cdyw = r4 - s4, cdywP = Math.abs(r4) + Math.abs(s4)
+    var r5 = cz * dw, s5 = dz * cw, cdzw = r5 - s5, cdzwP = Math.abs(r5) + Math.abs(s5)
+    var det = abxy * cdzw - abxz * cdyw + abxw * cdyz
+            + abyz * cdxw - abyw * cdxz + abzw * cdxy
+    var permanent = abxyP * cdzwP + abxzP * cdywP + abxwP * cdyzP
+                  + abyzP * cdxwP + abywP * cdxzP + abzwP * cdxyP
+    var tol = ERRBOUND5 * permanent
+    if ((det > tol) || (-det > tol)) {
+      return 1 * det
+    }
+    return orientation5Exact(a,b,c,d,e)
   }
 ]
 

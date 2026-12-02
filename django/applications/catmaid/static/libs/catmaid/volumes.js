@@ -986,14 +986,73 @@
   }
 
   /**
+   * Get the center and radius of the smallest circumsphere of a triangle or
+   * tetrahedron in 3D. Coordinates relative to the first point keep rounding
+   * errors small. Flat simplices have an infinite radius. Other simplices are
+   * handled by GeometryTools.
+   *
+   * @returns {Object} Center (a list of coordinates) and radius
+   */
+  CATMAID.getCircumsphere = function(points) {
+    var a = points[0];
+    if (points.length === 4 && a.length === 3) {
+      var b = points[1], c = points[2], d = points[3];
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      var wx = d[0] - a[0], wy = d[1] - a[1], wz = d[2] - a[2];
+      // Cross products v x w, w x u and u x v
+      var vwx = vy * wz - vz * wy, vwy = vz * wx - vx * wz, vwz = vx * wy - vy * wx;
+      var wux = wy * uz - wz * uy, wuy = wz * ux - wx * uz, wuz = wx * uy - wy * ux;
+      var uvx = uy * vz - uz * vy, uvy = uz * vx - ux * vz, uvz = ux * vy - uy * vx;
+      var det = 2 * (ux * vwx + uy * vwy + uz * vwz);
+      if (det === 0) {
+        return { center: [NaN, NaN, NaN], radius: Number.POSITIVE_INFINITY };
+      }
+      var uu = ux * ux + uy * uy + uz * uz;
+      var vv = vx * vx + vy * vy + vz * vz;
+      var ww = wx * wx + wy * wy + wz * wz;
+      var ox = (uu * vwx + vv * wux + ww * uvx) / det;
+      var oy = (uu * vwy + vv * wuy + ww * uvy) / det;
+      var oz = (uu * vwz + vv * wuz + ww * uvz) / det;
+      return {
+        center: [a[0] + ox, a[1] + oy, a[2] + oz],
+        radius: Math.sqrt(ox * ox + oy * oy + oz * oz),
+      };
+    } else if (points.length === 3 && a.length === 3) {
+      var b = points[1], c = points[2];
+      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      // Normal n = u x v
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var nn = nx * nx + ny * ny + nz * nz;
+      if (nn === 0) {
+        return { center: [NaN, NaN, NaN], radius: Number.POSITIVE_INFINITY };
+      }
+      var uu = ux * ux + uy * uy + uz * uz;
+      var vv = vx * vx + vy * vy + vz * vz;
+      // o = (|u|^2 (v x n) + |v|^2 (n x u)) / (2 |n|^2)
+      var ox = (uu * (vy * nz - vz * ny) + vv * (ny * uz - nz * uy)) / (2 * nn);
+      var oy = (uu * (vz * nx - vx * nz) + vv * (nz * ux - nx * uz)) / (2 * nn);
+      var oz = (uu * (vx * ny - vy * nx) + vv * (nx * uy - ny * ux)) / (2 * nn);
+      return {
+        center: [a[0] + ox, a[1] + oy, a[2] + oz],
+        radius: Math.sqrt(ox * ox + oy * oy + oz * oz),
+      };
+    }
+    return {
+      center: GeometryTools.circumcenter(points),
+      radius: GeometryTools.circumradius(points),
+    };
+  };
+
+  /**
    * Calculate alpha complex.
    *
    * @param {integer} minD Minimum simplex order for which to provide intervals
    */
   CATMAID.alphaIntervalComplex = function(points, minD) {
     var util = GeometryTools.simplicialComplex;
-    var circumradius = GeometryTools.circumradius;
-    var circumcenter = GeometryTools.circumcenter;
+    var getCircumsphere = CATMAID.getCircumsphere;
     var sphereIsEmpty = CATMAID.sphereIsEmpty;
 
     // Get all Delaunay tetrahedrons
@@ -1051,7 +1110,7 @@
         tmpDSimplex[i] = points[cell[i]];
       }
       // Radius of smallest circumsphere
-      var sigmaI = circumradius(tmpDSimplex);
+      var sigmaI = getCircumsphere(tmpDSimplex).radius;
       // Boundary intervals are set to undefined by default, because by definition
       // all d-simplices are inside the complex, hence the interior is set to the
       // radius of the current simplex' circumsphere radius.
@@ -1100,9 +1159,10 @@
         for(var i=0; i<cell.length; ++i) {
           tmpKSimplex[i] = points[cell[i]];
         }
-        // Radius of smallest circumsphere
-        var sigmaI = circumradius(tmpKSimplex);
-        var centerI = circumcenter(tmpKSimplex);
+        // Radius and center of smallest circumsphere
+        var sphereI = getCircumsphere(tmpKSimplex);
+        var sigmaI = sphereI.radius;
+        var centerI = sphereI.center;
 
         var a,b;
         // Find k+1-simplices and their indices

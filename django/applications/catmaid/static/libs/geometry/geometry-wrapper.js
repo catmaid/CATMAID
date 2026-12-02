@@ -8,6 +8,11 @@
 * $ browserify geometry-wrapper.js -o geometry.js
 *
 * The resulting geometry.js file is committed to CATMAID's git repository.
+*
+* Note: geometry.js has been changed by hand after it was created. The
+* robust-orientation module in it has an additional function orientation5,
+* a floating point filter for 5-point orientation tests, which makes 3D Delaunay
+* triangulations more than ten times faster. Add it again after rebuilding.
 */
 window.GeometryTools = {
   // See: https://github.com/mikolalysenko/convex-hull

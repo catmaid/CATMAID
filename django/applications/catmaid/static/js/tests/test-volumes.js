@@ -127,9 +127,87 @@ QUnit.test('Volumes: alpha shapes are closed', function(assert) {
   assert.notOk(volume.meshCheck.repair, "A closed mesh isn't repaired");
 });
 
+QUnit.test('Volumes: circumspheres', function(assert) {
+  var sphere = CATMAID.getCircumsphere([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]);
+  assert.ok(Math.abs(sphere.radius - Math.sqrt(3)) < 1e-12, "Tetrahedron radius is correct");
+  assert.ok(sphere.center.every(function(c) { return Math.abs(c) < 1e-12; }),
+      "Tetrahedron center is correct");
+
+  // Far from the origin, like CATMAID coordinates
+  sphere = CATMAID.getCircumsphere([[500001, 300001, 100001], [500001, 299999, 99999],
+      [499999, 300001, 99999], [499999, 299999, 100001]]);
+  assert.ok(Math.abs(sphere.radius - Math.sqrt(3)) < 1e-9,
+      "Tetrahedron radius is correct far from the origin");
+
+  sphere = CATMAID.getCircumsphere([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]);
+  assert.strictEqual(sphere.radius, Number.POSITIVE_INFINITY,
+      "A flat tetrahedron has an infinite radius");
+
+  sphere = CATMAID.getCircumsphere([[0, 0, 5], [2, 0, 5], [0, 2, 5]]);
+  assert.ok(Math.abs(sphere.radius - Math.sqrt(2)) < 1e-12, "Triangle radius is correct");
+  assert.deepEqual(sphere.center, [1, 1, 5], "Triangle center is correct");
+
+  sphere = CATMAID.getCircumsphere([[0, 0, 0], [1, 1, 1], [2, 2, 2]]);
+  assert.strictEqual(sphere.radius, Number.POSITIVE_INFINITY,
+      "A flat triangle has an infinite radius");
+});
+
+QUnit.test('Volumes: Delaunay triangulation', function(assert) {
+  // A random point set and a grid, in which many points are cospherical and
+  // coplanar, which needs exact orientation tests.
+  var seed = 1;
+  var random = function() {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  var randomPoints = [];
+  for (var i=0; i<60; ++i) {
+    randomPoints.push([random() * 1000, random() * 1000, random() * 1000]);
+  }
+  var gridPoints = [];
+  for (var x=0; x<4; ++x) {
+    for (var y=0; y<4; ++y) {
+      for (var z=0; z<3; ++z) {
+        gridPoints.push([50000 + x * 40, 20000 + y * 40, 10000 + z * 45]);
+      }
+    }
+  }
+
+  [['Random points', randomPoints], ['Grid points', gridPoints]].forEach(function(test) {
+    var name = test[0], points = test[1];
+    var tetrahedra = GeometryTools.delaunayTriangulate(points);
+    var inShape = tetrahedra.map(function() { return true; });
+    var hull = CATMAID.getTetrahedraBoundary(points, tetrahedra, inShape);
+    assert.ok(CATMAID.checkTriangleMesh([points, hull]).closed,
+        name + ": the boundary of all tetrahedra is closed");
+
+    // No tetrahedron is inverted and together they fill the convex hull
+    // exactly once. With cospherical points, some tetrahedra can be flat.
+    var orientations = new Set(tetrahedra.map(function(t) {
+      return Math.sign(signedVolume(points, [[t[0], t[1], t[2]], [t[0], t[2], t[3]],
+          [t[0], t[3], t[1]], [t[1], t[3], t[2]]]));
+    }));
+    orientations.delete(0);
+    assert.strictEqual(orientations.size, 1,
+        name + ": all tetrahedra that aren't flat have the same orientation");
+    var tetrahedraVolume = tetrahedra.reduce(function(sum, t) {
+      return sum + Math.abs(signedVolume(points, [[t[0], t[1], t[2]], [t[0], t[2], t[3]],
+          [t[0], t[3], t[1]], [t[1], t[3], t[2]]]));
+    }, 0);
+    var hullVolume = signedVolume(points, hull);
+    assert.ok(Math.abs(tetrahedraVolume - hullVolume) < 1e-6 * hullVolume,
+        name + ": the tetrahedra fill the convex hull");
+  });
+});
+
 function signedVolume(points, faces) {
+  // Relative to a point of the mesh to keep rounding errors small
+  var o = points[faces[0][0]];
+  var relative = function(p) {
+    return [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+  };
   return faces.reduce(function(sum, f) {
-    var a = points[f[0]], b = points[f[1]], c = points[f[2]];
+    var a = relative(points[f[0]]), b = relative(points[f[1]]), c = relative(points[f[2]]);
     return sum + (a[0] * (b[1] * c[2] - b[2] * c[1]) -
         a[1] * (b[0] * c[2] - b[2] * c[0]) +
         a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;

@@ -131,6 +131,10 @@ Miscellaneous:
 - Admin: add project actions to clone a project with all its stack relations and
   with/without volumes.
 
+- Volume Manager: alpha shapes are created more than ten times faster, e.g. in 2
+  s instead of 30 s for 1500 points. Their tetrahedron radii are now exact
+  enough, and flat tetrahedra aren't part of alpha shapes anymore.
+
 ### Bug fixes
 
 - Graph widget: synapses between two split neurons are now assigned to the

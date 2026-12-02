@@ -127,6 +127,25 @@ QUnit.test('Volumes: alpha shapes are closed', function(assert) {
   assert.notOk(volume.meshCheck.repair, "A closed mesh isn't repaired");
 });
 
+QUnit.test('Volumes: convex hull and alpha shape options', function(assert) {
+  [CATMAID.ConvexHullVolume, CATMAID.AlphaShapeVolume].forEach(function(Volume) {
+    assert.strictEqual(new Volume({}).respectRadius, true,
+        "Node radii are respected by default");
+    assert.strictEqual(new Volume({respectRadius: false}).respectRadius, false,
+        "Node radii can be ignored");
+  });
+
+  var sandbox = sinon.sandbox.create();
+  var createTriangleMeshes = sandbox.stub(CATMAID.ConvexHullVolume, 'createTriangleMeshes');
+  var createMesh = function() {};
+  CATMAID.ConvexHullVolume.showCompartments({}, {}, false, '#FFFFFF', 0.5, createMesh);
+  assert.strictEqual(createTriangleMeshes.firstCall.args[2], false,
+      "showCompartments() passes on respectRadius");
+  assert.strictEqual(createTriangleMeshes.firstCall.args[3], createMesh,
+      "showCompartments() passes on createMesh");
+  sandbox.restore();
+});
+
 QUnit.test('Volumes: circumspheres', function(assert) {
   var sphere = CATMAID.getCircumsphere([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]);
   assert.ok(Math.abs(sphere.radius - Math.sqrt(3)) < 1e-12, "Tetrahedron radius is correct");

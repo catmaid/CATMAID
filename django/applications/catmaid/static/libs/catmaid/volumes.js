@@ -247,7 +247,7 @@
     this.set("preview", CATMAID.tools.getDefined(options.preview, true));
     this.set("previewColor", CATMAID.tools.getDefined(options.previewColor, '#FFFFFF'));
     this.set("previewOpacity", CATMAID.tools.getDefined(options.previewOpacity, 0.7));
-    this.set("respectRadius", options.respectRadius || true);
+    this.set("respectRadius", CATMAID.tools.getDefined(options.respectRadius, true));
     // Indicates if the mesh representation needs to be recomputed
     this.meshNeedsSync = true;
   };
@@ -456,7 +456,7 @@
   CATMAID.ConvexHullVolume.showCompartments = function(skeletons, compartments,
       respectRadius, color, opacity, createMesh, onSuccess) {
     CATMAID.ConvexHullVolume.createTriangleMeshes(skeletons, compartments,
-        createMesh, respectRadius,
+        respectRadius, createMesh,
         function(meshes) {
           var meshManager = CATMAID.ConvexHullVolume.showMeshesIn3DViewer(
               meshes, color, opacity);

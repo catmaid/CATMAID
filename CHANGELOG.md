@@ -156,6 +156,11 @@ Miscellaneous:
   point outwards; before, they pointed inwards. After a convex hull or alpha
   shape mesh is created, a check warns if it isn't watertight (#2336).
 
+- Volumes: convex hull and alpha shape volumes respect a `respectRadius: false`
+  option, e.g. in volumes imported from a file. Before, node radii were always
+  used. `CATMAID.ConvexHullVolume.showCompartments()` passed on its arguments in
+  the wrong order and failed.
+
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

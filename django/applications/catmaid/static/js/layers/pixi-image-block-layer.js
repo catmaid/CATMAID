@@ -355,15 +355,19 @@
         // Attempt to get entire data for view at the same time and populate
         // cache with it. This is usually much faster with sharded data. For
         // non-sharded data, it is faster to skip this step at the moment.
-        let prepare = this.tileSource.prefersCombinedRequests() ?
-            this._populateCache(tileInfo.zoom, toLoad.map(x => x[1])) :
-            Promise.resolve([]);
         let previousViewRequests = this._viewRequests;
         let viewRequests = this._viewRequests = new AbortController();
         let readOptions = {
           priority: CATMAID.ImageBlock.Cache.PRIORITY_VIEW,
           signal: viewRequests.signal,
         };
+        let prepare = Promise.resolve();
+        if (this.tileSource.prefersCombinedRequests()) {
+          prepare = this._populateCache(tileInfo.zoom, toLoad.map(x => x[1]), readOptions)
+              .catch(ignoreAbortError);
+          // All blocks of this view are requested now.
+          if (previousViewRequests) previousViewRequests.abort();
+        }
         prepare.then(() => {
               let loaded = Promise.all(toLoad.map(([[i, j], coord]) => this
                   ._readBlock(...coord.slice(0, 4), readOptions)
@@ -411,8 +415,10 @@
       }
     }
 
-    _populateCache(zoomLevel, locations) {
-      return this._blockCache.readBlocks(zoomLevel, locations);
+    _populateCache(zoomLevel, locations, options = undefined) {
+      let blockCoords = locations.map(([s, ...c]) =>
+          [s, ...CATMAID.tools.permute(c.slice(0, 3), this.recipDimPerm)]);
+      return this._blockCache.readBlocks(zoomLevel, blockCoords, options);
     }
 
     _readBlock(zoomLevel, x, y, z, options = undefined) {

@@ -27,11 +27,11 @@
     constructor(source, capacity = ImageBlock.Cache.DEFAULT_CAPACITY) {
       this.source = source;
       this._cache = new CATMAID.LRUCache(capacity);
-      this._deduper = new CATMAID.CoalescingPromiseDeduplicator();
       this._stateIDs = new Map();
       this._dirty = new Set();
 
-      // Running single block requests, by block key.
+      // Running block requests (`BlockRequest`), by block key. A combined
+      // request for multiple blocks is listed under each of its blocks.
       this._requests = new Map();
 
       this._cache.on(CATMAID.LRUCache.EVENT_EVICTED, this._onBlockEviction, this);
@@ -40,11 +40,12 @@
       // Queued coordinates are [zoomLevel, x, y, z, options], see readBlock().
       this.queue = new CATMAID.MultiQueueDispatcher(
         this.source.prefersCombinedRequests() ?
-            // Assume same zoom level
-            coords => this.readBlocks(coords[0][0], coords) :
+            // Assume same zoom level and options, all coordinates of a queue
+            // share them.
+            coords => this.readBlocks(coords[0][0], coords, coords[0][4]).catch(ignoreAbortError) :
             coord => this.readBlock(...coord).catch(ignoreAbortError),
         4,
-        () => this._deduper.pending() + this._requests.size,
+        () => this._requests.size,
         this.source.prefersCombinedRequests(),
         // Filter function that will only allow set requests of same zoom level
         // as last coord in queue.
@@ -52,46 +53,70 @@
       );
     }
 
-    readBlocks(zoomLevel, blockCoords) {
+    /**
+     * Read multiple blocks of one zoom level with a single source request,
+     * e.g. to populate the cache. Cached blocks are skipped and blocks that
+     * are already requested use their running request.
+     *
+     * @param {Object} options (optional) The `priority` and `signal` of the
+     *                         reads, see `readBlock()`. The source request is
+     *                         only canceled once no read of any of its blocks
+     *                         is left.
+     * @returns {Promise} Resolves once all blocks are loaded. Rejects with an
+     *                    `AbortError` if aborted.
+     */
+    readBlocks(zoomLevel, blockCoords, {priority = ImageBlock.Cache.PRIORITY_VIEW, signal} = {}) {
       if (!CATMAID.tools.isFn(this.source.readBlocks)) {
-        return Promise.resolve([]);
+        return Promise.resolve();
       }
 
-      // Drop all block coords that are available from the cache already
-      const blockKeys = new Map();
-      const uncachedBlocks = blockCoords.map(coord => {
-        const blockKey = [coord[0], coord[1], coord[2], coord[3]].join('/');
-        blockKeys.set(blockKey, coord);
-        return blockKey;
-      }).filter(blockKey => {
-        return !this._cache.has(blockKey);
-      });
+      if (signal && signal.aborted) {
+        return Promise.reject(CATMAID.PromiseWorker.abortReason(signal));
+      }
 
-      // Drop all block coords that are currently requested
-      let blockPromise = this._deduper.dedup_many(
-        uncachedBlocks,
-        (keysToRequest) => {
-          const coordsToRequest = keysToRequest.map(k => blockKeys.get(k));
-          return this.source.readBlocks(zoomLevel, coordsToRequest);
-        },
-        (blockData, key) => {
-          let [z, c1, c2, c3] = key.split('/');
-          return blockData.find(b => z == zoomLevel && b.gridPosition[0] == c1
-              && b.gridPosition[1] == c2 && b.gridPosition[2] == c3);
-        });
+      // Uncached blocks that aren't requested yet, by block key.
+      let toRequest = new Map();
+      let readers = [];
+      for (let coord of blockCoords) {
+        let blockKey = [coord[0], coord[1], coord[2], coord[3]].join('/');
+        if (this._cache.has(blockKey)) continue;
+        let request = this._requests.get(blockKey);
+        if (request) {
+          request.priority = Math.max(request.priority, priority);
+          readers.push(request.addReader(blockKey, signal));
+        } else {
+          toRequest.set(blockKey, coord);
+        }
+      }
 
-      return blockPromise
-        .then(block_data => {
-          for (let block_entry of block_data) {
-            if (!block_entry) continue;
-            let {block, etag, gridPosition} = block_entry;
-            if (!block || !etag || !gridPosition) continue;
-            let blockKey = [zoomLevel, ...gridPosition].join('/');
-            this._stateIDs.set(blockKey, etag);
-            this._cache.set(blockKey, block);
-          }
-          return block_data;
-        });
+      if (toRequest.size > 0) {
+        let request = new BlockRequest(priority, () => this._removeRequest(request));
+        // The request is passed on as options, so that sources can use its
+        // current priority and its signal.
+        let promise = this.source.readBlocks(zoomLevel, Array.from(toRequest.values()), request)
+          .then(blockData => {
+            let blocks = new Map();
+            for (let blockEntry of blockData) {
+              if (!blockEntry) continue;
+              let {block, etag, gridPosition} = blockEntry;
+              if (!block || !etag || !gridPosition) continue;
+              let blockKey = [zoomLevel, ...gridPosition].join('/');
+              this._stateIDs.set(blockKey, etag);
+              this._cache.set(blockKey, block);
+              blocks.set(blockKey, block);
+            }
+            return blocks;
+          })
+          .finally(() => this._settleRequest(request));
+
+        for (let blockKey of toRequest.keys()) {
+          request.blocks.set(blockKey, promise.then(blocks => blocks.get(blockKey)));
+          this._requests.set(blockKey, request);
+          readers.push(request.addReader(blockKey, signal));
+        }
+      }
+
+      return Promise.all(readers);
     }
 
     /**
@@ -119,26 +144,17 @@
         return Promise.reject(CATMAID.PromiseWorker.abortReason(signal));
       }
 
-      // Blocks can also be part of a running combined request.
-      let combinedRequest = this._deduper.get(blockKey);
-      if (combinedRequest) {
-        return combinedRequest.then(blockEntry => blockEntry ? blockEntry.block : undefined);
-      }
-
+      // The block can also be part of a running combined request.
       let request = this._requests.get(blockKey);
       if (request) {
         request.priority = Math.max(request.priority, priority);
       } else {
-        request = new BlockRequest(priority, () => {
-          // Aborted requests can't be shared anymore.
-          if (this._requests.get(blockKey) === request) {
-            this._requests.delete(blockKey);
-          }
-        });
+        // Aborted requests can't be shared anymore.
+        request = new BlockRequest(priority, () => this._removeRequest(request));
         this._requests.set(blockKey, request);
         // The request is passed on as options, so that sources can use its
         // current priority and its signal.
-        request.promise = this.source.readBlock(zoomLevel, x, y, z, request)
+        request.blocks.set(blockKey, this.source.readBlock(zoomLevel, x, y, z, request)
             .then(block_data => {
               if (!block_data) return undefined;
               const {block, etag} = block_data;
@@ -146,16 +162,24 @@
               this._cache.set(blockKey, block);
               return block;
             })
-            .finally(() => {
-              request.settle();
-              if (this._requests.get(blockKey) === request) {
-                this._requests.delete(blockKey);
-              }
-              this.queue.dispatch();
-            });
+            .finally(() => this._settleRequest(request)));
       }
 
-      return request.addReader(signal);
+      return request.addReader(blockKey, signal);
+    }
+
+    _removeRequest(request) {
+      for (let blockKey of request.blocks.keys()) {
+        if (this._requests.get(blockKey) === request) {
+          this._requests.delete(blockKey);
+        }
+      }
+    }
+
+    _settleRequest(request) {
+      request.settle();
+      this._removeRequest(request);
+      this.queue.dispatch();
     }
 
     /**
@@ -163,7 +187,7 @@
      * than after `UNUSED_REQUEST_ABORT_DELAY`, e.g. when a layer is closed.
      */
     abortUnused() {
-      for (let request of Array.from(this._requests.values())) {
+      for (let request of new Set(this._requests.values())) {
         request.abortIfUnused();
       }
     }
@@ -180,7 +204,7 @@
      */
     isLoading(zoomLevel, x, y, z) {
       let blockKey = [zoomLevel, x, y, z].join('/');
-      return this._requests.has(blockKey) || !!this._deduper.get(blockKey);
+      return this._requests.has(blockKey);
     }
 
     setBlock(zoomLevel, x, y, z, block) {
@@ -227,10 +251,10 @@
   ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY = 500;
 
   /**
-   * A source request for a single block, shared by all reads of the block. It
-   * is aborted once all its abortable readers are aborted, unless it also has
-   * a reader that can't be aborted. Until then, the request has the lowest
-   * priority and new readers can still use it.
+   * A source request for one or more blocks, shared by all reads of these
+   * blocks. It is aborted once all its abortable readers are aborted, unless
+   * it also has a reader that can't be aborted. Until then, the request has
+   * the lowest priority and new readers can still use it.
    */
   class BlockRequest {
     constructor(priority, onAbort) {
@@ -241,7 +265,8 @@
       this._abortableReaders = 0;
       this._pinned = false;
       this._abortTimeout = null;
-      this.promise = null;
+      // Promises for the requested blocks, by block key.
+      this.blocks = new Map();
     }
 
     _abort() {
@@ -271,13 +296,14 @@
       this._abortTimeout = null;
     }
 
-    addReader(signal) {
+    addReader(blockKey, signal) {
       // A new reader keeps a request alive that is about to be aborted.
       this.settle();
 
+      let promise = this.blocks.get(blockKey);
       if (!signal) {
         this._pinned = true;
-        return this.promise;
+        return promise;
       }
 
       this._abortableReaders++;
@@ -290,7 +316,7 @@
           }
         };
         signal.addEventListener('abort', abort, {once: true});
-        this.promise
+        promise
           .then(resolve, reject)
           .finally(() => signal.removeEventListener('abort', abort));
       });

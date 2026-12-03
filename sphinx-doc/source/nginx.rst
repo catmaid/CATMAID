@@ -119,10 +119,25 @@ should be accessed by CATMAID instances served on other domains, this header is
 required.
 
 In order to support basic HTTP authentication and allow caching of preflight
-requests, consider the following more complete example, which can be added to
-any ``location`` block::
+requests, consider the following more complete example. Browsers only accept
+responses to requests with credentials (e.g. HTTP authentication or cookies) if
+``Access-Control-Allow-Origin`` names the requesting origin, ``*`` isn't
+allowed then. Therefore the example sends back the origin of the request, but
+only for known CATMAID instances. This mapping has to be defined in the
+``http`` block of the Nginx configuration::
 
-   # Require HTTP Bsic Auth, except for OPTIONS requests. This is needed
+   # Allowed origins for requests with credentials. Requests from other origins
+   # get no Access-Control-Allow-Origin header, which makes browsers reject them.
+   map $http_origin $cors_origin {
+           default "";
+           "https://catmaid.example.org" $http_origin;
+           # Regular expressions work too, e.g. for all subdomains:
+           # "~^https://[a-z0-9-]+\.example\.org$" $http_origin;
+   }
+
+The following can then be added to any ``location`` block::
+
+   # Require HTTP Basic Auth, except for OPTIONS requests. This is needed
    # for CORS preflight requests. If no HTTP basic auth is wanted, this block
    # can be skipped.
    limit_except OPTIONS {
@@ -130,8 +145,10 @@ any ``location`` block::
            auth_basic_user_file /path/to/logins;
    }
 
-   # Allow any origin (be more restrictive if wanted)
-   add_header 'Access-Control-Allow-Origin' '*' always;
+   # Allow the known origins from the map above
+   add_header 'Access-Control-Allow-Origin' $cors_origin always;
+   # Responses differ by origin, which caches need to know
+   add_header 'Vary' 'Origin' always;
    # Credentials can be cookies, authorization headers or TLS client certificates
    add_header 'Access-Control-Allow-Credentials' 'true' always;
    # What methods should be allowed when accessing the resource in response to a preflight request
@@ -144,7 +161,8 @@ any ``location`` block::
    # headers to not be visible).
    if ($request_method = 'OPTIONS' ) {
            # We need to re-add these headers, because the return statement in the if-block causes this to be a different context.
-           add_header 'Access-Control-Allow-Origin' '*' always;
+           add_header 'Access-Control-Allow-Origin' $cors_origin always;
+           add_header 'Vary' 'Origin' always;
            add_header 'Access-Control-Allow-Credentials' 'true' always;
            add_header 'Access-Control-Allow-Methods' 'GET, POST, PATCH, PUT, DELETE, OPTIONS' always;
            add_header 'Access-Control-Allow-Headers' 'DNT,X-CustomHeader,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,X-Authorization,Authorization' always;
@@ -274,7 +292,8 @@ Example configurations
 This shows a more complete example configuration that we have used in a similar
 form in production, including support for WebSockets (``/channels/`` endpoint).
 The CORS config above is made available as ``/etc/nginx/snippets/cors.conf`` and
-included in the CATMAID config::
+included in the CATMAID config (its ``map`` block has to be in the ``http``
+block, e.g. in a file in ``/etc/nginx/conf.d/``)::
 
   server {
     listen 443 ssl http2;

@@ -12,6 +12,13 @@
   anymore and can be uninstalled. The database `ENGINE` setting
   (`custom_postgresql_psycopg2`) doesn't need to be changed.
 
+- A database migration makes WebGL stack layers the default again for users
+  who never changed this setting: a setting copied from user profiles in 2015,
+  when WebGL layers weren't the default yet, had turned them off for most
+  users. Image block stacks (N5, Neuroglancer Precomputed) can only be shown
+  with WebGL layers. Users who switched WebGL layers off themselves keep their
+  setting.
+
 ### Features and enhancements
 
 Graph Widget 2:

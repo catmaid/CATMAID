@@ -198,13 +198,18 @@ let wasm_bindgen = (function(exports) {
             return ret;
         }
         /**
+         * Open the N5 container at the passed in URL. The optional fetch
+         * options are used for all requests of this reader, including the
+         * version check. For instance `{credentials: 'include'}` sends cookies
+         * and HTTP authentication to servers that need them.
          * @param {string} base_path
+         * @param {any | null} [request_init]
          * @returns {Promise<any>}
          */
-        static open(base_path) {
+        static open(base_path, request_init) {
             const ptr0 = passStringToWasm0(base_path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.n5httpfetch_open(ptr0, len0);
+            const ret = wasm.n5httpfetch_open(ptr0, len0, isLikeNone(request_init) ? 0 : addToExternrefTable0(request_init));
             return ret;
         }
         /**
@@ -253,8 +258,8 @@ let wasm_bindgen = (function(exports) {
         }
         /**
          * Get a copy of this reader whose requests use the passed in fetch
-         * options in addition to the defaults. This allows for instance to
-         * cancel block requests with an `AbortSignal` (`{signal}`) or to give
+         * options in addition to the reader's options. This allows for instance
+         * to cancel block requests with an `AbortSignal` (`{signal}`) or to give
          * the browser a priority hint (`{priority: 'low'}`). Request futures
          * don't reference the reader, so the copy can be freed right after use.
          * @param {any} request_init

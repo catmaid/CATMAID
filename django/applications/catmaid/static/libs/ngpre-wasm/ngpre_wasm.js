@@ -636,13 +636,18 @@ let wasm_bindgen;
             return ret;
         }
         /**
+         * Open the dataset at the passed in URL. The optional fetch options are
+         * used for all requests of this reader. For instance
+         * `{credentials: 'include'}` sends cookies and HTTP authentication to
+         * servers that need them.
          * @param {string} base_path
+         * @param {any | undefined} [request_init]
          * @returns {Promise<any>}
          */
-        static open(base_path) {
+        static open(base_path, request_init) {
             const ptr0 = passStringToWasm0(base_path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.ngprehttpfetch_open(ptr0, len0);
+            const ret = wasm.ngprehttpfetch_open(ptr0, len0, isLikeNone(request_init) ? 0 : addToExternrefTable0(request_init));
             return ret;
         }
         /**
@@ -657,8 +662,8 @@ let wasm_bindgen;
         }
         /**
          * Get a copy of this reader whose requests use the passed in fetch
-         * options in addition to the defaults. This allows for instance to
-         * cancel block requests with an `AbortSignal` (`{signal}`) or to give
+         * options in addition to the reader's options. This allows for instance
+         * to cancel block requests with an `AbortSignal` (`{signal}`) or to give
          * the browser a priority hint (`{priority: 'low'}`). Canceled block
          * requests return no blocks. The copy is used by the promises of its
          * requests, so free it only after they are settled.
@@ -1953,7 +1958,7 @@ let wasm_bindgen;
             const ret = false;
             return ret;
         };
-        imports.wbg.__wbindgen_closure_wrapper1225 = function(arg0, arg1, arg2) {
+        imports.wbg.__wbindgen_closure_wrapper1227 = function(arg0, arg1, arg2) {
             const ret = makeMutClosure(arg0, arg1, 218, __wbg_adapter_56);
             return ret;
         };

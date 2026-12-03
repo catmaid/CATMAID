@@ -84,7 +84,11 @@
         document.getElementById('id_stack-downsample_factors_3').value = downsamplingFactors;
       };
 
-      promiseN5wasm.then(n5wasm => n5wasm.N5HTTPFetch.open(containerRoot))
+      // Credentials (e.g. cookies or HTTP authentication) are only sent if the
+      // container can't be opened without them: browsers reject responses
+      // with "Access-Control-Allow-Origin: *" to requests with credentials.
+      promiseN5wasm.then(n5wasm => n5wasm.N5HTTPFetch.open(containerRoot)
+          .catch(() => n5wasm.N5HTTPFetch.open(containerRoot, {credentials: 'include'})))
         .then(populateDatasetAttributes)
         .then(() => {
           for (let [scaleLevel, attrs] of Object.entries(attributes)) {

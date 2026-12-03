@@ -29,12 +29,12 @@ onmessage = function(e) {
 
   let [messageId, message] = e.data;
 
-  if (message.length == 2) {
-    // Initialization
-    let [wasmModule, rootPath] = message;
+  if (message.length == 3) {
+    // Initialization, with the fetch options of the mirror (e.g. credentials).
+    let [wasmModule, rootPath, fetchOptions] = message;
     promiseReady = wasm_bindgen({module_or_path: wasmModule}).then(() => wasm_bindgen);
     promiseReader = promiseReady
-      .then(n5wasm => n5wasm.N5HTTPFetch.open(rootPath));
+      .then(n5wasm => n5wasm.N5HTTPFetch.open(rootPath, fetchOptions));
     promiseReader.then(() => postMessage([messageId, true]));
   } else {
     let [path, dataAttrsPtr, blockCoord, fetchPriority] = message;

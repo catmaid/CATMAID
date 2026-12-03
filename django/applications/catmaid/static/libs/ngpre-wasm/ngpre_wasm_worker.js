@@ -108,7 +108,7 @@ onmessage = function(e) {
   if (message.type === 'init') {
     promiseReady = wasm_bindgen({module_or_path: message.wasmModule}).then(() => wasm_bindgen);
     promiseReader = promiseReady
-      .then(ngprewasm => ngprewasm.NgPreHTTPFetch.open(message.rootURL));
+      .then(ngprewasm => ngprewasm.NgPreHTTPFetch.open(message.rootURL, message.fetchOptions));
     promiseReader.then(() => postMessage([messageId, true]));
     return;
   }

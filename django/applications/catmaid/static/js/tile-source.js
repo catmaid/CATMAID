@@ -600,6 +600,24 @@
   };
 
 
+  // Fetch options for mirrors that need authentication, e.g. with cookies or
+  // HTTP authentication. They aren't used by default, because browsers reject
+  // responses with "Access-Control-Allow-Origin: *" to requests with
+  // credentials, and many public data servers answer this way.
+  const CREDENTIALED_FETCH_OPTIONS = {credentials: 'include'};
+
+  /**
+   * Find out whether a URL can only be fetched with credentials. Resolves with
+   * `CREDENTIALED_FETCH_OPTIONS` if so, otherwise with empty options.
+   */
+  function detectFetchOptions(url) {
+    let fetchable = options => fetch(url, Object.assign({mode: 'cors'}, options))
+        .then(response => response.ok, () => false);
+    return fetchable({})
+      .then(ok => ok ? {} : fetchable(CREDENTIALED_FETCH_OPTIONS)
+        .then(okWithCredentials => okWithCredentials ? CREDENTIALED_FETCH_OPTIONS : {}));
+  }
+
   /**
    * Get the browser fetch priority hint for a block read.
    */
@@ -649,6 +667,8 @@
       this.datasetPathFormat = this.datasetURL.substring(this.rootURL.length + 1);
 
       this.datasetAttributes = [];
+      // Options for all requests of this mirror, see _findRoot().
+      this.fetchOptions = {};
       this.promiseReady = N5ImageBlockSource.loadN5()
           .then(n5wasm => this._findRoot(n5wasm).then(r => this.reader = r))
           .then(() => this.populateDatasetAttributes());
@@ -680,9 +700,18 @@
       return this.promiseN5wasm;
     }
 
-    /** Find the root of this N5 container by recursively walking up the path. */
+    /**
+     * Find the root of this N5 container by recursively walking up the path.
+     * Credentials are only used if the root can't be opened without them.
+     */
     _findRoot(n5wasm) {
-      return n5wasm.N5HTTPFetch.open(this.rootURL)
+      let open = options => n5wasm.N5HTTPFetch.open(this.rootURL, options)
+        .then(r => {
+          this.fetchOptions = options;
+          return r;
+        });
+      return open({})
+        .catch(() => open(CREDENTIALED_FETCH_OPTIONS))
         .then(r => {
           this.datasetPathFormat = this.datasetURL.substring(this.rootURL.length + 1);
           return r;
@@ -834,8 +863,8 @@
       };
 
       return this.promiseReady.then(() => Promise.all([
-          request(),
-          request({mode: 'cors', credentials: 'same-origin'})
+          request(this.fetchOptions),
+          request(Object.assign({mode: 'cors', credentials: 'same-origin'}, this.fetchOptions))
       ]).then(result => ({
           normal:     result[0][0],
           normalTime: result[0][1],
@@ -867,6 +896,7 @@
             init: (worker) => worker.postMessage([
               CATMAID.N5ImageBlockSource.wasmModule,
               this.rootURL,
+              this.fetchOptions,
             ]),
           };},
           2, 8, 300000,
@@ -1067,6 +1097,8 @@
       this.datasetAttributes = null;
       this.canaryCache = new Map();
       this._deduper = new CATMAID.CoalescingPromiseDeduplicator();
+      // Options for all requests of this mirror, see _findRoot().
+      this.fetchOptions = {};
       this.promiseReady = NeuroglancerPrecomputedImageBlockSource.loadNeuroglancerPrecomputed()
           .then(ngprewasm => this._findRoot(ngprewasm).then(r => this.reader = r))
           .then(() => this.populateDatasetAttributes());
@@ -1098,9 +1130,18 @@
       return this.promiseNeuroglancerPrecomputedwasm;
     }
 
-    /** Find the root of this NeuroglancerPrecomputed container by recursively walking up the path. */
+    /**
+     * Find the root of this NeuroglancerPrecomputed container by recursively
+     * walking up the path. Credentials are only used if the dataset info can't
+     * be fetched without them. This is checked here, because ngpre-wasm only
+     * fetches data after opening a reader and doesn't recover from failures.
+     */
     _findRoot(ngeprewasm) {
-      return ngeprewasm.NgPreHTTPFetch.open(this.rootURL)
+      return detectFetchOptions(this.getCanaryUrl())
+        .then(options => {
+          this.fetchOptions = options;
+          return ngeprewasm.NgPreHTTPFetch.open(this.rootURL, options);
+        })
         .then(r => {
           this.datasetPathFormat = this.datasetURL.substring(this.rootURL.length + 1);
           return r;
@@ -1334,8 +1375,8 @@
           };
 
           return this.promiseReady.then(() => Promise.all([
-              request(),
-              request({mode: 'cors', credentials: 'same-origin'})
+              request(this.fetchOptions),
+              request(Object.assign({mode: 'cors', credentials: 'same-origin'}, this.fetchOptions))
           ]).then(result => {
             const resultObj = {
               normal:     result[0][0],
@@ -1383,6 +1424,7 @@
               type: 'init',
               wasmModule: CATMAID.NeuroglancerPrecomputedImageBlockSource.wasmModule,
               rootURL: this.rootURL,
+              fetchOptions: this.fetchOptions,
             }),
           };}
         );

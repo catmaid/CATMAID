@@ -140,6 +140,10 @@ Miscellaneous:
   overlapping tetrahedra, Qhull's is exact. Tetrahedron radii are now exact
   enough, and flat tetrahedra aren't part of alpha shapes anymore.
 
+- Image block layers: N5 and Neuroglancer Precomputed mirrors on other servers
+  that need authentication (e.g. cookies or HTTP authentication) now work.
+  Credentials are only sent if a mirror can't be accessed without them.
+
 ### Bug fixes
 
 - Graph widget: synapses between two split neurons are now assigned to the

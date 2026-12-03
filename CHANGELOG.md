@@ -174,6 +174,19 @@ Miscellaneous:
 - Image block layers: a failed N5 block request doesn't block one of the
   loading workers anymore.
 
+- Image block layers (N5 and Neuroglancer Precomputed mirrors): blocks of the
+  current view are now loaded before prefetched blocks. Block requests that
+  aren't needed anymore (e.g. after moving to another location or closing a
+  stack) get the lowest priority and are canceled if they aren't needed again
+  within 500 ms.
+
+- Image block layers: a failed N5 or Neuroglancer Precomputed block request
+  doesn't block one of the loading workers anymore.
+
+- Image block layers: requests of blocks outside of sharded Neuroglancer
+  Precomputed datasets, missing chunks and failed or canceled downloads don't
+  break block loading anymore.
+
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

@@ -1081,13 +1081,18 @@
         // This is done inside a Function/eval so that Firefox does not fail
         // to parse this whole file because of the dynamic import.
         const jsPath = CATMAID.makeStaticURL('libs/ngpre-wasm/ngpre_wasm.js');
+        const wasmPath = CATMAID.makeStaticURL('libs/ngpre-wasm/ngpre_wasm_bg.wasm');
         this.promiseNeuroglancerPrecomputedwasm = (new Function(`return import('${jsPath}')`))()
-            .then(module =>
-                // The global ngpre_wasm variable is created in ngpre_wasm.js
-                ngpre_wasm({
-                  module_or_path: CATMAID.makeStaticURL('libs/ngpre-wasm/ngpre_wasm_bg.wasm'),
-                })
-                .then(() => ngpre_wasm));
+            // Compile the module here, so that it can be passed to workers.
+            .then(() => fetch(wasmPath))
+            .then(response => response.arrayBuffer())
+            .then(bytes => WebAssembly.compile(bytes))
+            .then(wasmModule => {
+              NeuroglancerPrecomputedImageBlockSource.wasmModule = wasmModule;
+              // The global ngpre_wasm variable is created in ngpre_wasm.js
+              return ngpre_wasm({module_or_path: wasmModule});
+            })
+            .then(() => ngpre_wasm);
       }
 
       return this.promiseNeuroglancerPrecomputedwasm;
@@ -1202,12 +1207,14 @@
 
         let blockCoord = CATMAID.tools.permute(sourceCoord, this.reciprocalSliceDims);
 
-        return this.reader
-            .read_block_with_etag(path, dataAttrs, blockCoord.map(BigInt))
+        return this._read(options, reader => reader
+            .read_block_with_etag(path, dataAttrs, blockCoord.map(BigInt)))
             .then(block => {
               if (block) {
                 let etag = block.get_etag();
-                let size = block.get_size(); // [x, y, z, channel]
+                // We receive [x, y, z, channel] as size and expect only a single
+                // channel at the moment.
+                let size = block.get_size().slice(0, 3);
                 let n = 1;
                 let stride = size.map(s => { let rn = n; n *= s; return rn; });
                 return {
@@ -1222,7 +1229,31 @@
       });
     }
 
-    readBlocks(zoomLevel, blockCoords) {
+    /**
+     * Run a read with a copy of the reader that uses the signal and priority
+     * of the passed in options. Aborted reads return no blocks, so they are
+     * rejected with an `AbortError`.
+     */
+    _read(options, read) {
+      let reader = this.reader.with_request_init({
+        signal: options.signal,
+        priority: blockFetchPriority(options),
+      });
+      // The request references the reader, so it can only be freed afterwards.
+      return read(reader)
+        .finally(() => reader.free())
+        .then(result => {
+          if (options.signal && options.signal.aborted) {
+            for (let block of [].concat(result)) {
+              if (block) block.free();
+            }
+            throw CATMAID.PromiseWorker.abortReason(options.signal);
+          }
+          return result;
+        });
+    }
+
+    readBlocks(zoomLevel, blockCoords, options = {}) {
       return this.promiseReady.then(() => {
           let path = this.datasetPath(zoomLevel);
           let dataAttrs = this.datasetAttributes;
@@ -1232,14 +1263,17 @@
           }
 
           const gridCoords = blockCoords.map(coord => coord.slice(1,4).map(BigInt)).flat();
-          return this.reader.read_blocks_with_etag(path, dataAttrs, gridCoords);
+          return this._read(options, reader => reader
+              .read_blocks_with_etag(path, dataAttrs, gridCoords));
         }).then(block_data => {
           let desBlocks = new Array(block_data.length);
           for (let i=0; i<block_data.length; ++i) {
-            block = block_data[i];
+            let block = block_data[i];
             if (block) {
               let etag = block.get_etag();
-              let size = block.get_size(); // [x, y, z]
+              // We receive [x, y, z, channel] as size and expect only a single
+              // channel at the moment.
+              let size = block.get_size().slice(0, 3);
               let gridPosition = block.get_grid_position();
               let n = 1;
               let stride = size.map(s => { let rn = n; n *= s; return rn; });
@@ -1336,16 +1370,20 @@
     constructor(...args) {
       super(...args);
 
+      // Each message of a combined request already loads its blocks in
+      // parallel, so workers handle one message at a time.
       this.promiseReady.then(() => {
         this.workers = new CATMAID.PromiseWorkerPool(
           () => { return {
             worker: new CATMAID.PromiseWorker(
-              new Worker(CATMAID.makeStaticURL('libs/ngpre-wasm/ngpre_wasm_worker.js'))
+              new Worker(CATMAID.makeStaticURL('libs/ngpre-wasm/ngpre_wasm_worker.js')),
+              {abortable: true}
             ),
-            init: (worker) => worker.postMessage([
-              [ngpre_wasm.__wbindgen_wasm_module],
-              this.rootURL,
-            ]),
+            init: (worker) => worker.postMessage({
+              type: 'init',
+              wasmModule: CATMAID.NeuroglancerPrecomputedImageBlockSource.wasmModule,
+              rootURL: this.rootURL,
+            }),
           };}
         );
       });
@@ -1361,8 +1399,16 @@
 
         let blockCoord = CATMAID.tools.permute(sourceCoord, this.reciprocalSliceDims);
 
+        // The worker pool dispatches by `options.priority` and aborts with
+        // `options.signal`.
         return this.workers
-            .postMessage([path, dataAttrs.to_json(), blockCoord.map(BigInt)])
+            .postMessage({
+              type: 'readBlock',
+              path,
+              dataAttrs: dataAttrs.to_json(),
+              blockCoord: blockCoord.map(BigInt),
+              fetchPriority: blockFetchPriority(options),
+            }, options)
             .then(block => {
               if (block) {
                 let n = 1;
@@ -1379,7 +1425,7 @@
       });
     }
 
-    readBlocks(zoomLevel, blockCoords) {
+    readBlocks(zoomLevel, blockCoords, options = {}) {
       return this.promiseReady.then(() => {
           let path = this.datasetPath(zoomLevel);
           let dataAttrs = this.datasetAttributes;
@@ -1387,6 +1433,14 @@
           if (blockCoords.length === 0) {
             return [];
           }
+
+          let readBlocks = gridCoords => this.workers.postMessage({
+            type: 'readBlocks',
+            path,
+            dataAttrs: dataAttrs.to_json(),
+            gridCoords,
+            fetchPriority: blockFetchPriority(options),
+          }, options);
 
           // Flatten input grid coords (needed for wasm-bindgen)
           const gridCoords = blockCoords.map(coord => coord.slice(1,4).map(BigInt)).flat();
@@ -1397,15 +1451,18 @@
           let bundleRequests = false;
           let request_block_data = bundleRequests ?
             this.workers
-              .postMessage([path, dataAttrs.to_json(), gridCoords, true, true])
+              .postMessage({
+                type: 'bundles',
+                path,
+                dataAttrs: dataAttrs.to_json(),
+                gridCoords,
+              }, options)
               .then(bundles => {
                 return Promise.all(bundles.map(bundle => {
-                  return bundle && bundle.length > 0 ?
-                    this.workers.postMessage([path, dataAttrs.to_json(), bundle.flat(), true]) :
-                    [];
+                  return bundle && bundle.length > 0 ? readBlocks(bundle.flat()) : [];
                 }));
               }) :
-            this.workers.postMessage([path, dataAttrs.to_json(), gridCoords, true]).then(block_data => [block_data]);
+            readBlocks(gridCoords).then(block_data => [block_data]);
 
             return request_block_data
               .then(bundled_block_data => {

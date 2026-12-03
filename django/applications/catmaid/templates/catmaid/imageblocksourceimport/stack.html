@@ -85,10 +85,16 @@
       };
 
       // Credentials (e.g. cookies or HTTP authentication) are only sent if the
-      // container can't be opened without them: browsers reject responses
-      // with "Access-Control-Allow-Origin: *" to requests with credentials.
-      promiseN5wasm.then(n5wasm => n5wasm.N5HTTPFetch.open(containerRoot)
-          .catch(() => n5wasm.N5HTTPFetch.open(containerRoot, {credentials: 'include'})))
+      // container's attributes can't be fetched without them: browsers reject
+      // responses with "Access-Control-Allow-Origin: *" to requests with
+      // credentials. The browser cache isn't used for this check, because a
+      // cached response of an earlier request with credentials would hide
+      // that they are needed.
+      let promiseFetchOptions = fetch(`${containerRoot}/attributes.json`, {mode: 'cors', cache: 'no-cache'})
+          .then(response => response.ok, () => false)
+          .then(ok => ok ? {} : {credentials: 'include'});
+      Promise.all([promiseN5wasm, promiseFetchOptions])
+        .then(([n5wasm, fetchOptions]) => n5wasm.N5HTTPFetch.open(containerRoot, fetchOptions))
         .then(populateDatasetAttributes)
         .then(() => {
           for (let [scaleLevel, attrs] of Object.entries(attributes)) {

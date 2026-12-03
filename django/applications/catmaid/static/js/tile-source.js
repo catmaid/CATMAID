@@ -608,10 +608,12 @@
 
   /**
    * Find out whether a URL can only be fetched with credentials. Resolves with
-   * `CREDENTIALED_FETCH_OPTIONS` if so, otherwise with empty options.
+   * `CREDENTIALED_FETCH_OPTIONS` if so, otherwise with empty options. The
+   * browser cache isn't used for this, because a cached response of an earlier
+   * request with credentials would hide that they are needed.
    */
   function detectFetchOptions(url) {
-    let fetchable = options => fetch(url, Object.assign({mode: 'cors'}, options))
+    let fetchable = options => fetch(url, Object.assign({mode: 'cors', cache: 'no-cache'}, options))
         .then(response => response.ok, () => false);
     return fetchable({})
       .then(ok => ok ? {} : fetchable(CREDENTIALED_FETCH_OPTIONS)
@@ -702,16 +704,15 @@
 
     /**
      * Find the root of this N5 container by recursively walking up the path.
-     * Credentials are only used if the root can't be opened without them.
+     * Credentials are only used if the root's attributes can't be fetched
+     * without them.
      */
     _findRoot(n5wasm) {
-      let open = options => n5wasm.N5HTTPFetch.open(this.rootURL, options)
-        .then(r => {
+      return detectFetchOptions(this.getCanaryUrl())
+        .then(options => {
           this.fetchOptions = options;
-          return r;
-        });
-      return open({})
-        .catch(() => open(CREDENTIALED_FETCH_OPTIONS))
+          return n5wasm.N5HTTPFetch.open(this.rootURL, options);
+        })
         .then(r => {
           this.datasetPathFormat = this.datasetURL.substring(this.rootURL.length + 1);
           return r;

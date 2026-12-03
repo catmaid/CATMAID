@@ -12,4 +12,4 @@ cp pkg/n5_wasm.js $CATMAID_PATH/django/applications/catmaid/static/libs/n5-wasm
 ```
 
 CATMAID needs `N5HTTPFetch.with_request_init()` to cancel block requests and to
-give them a fetch priority (n5-wasm commit a7e69ae or newer).
+give them a fetch priority (n5-wasm commit c0e1116 or newer).

@@ -312,8 +312,10 @@ Tile source types are listed by the enumeration integer ID referenced by
    While ``%AXIS_0%`` and ``%AXIS_1%`` could be inferred by parsing the URL
    for the slicing dimensions, note that ``%AXIS_2%`` could not.
 
+.. _tile-source-n5:
+
 11. N5 image blocks
-**************
+*******************
 
    This type supports loading **image blocks** from
    `N5 <https://github.com/saalfeldlab/n5>`_ served over HTTP.
@@ -342,6 +344,18 @@ Tile source types are listed by the enumeration integer ID referenced by
    For example::
 
     https://catmaid.org/path/root.n5/group/dataset/%SCALE_DATASET%/raw/0_1_2
+
+   If the N5 data is served from another server than CATMAID, this server has
+   to allow cross-origin requests (CORS, see :ref:`nginx-cors`). CATMAID first
+   opens the N5 root without credentials. Only if this fails, e.g. because the
+   server requires authentication, all requests for this mirror include
+   credentials (cookies or HTTP authentication). For such requests, browsers
+   only accept responses that name the origin of the CATMAID instance in the
+   ``Access-Control-Allow-Origin`` header (``*`` isn't allowed) and that
+   include ``Access-Control-Allow-Credentials: true``. Browsers don't ask for
+   HTTP authentication for these requests: they only send credentials they
+   already know, e.g. after opening a file of the data server in another
+   browser tab.
 
 12. JHU/APL Boss tiles
 **********************
@@ -382,6 +396,8 @@ Tile source types are listed by the enumeration integer ID referenced by
   datasets info file. The second one is the datasets ``provenance`` file, and
   can be set to ``{"owners": [], "sources": [], "processing": [], "description":
   ""}`` if the file is not available.
+
+.. _tile-source-ngpre:
 
 14. Neuroglancer precomputed image blocks
 *****************************************
@@ -432,6 +448,17 @@ Tile source types are listed by the enumeration integer ID referenced by
    rewritten URL looks like this (requesting the ``/info`` file)::
 
      https://www.googleapis.com/storage/v1/b/neuroglancer/o/pinky100_v0%2Fson_of_alignment_v15_rechunked%2Finfo?alt=media
+
+   Like for N5 image blocks, data on other servers needs CORS (see
+   :ref:`nginx-cors`), and credentials are only included in requests if the
+   dataset's ``info`` file can't be loaded without them. The same requirements
+   for servers that need authentication apply (see :ref:`tile-source-n5`).
+
+   CATMAID loads multiple blocks of a view with a single combined request and
+   only caches their blocks if it can read the ``ETag`` response header.
+   Servers on other origins have to expose it with
+   ``Access-Control-Expose-Headers: ETag``, otherwise these blocks are loaded a
+   second time individually. Google Cloud Storage already exposes it.
 
 Backend Representation
 ----------------------

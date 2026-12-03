@@ -249,6 +249,14 @@ Webserver
   by a client. If the image data is public, one could let the webserver also set
   the ``Cache-Control: public`` header for the images.
 
+* If N5 or Neuroglancer Precomputed image blocks are served to CATMAID instances
+  on other domains, the webserver should expose the ``ETag`` header to them:
+  ``Access-Control-Expose-Headers: ETag`` (in Nginx: ``add_header
+  Access-Control-Expose-Headers ETag always;``). Without it, CATMAID loads the
+  blocks of combined Neuroglancer Precomputed requests twice. Image block data
+  that requires authentication needs the CORS headers described for
+  :ref:`N5 image blocks <tile-source-n5>`.
+
 * To not require clients to ask every minute for particular updates (like new
   messages) use an ASGI server like we describe :ref:`here <websockets>`. This
   reduces some basline level of requests.

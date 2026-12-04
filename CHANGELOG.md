@@ -192,6 +192,11 @@ Miscellaneous:
   within 500 ms. Prefetching is canceled right away when the view changes, so
   that the blocks of the new view get all the bandwidth.
 
+- Image block layers: blocks are loaded from the center of the view outwards,
+  also when prefetching. If loading a view takes longer than three seconds,
+  blocks are shown as soon as they are loaded rather than all at once at the
+  end.
+
 - Image block layers: a failed N5 or Neuroglancer Precomputed block request
   doesn't block one of the loading workers anymore.
 

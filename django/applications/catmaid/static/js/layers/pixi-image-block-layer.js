@@ -302,6 +302,11 @@
       var y = 0;
       var zi = Math.floor(tileInfo.z / this.blockSizeZ);
       var blockZ = tileInfo.z % this.blockSizeZ;
+      // Squared distance of a tile's center to the view center in screen
+      // pixels, to load tiles from the center of the view outwards.
+      var distanceToViewCenter = (x, y) =>
+          Math.pow(left + (x + this.tileWidth / 2) * this.batchContainer.scale.x - this.stackViewer.viewWidth / 2, 2) +
+          Math.pow(top + (y + this.tileHeight / 2) * this.batchContainer.scale.y - this.stackViewer.viewHeight / 2, 2);
 
       // Update tiles.
       for (var i = this._tileOrigR, ti = 0; ti < rows; ++ti, i = (i+1) % rows) {
@@ -321,7 +326,7 @@
 
             if (!CATMAID.tools.arraysEqual(coord, tile.coord)) {
               tile.visible = false;
-              toLoad.push([[i, j], coord]);
+              toLoad.push([[i, j], coord, distanceToViewCenter(x, y)]);
               this._tilesBuffer[i][j].coord = coord;
               this._tilesBuffer[i][j].loaded = false;
             } else {
@@ -346,6 +351,10 @@
 
       // If any tiles need to be buffered (that are not already being buffered):
       if (toLoad.length > 0) {
+        // Blocks of the same priority are requested in order, so the center of
+        // the view is loaded first.
+        toLoad.sort((a, b) => a[2] - b[2]);
+
         // Set a timeout for slow connections to swap in the buffer whether or
         // not it has loaded. Do this before loading tiles in case they load
         // immediately, so that the buffer will be cleared.
@@ -382,6 +391,10 @@
                     this._sliceToTexture(slice, this._tilesBuffer[i][j].texture);
                     this._tilesBuffer[i][j].coord = coord;
                     this._tilesBuffer[i][j].loaded = true;
+                    // If loading took so long that the buffers were already
+                    // swapped, show each block as soon as it is loaded, so
+                    // that the view fills from its center outwards.
+                    if (!this._swapBuffersTimeout) this._swapBuffers(false);
                   })
                   .catch(ignoreAbortError)
               ));
@@ -699,6 +712,23 @@
       );
     }
 
+    /**
+     * Sort block coordinates by their distance to the center of all of them in
+     * the view plane, so that e.g. the middle of a prefetched view is loaded
+     * first.
+     */
+    _centerFirst(coords) {
+      if (coords.length < 3) return coords;
+      let inView = coords.map(([s, ...c]) => CATMAID.tools.permute(c, this.dimPerm));
+      let centerX = inView.reduce((sum, c) => sum + c[0], 0) / inView.length;
+      let centerY = inView.reduce((sum, c) => sum + c[1], 0) / inView.length;
+      let distances = inView.map(c => Math.pow(c[0] - centerX, 2) + Math.pow(c[1] - centerY, 2));
+      return coords
+        .map((coord, i) => i)
+        .sort((a, b) => distances[a] - distances[b])
+        .map(i => coords[i]);
+    }
+
     _queuePrefetch() {
       let scaledStackPosition = this.stackViewer.scaledPositionInStack(this.stack);
 
@@ -712,7 +742,7 @@
       let coords = this.prefetchOrder
         .filter(p => this.prefetch.has(p))
         .reduce((coords, p) => {
-          coords.push(...p.coordinatesFor(this, scaledStackPosition));
+          coords.push(...this._centerFirst(p.coordinatesFor(this, scaledStackPosition)));
           return coords;
         }, []);
 

@@ -367,6 +367,7 @@
               .catch(ignoreAbortError);
           // All blocks of this view are requested now.
           if (previousViewRequests) previousViewRequests.abort();
+          this._cancelPrefetch();
         }
         prepare.then(() => {
               let loaded = Promise.all(toLoad.map(([[i, j], coord]) => this
@@ -387,6 +388,7 @@
               // Only cancel reads of the previous view after reads of this view
               // are made, so that blocks needed by both are not loaded twice.
               if (previousViewRequests) previousViewRequests.abort();
+              if (!this.tileSource.prefersCombinedRequests()) this._cancelPrefetch();
               loaded.then(this._swapBuffers.bind(this, false, this._swapBuffersTimeout));
             });
         loading = true;
@@ -412,6 +414,21 @@
           this._completionCallback = null;
           completionCallback();
         }
+      }
+    }
+
+    /**
+     * Stop prefetching for the previous view, so that the blocks of a new view
+     * get all the bandwidth: queued blocks aren't requested anymore and running
+     * requests that only prefetch are aborted right away (blocks that the new
+     * view needs are kept). Prefetching starts again for the new view after
+     * `prefetchDelay`.
+     */
+    _cancelPrefetch() {
+      this._blockCache.queue.get('prefetch' + this.stackViewer.getId()).length = 0;
+      if (this._prefetchRequests) {
+        this._prefetchRequests.abort();
+        this._prefetchRequests = null;
       }
     }
 

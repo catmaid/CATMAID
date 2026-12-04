@@ -244,10 +244,11 @@
   ImageBlock.Cache.PRIORITY_PREFETCH = 0;
   ImageBlock.Cache.PRIORITY_VIEW = 1;
 
-  // Time in ms a block request without readers is kept before it is aborted.
-  // Such requests are often needed again soon (e.g. when browsing quickly) or
-  // are almost done. Aborting them right away would waste them, and idle
-  // workers can still use the time to fill the cache.
+  // Time in ms a block request for a view without readers is kept before it is
+  // aborted. Such requests are often needed again soon (e.g. when browsing
+  // quickly) or are almost done. Aborting them right away would waste them, and
+  // idle workers can still use the time to fill the cache. Prefetch requests
+  // without readers are aborted right away.
   ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY = 500;
 
   /**
@@ -276,6 +277,12 @@
     }
 
     _scheduleAbort() {
+      // Requests that only prefetch blocks are aborted right away, so that
+      // they don't take bandwidth from blocks that are needed for a view.
+      if (this.priority < ImageBlock.Cache.PRIORITY_VIEW) {
+        this._abort();
+        return;
+      }
       this.priority = ImageBlock.Cache.PRIORITY_UNUSED;
       this._abortTimeout = window.setTimeout(() => this._abort(),
           ImageBlock.Cache.UNUSED_REQUEST_ABORT_DELAY);

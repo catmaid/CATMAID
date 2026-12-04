@@ -189,7 +189,8 @@ Miscellaneous:
   current view are now loaded before prefetched blocks. Block requests that
   aren't needed anymore (e.g. after moving to another location or closing a
   stack) get the lowest priority and are canceled if they aren't needed again
-  within 500 ms.
+  within 500 ms. Prefetching is canceled right away when the view changes, so
+  that the blocks of the new view get all the bandwidth.
 
 - Image block layers: a failed N5 or Neuroglancer Precomputed block request
   doesn't block one of the loading workers anymore.

@@ -194,8 +194,11 @@ Miscellaneous:
 
 - Image block layers: optionally, while the blocks of a view load, the zoom
   level two levels coarser (or the coarsest available one) is shown scaled up
-  below them and is replaced block by block. This can be switched on in the
-  layer settings ("Show coarser zoom level while loading").
+  below them and is replaced block by block. The default for new layers is set
+  in the Settings Widget ("Show coarser zoom level while image blocks load",
+  below "Prefer WebGL Layers"). It can be changed per layer in the layer
+  settings ("Show coarser zoom level while loading") and saved as default for
+  a source there.
 
 - Image block layers: blocks are loaded from the center of the view outwards,
   also when prefetching. If loading a view takes longer than three seconds,

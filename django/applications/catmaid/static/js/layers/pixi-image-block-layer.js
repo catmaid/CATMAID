@@ -68,8 +68,9 @@
       this._prefetchRequests = null;
 
       // While the blocks of a view load, blocks of a coarser zoom level can be
-      // shown below them, see _previewBlocks().
-      this.showCoarsePreview = PixiImageBlockLayer.SHOW_COARSE_PREVIEW;
+      // shown below them, see _previewBlocks(). Source specific defaults are
+      // applied after construction.
+      this.showCoarsePreview = !!CATMAID.StackLayer.Settings.session.image_block_coarse_preview;
       this._previewContainer = null;
       this._previewSprites = [];
       this._preview = null;
@@ -970,10 +971,6 @@
       this._blockCache.queue.dispatch();
     }
   }
-
-  // Whether new layers show a coarser zoom level while a view loads. Opt-in
-  // for now, until it is clear users want it by default.
-  PixiImageBlockLayer.SHOW_COARSE_PREVIEW = false;
 
   CATMAID.PixiImageBlockLayer = PixiImageBlockLayer;
 

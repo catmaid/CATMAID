@@ -381,6 +381,22 @@
 
       ds.append(wrapSettingsControl(
           CATMAID.DOM.createCheckboxSetting(
+              "Show coarser zoom level while image blocks load",
+              CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_coarse_preview,
+              'While the blocks of a view load in image block layers (e.g. ' +
+              'N5 or Neuroglancer Precomputed mirrors), show the zoom level two ' +
+              'levels coarser scaled up below them. This is the default for ' +
+              'newly opened layers, it can be changed per layer in the layer ' +
+              'settings and saved as default for a source there.',
+              function() {
+                CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_coarse_preview = this.checked;
+              }),
+          CATMAID.StackLayer.Settings,
+          'image_block_coarse_preview',
+          SETTINGS_SCOPE));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createCheckboxSetting(
               "Display overview by default",
               CATMAID.StackViewer.Settings[SETTINGS_SCOPE].show_overview_by_default,
               "Whether or not the small overview image in the lower right corner of a stack viewer should be shown by default.",

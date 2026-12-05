@@ -707,6 +707,11 @@
           },
           hide_if_nearest_section_broken: {
             default: false
+          },
+          // Default of the image block layer setting to show a coarser zoom
+          // level while a view loads.
+          image_block_coarse_preview: {
+            default: false
           }
         },
         migrations: {}

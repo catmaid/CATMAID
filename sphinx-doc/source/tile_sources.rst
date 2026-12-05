@@ -359,9 +359,11 @@ Tile source types are listed by the enumeration integer ID referenced by
 
    Optionally, while the blocks of a view load, the layer shows the zoom level
    two levels coarser (or the coarsest available one) scaled up below them and
-   replaces it block by block, from the center of the view outwards. This can
-   be switched on in the layer settings ("Show coarser zoom level while
-   loading").
+   replaces it block by block, from the center of the view outwards. The
+   default for new layers is set in the Settings Widget ("Show coarser zoom
+   level while image blocks load"), and it can be changed per layer in the
+   layer settings ("Show coarser zoom level while loading") and saved as
+   default for a source there.
 
 12. JHU/APL Boss tiles
 **********************

@@ -971,8 +971,9 @@
     }
   }
 
-  // Whether new layers show a coarser zoom level while a view loads.
-  PixiImageBlockLayer.SHOW_COARSE_PREVIEW = true;
+  // Whether new layers show a coarser zoom level while a view loads. Opt-in
+  // for now, until it is clear users want it by default.
+  PixiImageBlockLayer.SHOW_COARSE_PREVIEW = false;
 
   CATMAID.PixiImageBlockLayer = PixiImageBlockLayer;
 

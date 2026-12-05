@@ -357,10 +357,10 @@ Tile source types are listed by the enumeration integer ID referenced by
    already know, e.g. after opening a file of the data server in another
    browser tab.
 
-   While the blocks of a view load, the layer shows the zoom level two levels
-   coarser (or the coarsest available one) scaled up below them and replaces
-   it block by block, from the center of the view outwards. This can be
-   switched off in the layer settings ("Show coarser zoom level while
+   Optionally, while the blocks of a view load, the layer shows the zoom level
+   two levels coarser (or the coarsest available one) scaled up below them and
+   replaces it block by block, from the center of the view outwards. This can
+   be switched on in the layer settings ("Show coarser zoom level while
    loading").
 
 12. JHU/APL Boss tiles
@@ -458,7 +458,7 @@ Tile source types are listed by the enumeration integer ID referenced by
    Like for N5 image blocks, data on other servers needs CORS (see
    :ref:`nginx-cors`), and credentials are only included in requests if the
    dataset's ``info`` file can't be loaded without them. The same requirements
-   for servers that need authentication apply, and a coarser zoom level is
+   for servers that need authentication apply, and a coarser zoom level can be
    shown while a view loads (see :ref:`tile-source-n5`).
 
    CATMAID loads multiple blocks of a view with a single combined request and

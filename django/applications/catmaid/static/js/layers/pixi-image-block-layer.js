@@ -113,7 +113,13 @@
     }
 
     blocksDifferFromTiles() {
-      let blockSize = this.tileSource.blockSize(this.stackViewer.s);
+      // Like tilesForLocation(), use the zoom level blocks are loaded from:
+      // non-integral zoom levels use the next coarser level.
+      let zoom = this.stackViewer.s;
+      if (zoom < this.stack.minZoomLevel || zoom % 1 !== 0) {
+        zoom = Math.min(this.stack.MAX_S, Math.max(this.stack.minZoomLevel, Math.ceil(zoom)));
+      }
+      let blockSize = this.tileSource.blockSize(zoom);
       blockSize = CATMAID.tools.permute(blockSize, this.dimPerm);
       return this.tileWidth != blockSize[0] ||
           this.tileHeight != blockSize[1] ||

@@ -200,6 +200,9 @@ Miscellaneous:
 - Image block layers: a failed N5 or Neuroglancer Precomputed block request
   doesn't block one of the loading workers anymore.
 
+- Image block layers: zooming to a non-integral zoom level (e.g. 2.1) doesn't
+  cause an error anymore for N5 mirrors.
+
 - Image block layers: requests of blocks outside of sharded Neuroglancer
   Precomputed datasets, missing chunks and failed or canceled downloads don't
   break block loading anymore.

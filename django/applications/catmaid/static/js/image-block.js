@@ -243,6 +243,8 @@
   ImageBlock.Cache.PRIORITY_UNUSED = -1;
   ImageBlock.Cache.PRIORITY_PREFETCH = 0;
   ImageBlock.Cache.PRIORITY_VIEW = 1;
+  // Coarse blocks shown while a view loads are needed before its blocks.
+  ImageBlock.Cache.PRIORITY_PREVIEW = 2;
 
   // Time in ms a block request for a view without readers is kept before it is
   // aborted. Such requests are often needed again soon (e.g. when browsing

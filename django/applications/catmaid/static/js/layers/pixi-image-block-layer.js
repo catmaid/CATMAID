@@ -66,12 +66,23 @@
       // block reads that aren't needed anymore.
       this._viewRequests = null;
       this._prefetchRequests = null;
+
+      // While the blocks of a view load, blocks of a coarser zoom level can be
+      // shown below them, see _previewBlocks().
+      this.showCoarsePreview = PixiImageBlockLayer.SHOW_COARSE_PREVIEW;
+      this._previewContainer = null;
+      this._previewSprites = [];
+      this._preview = null;
     }
 
     unregister() {
       window.clearTimeout(this._prefetchTimeout);
       if (this._viewRequests) this._viewRequests.abort();
       if (this._prefetchRequests) this._prefetchRequests.abort();
+      if (this._previewContainer) {
+        this._previewContainer.destroy({children: true, texture: true, baseTexture: true});
+        this._previewContainer = null;
+      }
       // The constructor unregisters before the cache is initialized if the
       // source doesn't provide image blocks.
       if (this._blockCache) {
@@ -142,6 +153,15 @@
     getLayerSettings() {
       let settings = super.getLayerSettings();
 
+      settings.set('Loading', [{
+        name: 'coarsePreview',
+        displayName: 'Show coarser zoom level while loading',
+        type: 'checkbox',
+        value: this.showCoarsePreview,
+        help: 'While the blocks of a view load, show the blocks of the zoom ' +
+            'level two levels coarser (or the coarsest available) below them.',
+      }]);
+
       settings.set('Prefetch',
         this.prefetchOrder.map(p => ({
           name: PREFETCH_SETTING_PREFIX + p.name,
@@ -179,6 +199,12 @@
         } else {
           this.prefetch.delete(prefetcher);
         }
+      } else if (name === 'coarsePreview') {
+        this.showCoarsePreview = value;
+        if (!value) {
+          this._hidePreview();
+          this._renderIfReady();
+        }
       } else if (name === 'preprocessing_min') {
         if (this.ownedRenderer) {
           this.ownedRenderer.plugin(this._context.renderer).shader.uniforms.minValue = value;
@@ -210,6 +236,17 @@
           };
         }
       }
+
+      // Coarse blocks shown while a view loads are drawn below the tiles. The
+      // batch container was emptied above, sprites are created on demand.
+      if (this._previewContainer) {
+        this._previewContainer.destroy({children: true, texture: true, baseTexture: true});
+      }
+      this._previewContainer = new PIXI.Container();
+      this._previewContainer.visible = false;
+      this.batchContainer.addChildAt(this._previewContainer, 0);
+      this._previewSprites = [];
+      this._preview = null;
     }
 
     _onBlockChanged({zoomLevel, x, y, z}) {
@@ -308,11 +345,11 @@
       var y = 0;
       var zi = Math.floor(tileInfo.z / this.blockSizeZ);
       var blockZ = tileInfo.z % this.blockSizeZ;
-      // Squared distance of a tile's center to the view center in screen
-      // pixels, to load tiles from the center of the view outwards.
+      // Squared distance of a point in the tile container to the view center
+      // in screen pixels, to load tiles from the center of the view outwards.
       var distanceToViewCenter = (x, y) =>
-          Math.pow(left + (x + this.tileWidth / 2) * this.batchContainer.scale.x - this.stackViewer.viewWidth / 2, 2) +
-          Math.pow(top + (y + this.tileHeight / 2) * this.batchContainer.scale.y - this.stackViewer.viewHeight / 2, 2);
+          Math.pow(left + x * this.batchContainer.scale.x - this.stackViewer.viewWidth / 2, 2) +
+          Math.pow(top + y * this.batchContainer.scale.y - this.stackViewer.viewHeight / 2, 2);
 
       // Update tiles.
       for (var i = this._tileOrigR, ti = 0; ti < rows; ++ti, i = (i+1) % rows) {
@@ -332,7 +369,8 @@
 
             if (!CATMAID.tools.arraysEqual(coord, tile.coord)) {
               tile.visible = false;
-              toLoad.push([[i, j], coord, distanceToViewCenter(x, y)]);
+              toLoad.push([[i, j], coord,
+                  distanceToViewCenter(x + this.tileWidth / 2, y + this.tileHeight / 2)]);
               this._tilesBuffer[i][j].coord = coord;
               this._tilesBuffer[i][j].loaded = false;
             } else {
@@ -376,6 +414,24 @@
           priority: CATMAID.ImageBlock.Cache.PRIORITY_VIEW,
           signal: viewRequests.signal,
         };
+
+        // Show coarse blocks below the view while its blocks load. Not for
+        // blocking redraws, which wait for the actual view.
+        let previewBlocks = this.showCoarsePreview && !blocking ?
+            this._previewBlocks(tileInfo, scaledStackPosition.z,
+                toLoad.map(([, coord]) => coord.slice(1, 3))) : [];
+        if (previewBlocks.length > 0) {
+          previewBlocks.forEach(b => b.distance = distanceToViewCenter(
+              b.x + b.width / 2, b.y + b.height / 2));
+          previewBlocks.sort((a, b) => a.distance - b.distance);
+          this._loadPreview(previewBlocks, {
+            priority: CATMAID.ImageBlock.Cache.PRIORITY_PREVIEW,
+            signal: viewRequests.signal,
+          });
+        } else {
+          this._hidePreview();
+        }
+
         let prepare = Promise.resolve();
         if (this.tileSource.prefersCombinedRequests()) {
           prepare = this._populateCache(tileInfo.zoom, toLoad.map(x => x[1]), readOptions)
@@ -398,9 +454,12 @@
                     this._tilesBuffer[i][j].coord = coord;
                     this._tilesBuffer[i][j].loaded = true;
                     // If loading took so long that the buffers were already
-                    // swapped, show each block as soon as it is loaded, so
-                    // that the view fills from its center outwards.
-                    if (!this._swapBuffersTimeout) this._swapBuffers(false);
+                    // swapped or if a coarse preview is shown, show each block
+                    // as soon as it is loaded, so that the view fills from its
+                    // center outwards.
+                    if (!this._swapBuffersTimeout || (this._preview && this._preview.shown)) {
+                      this._swapBuffers(false);
+                    }
                   })
                   .catch(ignoreAbortError)
               ));
@@ -408,7 +467,17 @@
               // are made, so that blocks needed by both are not loaded twice.
               if (previousViewRequests) previousViewRequests.abort();
               if (!this.tileSource.prefersCombinedRequests()) this._cancelPrefetch();
-              loaded.then(this._swapBuffers.bind(this, false, this._swapBuffersTimeout));
+              let swapBuffersTimeout = this._swapBuffersTimeout;
+              loaded.then(() => {
+                this._swapBuffers(false, swapBuffersTimeout);
+                // The preview isn't needed anymore once all blocks of the view
+                // are shown (it still covers blocks that failed to load).
+                if (this._viewRequests === viewRequests && this._preview &&
+                    !this._tilesBuffer.some(row => row.some(b => b.coord && !b.loaded))) {
+                  this._hidePreview();
+                  this._renderIfReady();
+                }
+              });
             });
         loading = true;
       } else if (!loading) {
@@ -418,6 +487,7 @@
           this._viewRequests.abort();
           this._viewRequests = null;
         }
+        this._hidePreview();
         this._oldZoom = this._swapZoom;
         this._oldZ    = this._swapZ;
         this._renderIfReady();
@@ -434,6 +504,133 @@
           completionCallback();
         }
       }
+    }
+
+    /**
+     * Get the coarse blocks to show while the passed in tiles of a view load:
+     * blocks of the zoom level two levels coarser than the loaded one, or of
+     * the coarsest available level, that cover these tiles. Each entry has the
+     * block coordinate (in view orientation), the section in the block, the
+     * position and size in the tile container and the scale to its pixels.
+     *
+     * @param {Object} tileInfo  Result of tilesForLocation() for the view.
+     * @param {number} stackZ    Section of the view in stack coordinates.
+     * @param {Array}  tiles     [column, row] of each tile that loads.
+     */
+    _previewBlocks(tileInfo, stackZ, tiles) {
+      let zoom = tileInfo.zoom;
+      let coarsest = Math.min(this.stack.MAX_S, this.tileSource.numScaleLevels() - 1);
+      let previewZoom = Math.min(zoom + 2, coarsest);
+      if (previewZoom <= zoom) return [];
+
+      // Downsampling can differ per axis, e.g. for reoriented stacks.
+      let factors = this.stack.downsample_factors;
+      let scaleX = factors[previewZoom].x / factors[zoom].x;
+      let scaleY = factors[previewZoom].y / factors[zoom].y;
+      let [width, height, depth] = CATMAID.tools.permute(
+          this.tileSource.blockSize(previewZoom), this.dimPerm);
+      let bounds = this.tileSource.blockCoordBounds(previewZoom);
+      if (!bounds) return [];
+      let [min, max] = [bounds.min, bounds.max].map(c => CATMAID.tools.permute(c, this.dimPerm));
+
+      let z = Math.floor(stackZ / factors[previewZoom].z);
+      let zi = Math.floor(z / depth);
+      if (zi < min[2] || zi > max[2]) return [];
+
+      // Size of a preview block in pixels of the loaded zoom level.
+      let blockWidth = width * scaleX;
+      let blockHeight = height * scaleY;
+      let blocks = new Map();
+      for (let [c, r] of tiles) {
+        let firstCol = Math.max(min[0], Math.floor(c * this.tileWidth / blockWidth));
+        let lastCol = Math.min(max[0], Math.floor(((c + 1) * this.tileWidth - 1) / blockWidth));
+        let firstRow = Math.max(min[1], Math.floor(r * this.tileHeight / blockHeight));
+        let lastRow = Math.min(max[1], Math.floor(((r + 1) * this.tileHeight - 1) / blockHeight));
+        for (let col = firstCol; col <= lastCol; ++col) {
+          for (let row = firstRow; row <= lastRow; ++row) {
+            let key = col + '/' + row;
+            if (blocks.has(key)) continue;
+            blocks.set(key, {
+              coord: [previewZoom, col, row, zi],
+              blockZ: z % depth,
+              x: col * blockWidth - tileInfo.firstCol * this.tileWidth,
+              y: row * blockHeight - tileInfo.firstRow * this.tileHeight,
+              width: blockWidth,
+              height: blockHeight,
+              scaleX,
+              scaleY,
+            });
+          }
+        }
+      }
+
+      return Array.from(blocks.values());
+    }
+
+    /**
+     * Load and show the passed in preview blocks (see _previewBlocks()). Each
+     * block is shown as soon as it is loaded.
+     */
+    _loadPreview(blocks, readOptions) {
+      let preview = this._preview = {shown: false};
+      this._previewContainer.visible = false;
+      for (let sprite of this._previewSprites) sprite.visible = false;
+      while (this._previewSprites.length < blocks.length) {
+        let sprite = new this.tileConstructor(
+            new PIXI.Texture(new PIXI.BaseTexture(new ImageData(1, 1))));
+        sprite.blendMode = this._pixiBlendMode();
+        sprite.visible = false;
+        this._previewContainer.addChild(sprite);
+        this._previewSprites.push(sprite);
+      }
+
+      return Promise.all(blocks.map((b, n) => this
+        ._readBlock(...b.coord, readOptions)
+        .then(block => {
+          if (this._preview !== preview || this._context.renderer === null) return;
+          // Missing blocks aren't shown, edge blocks are shown in their size.
+          if (!block || block.shape[2] <= b.blockZ) return;
+          let sprite = this._previewSprites[n];
+          this._sliceToTexture(block.pick(null, null, b.blockZ), sprite.texture);
+          sprite.position.x = b.x;
+          sprite.position.y = b.y;
+          if (sprite.texture._transpose) {
+            // Transpose, then scale (see _swapBuffers() for tiles).
+            sprite.scale.x = -b.scaleY;
+            sprite.scale.y = b.scaleX;
+            sprite.rotation = -Math.PI / 2.0;
+          } else {
+            sprite.scale.x = b.scaleX;
+            sprite.scale.y = b.scaleY;
+            sprite.rotation = 0.0;
+          }
+          sprite.visible = true;
+          // From now on, the view shows this preview and its own blocks as
+          // soon as they are loaded (see redraw()).
+          preview.shown = true;
+          this._previewContainer.visible = true;
+          this._renderIfReady();
+        })
+        .catch(ignoreAbortError)));
+    }
+
+    /**
+     * The Pixi blend mode of this layer (blend modes are stored by name).
+     */
+    _pixiBlendMode() {
+      return PIXI.BLEND_MODES[this.blendMode.replace(/ /, '_').toUpperCase()];
+    }
+
+    setBlendMode(modeKey) {
+      super.setBlendMode(modeKey);
+      // Preview sprites aren't direct children of the batch container (and
+      // don't exist yet while the parent constructor runs).
+      for (let sprite of this._previewSprites || []) sprite.blendMode = this._pixiBlendMode();
+    }
+
+    _hidePreview() {
+      this._preview = null;
+      if (this._previewContainer) this._previewContainer.visible = false;
     }
 
     /**
@@ -773,6 +970,9 @@
       this._blockCache.queue.dispatch();
     }
   }
+
+  // Whether new layers show a coarser zoom level while a view loads.
+  PixiImageBlockLayer.SHOW_COARSE_PREVIEW = true;
 
   CATMAID.PixiImageBlockLayer = PixiImageBlockLayer;
 

@@ -192,6 +192,11 @@ Miscellaneous:
   within 500 ms. Prefetching is canceled right away when the view changes, so
   that the blocks of the new view get all the bandwidth.
 
+- Image block layers: while the blocks of a view load, the zoom level two levels
+  coarser (or the coarsest available one) is shown scaled up below them and is
+  replaced block by block. This can be switched off in the layer settings
+  ("Show coarser zoom level while loading").
+
 - Image block layers: blocks are loaded from the center of the view outwards,
   also when prefetching. If loading a view takes longer than three seconds,
   blocks are shown as soon as they are loaded rather than all at once at the

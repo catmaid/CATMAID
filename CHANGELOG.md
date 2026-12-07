@@ -92,6 +92,13 @@ Selection widget:
   mark, which is kept by Save JSON and Open JSON. Reset seen removes all
   marks.
 
+3D Viewer:
+
+- Skeleton edges that cross broken sections of the focused stack can be
+  marked with a dark blue sphere on their child node (Stack tab > Gap-crossing
+  edges), so that such gaps are easy to find. `Shift` + click on a marker
+  selects its node, like for tag spheres.
+
 Miscellaneous:
 
 - Annotation dialog (e.g. `F3`): the four most recently used annotations are

@@ -1325,6 +1325,7 @@
     this.text_scaling = 1.0;
     this.show_missing_sections = false;
     this.missing_section_height = 20;
+    this.show_gap_edges = false;
     this.show_active_node = true;
     this.active_node_on_top = false;
     this.active_node_respects_radius = true;
@@ -3984,7 +3985,9 @@
     this.labelColors = {uncertain: makeMaterial({color: 0xff8000, opacity:0.6, transparent: true}, this.labelColors, 'uncertain'),
                         todo:      makeMaterial({color: 0xff0000, opacity:0.6, transparent: true}, this.labelColors, 'todo'),
                         custom:    makeMaterial({color: options.custom_tag_spheres_color, opacity: options.custom_tag_spheres_opacity,
-                                                 transparent: true}, this.labelColors, 'custom')};
+                                                 transparent: true}, this.labelColors, 'custom'),
+                        '[computed-gap]': makeMaterial({color: 0x1a2fbf, opacity: 0.8, transparent: true},
+                                                 this.labelColors, '[computed-gap]')};
     this.synapticColors = [makeMaterial({color: 0xff0000, opacity:1.0, transparent:false, depthWrite: true, side: THREE.DoubleSide}, this.synapticColors, 0),
                            makeMaterial({color: 0x00f6ff, opacity:1.0, transparent:false, depthWrite: true, side: THREE.DoubleSide}, this.synapticColors, 1),
                            makeMaterial({color: 0x9f25c2, opacity:1.0, transparent:false, depthWrite: true, side: THREE.DoubleSide}, this.synapticColors, 2)];
@@ -8435,6 +8438,12 @@
       [nodes, connectors] = collapseArtifactualBranches(nodes, connectors, tags);
     }
 
+    // Find edges crossing broken sections. Section interpolation changes only
+    // X and Y, so this works on interpolated nodes, too.
+    let gapNodeIds = options.show_gap_edges && project.focusedStackViewer ?
+        findGapCrossingNodes(nodes, project.focusedStackViewer.primaryStack) :
+        new Set();
+
     // Store for creation when requested
     // TODO could request them from the server when necessary
     this.tags = tags;
@@ -8563,6 +8572,17 @@
           labels.set(v1, [node[0], nodeLabels]);
         }
         nodeLabels.push('uncertain');
+      }
+
+      if (gapNodeIds.has(node[0])) {
+        // Edge to parent crosses broken sections. Promote this label, the
+        // user asked explicitly for it.
+        let nodeData = labels.get(v1);
+        if (!nodeData) {
+          nodeData = [node[0], []];
+          labels.set(v1, nodeData);
+        }
+        nodeData[1].unshift('[computed-gap]');
       }
     }, this);
 
@@ -8817,6 +8837,55 @@
     });
 
     return [nodes, connectors];
+  };
+
+  /**
+   * Return a Set of the IDs of all nodes in the passed in node list (as
+   * obtained from the compact-skeleton API) whose edge to their parent crosses
+   * at least one broken section of the passed in stack.
+   */
+  var findGapCrossingNodes = function(nodes, stack) {
+    let gapNodeIds = new Set();
+    // Broken slices are sorted in ascending order.
+    let brokenSlices = stack.broken_slices;
+    if (brokenSlices.length === 0) {
+      return gapNodeIds;
+    }
+
+    let nodeProps = new Map();
+    for (let i=0, imax=nodes.length; i<imax; ++i) {
+      nodeProps.set(nodes[i][0], nodes[i]);
+    }
+
+    for (let i=0, imax=nodes.length; i<imax; ++i) {
+      let node = nodes[i];
+      let parent = nodeProps.get(node[1]);
+      if (!parent) {
+        continue;
+      }
+      let z1 = Math.round(stack.projectToStackZ(node[5], node[4], node[3]));
+      let z2 = Math.round(stack.projectToStackZ(parent[5], parent[4], parent[3]));
+      let zMin = Math.min(z1, z2), zMax = Math.max(z1, z2);
+      if (zMax - zMin < 2) {
+        continue;
+      }
+      // Find first broken slice larger than zMin and test if it is smaller
+      // than zMax.
+      let lo = 0, hi = brokenSlices.length;
+      while (lo < hi) {
+        let mid = (lo + hi) >> 1;
+        if (brokenSlices[mid] <= zMin) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo < brokenSlices.length && brokenSlices[lo] < zMax) {
+        gapNodeIds.add(node[0]);
+      }
+    }
+
+    return gapNodeIds;
   };
 
   /**

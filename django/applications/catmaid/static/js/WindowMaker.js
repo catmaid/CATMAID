@@ -1378,7 +1378,15 @@ var WindowMaker = new function()
           ['with height:', o.missing_section_height, ' %', function() {
               WA.options.missing_section_height = Math.max(0, Math.min(this.value, 100));
               WA.adjustStaticContent();
-            }, 4]
+            }, 4],
+          {type: 'checkbox', label: 'Gap-crossing edges', value: o.show_gap_edges,
+           onclick: function() {
+             WA.options.show_gap_edges = this.checked;
+             WA.updateSkeletons();
+           },
+           title: 'Mark the child node of every skeleton edge that crosses ' +
+              'broken sections of the focused stack. Shift+click a marker to ' +
+              'select its node.'}
         ]);
 
     DOM.appendToTab(tabs['Skeleton filters'],

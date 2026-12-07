@@ -81,6 +81,17 @@ Graph Widget 2:
   neurons are loaded again (e.g. with Refresh). Changing filter rules doesn't
   load them again, unless a rule needs data that wasn't loaded yet.
 
+Selection widget:
+
+- Skeletons in the table can be gone through one by one, e.g. to proofread a
+  long list of single-node skeletons: Next and Previous (`J` and `Shift` + `J`
+  in the Tracing Tool, for the last used Selection widget) go to the nearest
+  node of the next or previous skeleton in the table order, respecting
+  filters. They continue from the active skeleton if it is listed. Skeletons
+  reached this way or by clicking their name are marked as seen with a check
+  mark, which is kept by Save JSON and Open JSON. Reset seen removes all
+  marks.
+
 Miscellaneous:
 
 - Annotation dialog (e.g. `F3`): the four most recently used annotations are

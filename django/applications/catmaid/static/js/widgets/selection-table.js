@@ -33,6 +33,11 @@
     this.gui = new this.GUI(this);
     this.orderLocked = false;
     this.linkVisibilities = true;
+    // Skeletons that were visited from this widget, as strings
+    this.seenSkeletons = new Set();
+    // The skeleton from which J and Shift + J continue
+    this.iteratorSkeletonId = null;
+    this.iterationPending = false;
 
     // Basic functionality of this widget works with remote skeletons.
     this.supportsRemoteSkeletons = true;
@@ -164,6 +169,30 @@
         summaryInfoButton.setAttribute('id', 'selection-table-info' + this.widgetID);
         summaryInfoButton.onclick = this.summary_info.bind(this);
         buttons.appendChild(summaryInfoButton);
+
+        var previous = document.createElement('input');
+        previous.setAttribute('type', 'button');
+        previous.setAttribute('value', 'Previous');
+        previous.setAttribute('title', 'Go to the nearest node of the previous ' +
+            'skeleton in the list (Shift + J in the tracing tool)');
+        previous.style.marginLeft = '1em';
+        previous.onclick = function() { self.goToPreviousSkeleton(); };
+        buttons.appendChild(previous);
+
+        var next = document.createElement('input');
+        next.setAttribute('type', 'button');
+        next.setAttribute('value', 'Next');
+        next.setAttribute('title', 'Go to the nearest node of the next ' +
+            'skeleton in the list (J in the tracing tool)');
+        next.onclick = function() { self.goToNextSkeleton(); };
+        buttons.appendChild(next);
+
+        var resetSeen = document.createElement('input');
+        resetSeen.setAttribute('type', 'button');
+        resetSeen.setAttribute('value', 'Reset seen');
+        resetSeen.setAttribute('title', 'Remove all seen marks');
+        resetSeen.onclick = this.resetSeen.bind(this);
+        buttons.appendChild(resetSeen);
 
         var appendWithBatchColorCb = document.createElement('input');
         appendWithBatchColorCb.setAttribute('type', 'checkbox');
@@ -327,8 +356,13 @@
               CATMAID.warn(`Could not find model for skeleton ${skeletonID}`);
               return;
             }
+            self.setSeen([skeletonID], true);
             CATMAID.TracingTool.goToNearestInNeuronOrSkeleton('skeleton', skeletonID,
                 model.api, model.projectId);
+          })
+          .on("click", "td .action-unsee", function() {
+            var skeletonID = rowToSkeletonID(this);
+            self.setSeen([skeletonID], false);
           })
           .on("click", "td .action-annotate", function() {
             var skeletonID = rowToSkeletonID(this);
@@ -555,7 +589,12 @@
    */
   SelectionTable.prototype.selectActiveNode = function(activeNode)
   {
-    this.highlight(activeNode ? activeNode.skeleton_id : null);
+    var skeletonId = activeNode ? activeNode.skeleton_id : null;
+    // Continue iterating from the active skeleton, if it is in this table
+    if (skeletonId && skeletonId in this.skeleton_ids) {
+      this.iteratorSkeletonId = skeletonId;
+    }
+    this.highlight(skeletonId);
   };
 
   /**
@@ -598,6 +637,109 @@
       SelectionTable._lastFocused = SelectionTable.getOrCreate();
 
     return SelectionTable._lastFocused;
+  };
+
+  /**
+   * Like getLastFocused(), but without creating a new selection table if there
+   * is none. Returns null in this case.
+   */
+  SelectionTable.getLastFocusedIfAny = function () {
+    if (SelectionTable._lastFocused === null) {
+      return SelectionTable.prototype.getFirstInstance() || null;
+    }
+    return SelectionTable._lastFocused;
+  };
+
+  /**
+   * Return the skeleton ID after (direction 1) or before (direction -1)
+   * <startSkeletonId> in <skeletonIds>. If the start skeleton isn't part of
+   * the list, the first (or last) skeleton is returned. Returns null if there
+   * is no skeleton in this direction.
+   */
+  SelectionTable.getIterationTarget = function(skeletonIds, startSkeletonId, direction) {
+    if (0 === skeletonIds.length) return null;
+    var startIndex = (startSkeletonId === null || startSkeletonId === undefined) ? -1 :
+        skeletonIds.findIndex(skid => skid == startSkeletonId);
+    var targetIndex;
+    if (-1 === startIndex) {
+      targetIndex = direction > 0 ? 0 : skeletonIds.length - 1;
+    } else {
+      targetIndex = startIndex + direction;
+    }
+    return (targetIndex >= 0 && targetIndex < skeletonIds.length) ?
+        skeletonIds[targetIndex] : null;
+  };
+
+  /**
+   * Go to the nearest node of the next (direction 1) or previous (direction
+   * -1) skeleton in the displayed order of this table, respecting filters.
+   * The skeleton is marked as seen.
+   */
+  SelectionTable.prototype.goToAdjacentSkeleton = function(direction) {
+    // Ignore further requests while the view is still moving
+    if (this.iterationPending) return Promise.resolve();
+
+    var skeletonIds = this.filteredSkeletons(false).map(function(skeleton) {
+      return skeleton.id;
+    });
+    if (0 === skeletonIds.length) {
+      CATMAID.warn("No skeletons to go to in " + this.getName());
+      return Promise.resolve();
+    }
+    var targetId = SelectionTable.getIterationTarget(skeletonIds,
+        this.iteratorSkeletonId, direction);
+    if (targetId === null) {
+      CATMAID.msg(this.getName(), direction > 0 ?
+          "Reached the last skeleton" : "Reached the first skeleton");
+      return Promise.resolve();
+    }
+
+    // Continue from the target, even if going there fails.
+    this.iteratorSkeletonId = targetId;
+    this.setSeen([targetId], true, false);
+    this.gui.showRow(skeletonIds.indexOf(targetId));
+
+    var model = this.skeletons[this.skeleton_ids[targetId]];
+    this.iterationPending = true;
+    return CATMAID.TracingTool.goToNearestInNeuronOrSkeleton('skeleton', targetId,
+        model.api, model.projectId)
+      .finally((function() {
+        this.iterationPending = false;
+      }).bind(this));
+  };
+
+  SelectionTable.prototype.goToNextSkeleton = function() {
+    return this.goToAdjacentSkeleton(1);
+  };
+
+  SelectionTable.prototype.goToPreviousSkeleton = function() {
+    return this.goToAdjacentSkeleton(-1);
+  };
+
+  SelectionTable.prototype.isSeen = function(skeletonId) {
+    return this.seenSkeletons.has(String(skeletonId));
+  };
+
+  /**
+   * Mark the passed in skeletons as seen or not seen. The table is updated,
+   * unless <update> is false.
+   */
+  SelectionTable.prototype.setSeen = function(skeletonIds, seen, update = true) {
+    for (var skeletonId of skeletonIds) {
+      if (seen) {
+        this.seenSkeletons.add(String(skeletonId));
+      } else {
+        this.seenSkeletons.delete(String(skeletonId));
+      }
+    }
+    if (update) {
+      this.gui.update();
+    }
+  };
+
+  SelectionTable.prototype.resetSeen = function() {
+    this.seenSkeletons.clear();
+    this.gui.update();
   };
 
   SelectionTable.prototype.toggleSelectAllSkeletonsUI = function() {
@@ -909,6 +1051,13 @@
       return o;
     }, {});
 
+    for (var removedId in removedModels) {
+      this.seenSkeletons.delete(removedId);
+      if (this.iteratorSkeletonId == removedId) {
+        this.iteratorSkeletonId = null;
+      }
+    }
+
     this.gui.update();
 
     if (!CATMAID.tools.isEmpty(removedModels)) {
@@ -924,6 +1073,8 @@
     this.gui.clear();
     this.next_color_index = 0;
     this.annotationMapping = null;
+    this.seenSkeletons.clear();
+    this.iteratorSkeletonId = null;
 
     if (!CATMAID.tools.isEmpty(removedModels)) {
       this.triggerRemove(removedModels);
@@ -1157,6 +1308,20 @@
   };
 
   /**
+   * Switch to the page that shows the row with the passed in index of the
+   * filtered skeleton list and reload the table.
+   */
+  SelectionTable.prototype.GUI.prototype.showRow = function(index) {
+    if (this.datatable) {
+      var pageLength = this.datatable.page.len();
+      if (pageLength > 0) {
+        this.datatable.page(Math.floor(index / pageLength));
+      }
+    }
+    this.update();
+  };
+
+  /**
    * Make the UI reload all cached data and refresh the display. If skeletonIDs is
    * an array with skeleton IDs, only rows representing these skeletons will be
    * invalidated.
@@ -1205,6 +1370,9 @@
             " of " + i.recordsDisplay + " neurons";
         if (i.recordsTotal !== i.recordsDisplay) {
           info += " (filtered from " + i.recordsTotal + " total neurons)";
+        }
+        if (this.table.seenSkeletons.size > 0) {
+          info += ", " + this.table.seenSkeletons.size + " seen";
         }
       }
     }
@@ -1342,7 +1510,10 @@
           "render": {
             "display": (data, type, row, meta) => {
               var name = CATMAID.NeuronNameService.getInstance(row.skeleton.api).getName(row.skeleton.id);
-              return '<a href="#" class="neuron-selection-link action-select">' +
+              var seen = this.table.isSeen(row.skeleton.id) ?
+                  '<i class="fa fa-check fa-fw clickable action-unsee" ' +
+                  'title="Seen, click to remove mark"></i>' : '';
+              return seen + '<a href="#" class="neuron-selection-link action-select">' +
                 (name ? name : "undefined") + '</a>';
             },
             "_": function(data, type, row, meta) {
@@ -1961,6 +2132,10 @@
                 return m;
               }, {});
 
+              // Restore seen marks
+              self.setSeen(foundSkeletons.filter(s => s.seen).map(s => s.skeleton_id),
+                  true, false);
+
               // Load models, respecting their order
               self._append(models, foundSkeletons.map(s => s.skeleton_id));
           });
@@ -1979,12 +2154,16 @@
     if (!filename) return;
 
     var data = this.filteredSkeletons().map(function(skeleton) {
-      return {
+      var entry = {
         'skeleton_id': skeleton.id,
         'color': '#' + skeleton.color.getHexString(),
         'opacity': skeleton.opacity
       };
-    });
+      if (this.isSeen(skeleton.id)) {
+        entry.seen = true;
+      }
+      return entry;
+    }, this);
 
     saveAs(new Blob([JSON.stringify(data, null, ' ')], {type: 'text/plain'}), filename);
   };

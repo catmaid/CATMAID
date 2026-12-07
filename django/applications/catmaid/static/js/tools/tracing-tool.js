@@ -1086,6 +1086,27 @@
     }));
 
     this.addAction(new CATMAID.Action({
+      helpText: "Go to the nearest node of the next skeleton in the last used " +
+          "selection widget and mark it as seen (<kbd>Shift</kbd>: previous skeleton)",
+      keyShortcuts: {
+        "J": [ "j", "Shift + j" ]
+      },
+      run: function (e) {
+        var selectionTable = CATMAID.SelectionTable.getLastFocusedIfAny();
+        if (!selectionTable) {
+          CATMAID.warn("There is no selection widget to go through");
+          return true;
+        }
+        if (e.shiftKey) {
+          selectionTable.goToPreviousSkeleton().catch(CATMAID.handleError);
+        } else {
+          selectionTable.goToNextSkeleton().catch(CATMAID.handleError);
+        }
+        return true;
+      }
+    }));
+
+    this.addAction(new CATMAID.Action({
       helpText: "Split this skeleton at the active node",
       buttonName: "skelsplitting",
       buttonID: 'trace_button_skelsplitting',

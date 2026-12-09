@@ -1349,7 +1349,9 @@
                                           weight: 10}});
           });
         } else {
-          CATMAID.info("No subgraph possible for '" + name + "' and tag '" + this.tag_title + "'");
+          CATMAID.info("No subgraph possible for '" + name + "' and tag '" + this.tag_text + "'");
+          unsplittable.push(skid);
+          return;
         }
       } else if (mode > 0) {
         // Synapse clustering: mode is the bandwidth

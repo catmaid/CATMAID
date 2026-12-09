@@ -1204,6 +1204,10 @@
     var additional = {edges: []};
 
     var unsplittable = [];
+    // Map of split skeleton ID vs function returning the part ID of a treenode.
+    // Connectors are only processed once all parts are known, so that partners
+    // that turn out to be unsplittable are treated as regular nodes.
+    var partFinders = {};
 
     Object.keys(morphology).forEach((function(skid) {
       var m = morphology[skid],
@@ -1418,13 +1422,18 @@
         });
       }
 
-      var findPartID = function(treenodeID) {
+      partFinders[skid] = function(treenodeID) {
         var IDs = Object.keys(parts);
         for (var i=0; i<IDs.length; ++i) {
           if (parts[IDs[i]](treenodeID)) return IDs[i];
         }
         return null;
       };
+    }).bind(this));
+
+    Object.keys(partFinders).forEach((function(skid) {
+      var m = morphology[skid],
+          findPartID = partFinders[skid];
 
       // ... and connected to all other nodes: preparing data
       // m[1] is the array of connectors as returned in json
@@ -1467,15 +1476,17 @@
                        post: {}};
           subedges[connectorID] = connector;
         }
-        connector.pre = node_id;
+        // The presynaptic part is set by the rows of the presynaptic skeleton,
+        // which can be processed before or after this one.
         if (presynaptic) {
-          if (undefined === this.subgraphs[targetSkid]) {
+          connector.pre = node_id;
+          if (!partFinders[targetSkid]) {
             var count = connector.post[targetSkid] || [0, 0, 0, 0, 0];
             count[confidence - 1] += 1;
             connector.post[targetSkid] = count;
           }
         } else {
-          if (undefined === this.subgraphs[sourceSkid]) connector.pre = sourceSkid;
+          if (!partFinders[sourceSkid]) connector.pre = sourceSkid;
           var count = connector.post[node_id] || [0, 0, 0, 0, 0];
           count[confidence - 1] += 1;
           connector.post[node_id] = count;

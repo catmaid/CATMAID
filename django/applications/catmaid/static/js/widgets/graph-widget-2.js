@@ -66,7 +66,8 @@
       labelStrategy: 'absolute',
       textColor: '#555',
       textOpacity: 1,
-      textOutlineWidth: 0.4,
+      // Wide enough to keep labels readable on top of edges
+      textOutlineWidth: 3,
       textOutlineOpacity: 1,
       minWidth: 0,
       // Key of GraphWidget2.EDGE_WIDTH_FUNCTIONS
@@ -3800,6 +3801,9 @@
         extent.x1, extent.y1, extent.x2 - extent.x1, extent.y2 - extent.y1);
     let renderer = cy.renderer();
 
+    // Edge labels are drawn after all edges, so that no edge covers a label
+    let edgeLabels = [];
+
     // Edge geometry is taken from the render cache of Cytoscape.js
     cy.edges().forEach(edge => {
       if (!GraphWidget2.isShown(edge)) return;
@@ -3825,20 +3829,18 @@
       };
       let label = edge.style('label');
       if (label) {
-        Object.assign(lineOptions, {
-          label: label,
-          labelOffsetX: 0,
-          labelOffsetY: 0,
-          labelX: rscratch.labelX,
-          labelY: rscratch.labelY,
-          labelStyle: {
-            'fill': edge.style('color'),
-            'stroke-width': '0px',
-            'font-family': 'Verdana',
-            'font-size': edge.style('font-size'),
-            'opacity': edge.style('text-opacity'),
-          },
-        });
+        edgeLabels.push([rscratch.labelX, rscratch.labelY, label, {
+          'fill': edge.style('color'),
+          // Outline as in the graph: a stroke drawn behind the fill
+          'stroke': edge.style('text-outline-color'),
+          'stroke-width': edge.style('text-outline-width'),
+          'stroke-opacity': edge.style('text-outline-opacity'),
+          'stroke-linejoin': 'round',
+          'paint-order': 'stroke',
+          'font-family': 'Verdana',
+          'font-size': edge.style('font-size'),
+          'opacity': edge.style('text-opacity'),
+        }]);
       }
       // "Arrow" means end marker here
       let arrow = edge.style('target-arrow-shape');
@@ -3858,6 +3860,10 @@
       svg.drawLine(rscratch.startX, rscratch.startY, rscratch.arrowEndX,
           rscratch.arrowEndY, lineStyle, lineOptions);
     });
+
+    for (let [x, y, label, style] of edgeLabels) {
+      svg.drawText(x, y, label, style);
+    }
 
     cy.nodes().forEach(node => {
       if (!GraphWidget2.isShown(node)) return;

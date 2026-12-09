@@ -1208,6 +1208,9 @@
     // Connectors are only processed once all parts are known, so that partners
     // that turn out to be unsplittable are treated as regular nodes.
     var partFinders = {};
+    // Map of part ID vs {pre, post} link counts binned by confidence, used
+    // like the overall counts of skeletons for relative edge labels.
+    var partCounts = {};
 
     Object.keys(morphology).forEach((function(skid) {
       var m = morphology[skid],
@@ -1464,6 +1467,14 @@
         if (connector_ids) connector_ids.push(connectorID);
         else map[other_skid] = [connectorID]; // OK to have some connectors repeated if they connect to it more than once.
 
+        // Count all links of the part, also to skeletons not in the graph
+        var counts = partCounts[node_id];
+        if (!counts) {
+          counts = {pre: [0, 0, 0, 0, 0], post: [0, 0, 0, 0, 0]};
+          partCounts[node_id] = counts;
+        }
+        (presynaptic ? counts.pre : counts.post)[confidence - 1] += 1;
+
         // Stop here if the other skeleton is not in the graph
         // (The accumulated partners will be used for the grow and find path operations.)
         if (!models[other_skid]) return;
@@ -1536,6 +1547,7 @@
     return {nodes: nodes, // ready to be appended to elements.nodes
             edges: additional.edges, // ready to be appended to elements.edges
             edges_raw: edges_raw, // to be processed with asEdge prior to appending to elements.edges
+            part_counts: partCounts, // link counts of parts, for relative edge labels
             unsplittable_skids: unsplittable}; // to be removed from this.subgraphs and re-added as regular nodes
   };
 
@@ -1670,6 +1682,15 @@
     // Recreate subgraphs
     if (subgraph_skids.length > 0) {
       var sg = this._recreateSubgraphs(morphology, models);
+
+      // Relative edge labels of parts use the part's own links
+      var preId = edgeLabelOptions.relationMap['presynaptic_to'],
+          postId = edgeLabelOptions.relationMap['postsynaptic_to'];
+      Object.keys(sg.part_counts).forEach(function(partId) {
+        var index = edgeLabelOptions.originIndex[partId] = {};
+        if (undefined !== preId) index[preId] = sg.part_counts[partId].pre;
+        if (undefined !== postId) index[postId] = sg.part_counts[partId].post;
+      });
 
       // Append all new nodes and edges from the subgraphs
       elements.nodes = elements.nodes.concat(sg.nodes);

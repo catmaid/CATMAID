@@ -3800,6 +3800,9 @@
     let svg = new CATMAID.SVGFactory(container.clientWidth, container.clientHeight,
         extent.x1, extent.y1, extent.x2 - extent.x1, extent.y2 - extent.y1);
     let renderer = cy.renderer();
+    // Edge geometry is only computed when edges are drawn. Computing their
+    // bounding box makes sure it exists, also before the first frame.
+    cy.edges().boundingBox();
 
     // Edge labels are drawn after all edges, so that no edge covers a label
     let edgeLabels = [];

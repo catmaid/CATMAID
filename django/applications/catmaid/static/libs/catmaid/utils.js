@@ -72,9 +72,14 @@ InstanceRegistry.prototype.getLastInstance = function() {
  * @param {API|Function} api     (Optional) Either an API instance to use for
  *                               all requested skeletons or a function that
  *                               returns an API instance given a skeleton ID.
+ * @param {Number}       concurrency (Optional) How many skeletons are
+ *                               requested at the same time, by default one.
+ *                               With more than one, fnLoadedOne is called in
+ *                               the order the responses arrive.
  */
 var fetchSkeletons = function(skeleton_ids, fnMakeURL, fnPost, fnLoadedOne, // jshint ignore:line
-    fnFailedLoading, fnDone, method, binaryTransfer, api = undefined) {
+    fnFailedLoading, fnDone, method, binaryTransfer, api = undefined,
+    concurrency = 1) {
   method = method || "POST";
   var cancelationRequested = false;
   var i = 0,
@@ -93,7 +98,14 @@ var fetchSkeletons = function(skeleton_ids, fnMakeURL, fnPost, fnLoadedOne, // j
         fnMissing();
       },
       cancelError = null,
-      loadOne = function(skeleton_id) {
+      errorSkeletonId = null,
+      // Index of the next skeleton to request and number of open requests
+      next = 0,
+      running = 0,
+      loadNext = function() {
+        let skeleton_id = skeleton_ids[next];
+        next += 1;
+        running += 1;
         CATMAID.fetch({
             url: fnMakeURL(skeleton_id),
             method: method,
@@ -101,12 +113,17 @@ var fetchSkeletons = function(skeleton_ids, fnMakeURL, fnPost, fnLoadedOne, // j
             responseType: (binaryTransfer ? 'arraybuffer' : undefined),
             decoder: binaryTransfer ? 'msgpack' : 'json',
             api: CATMAID.tools.isFn(api) ? api(skeleton_id) : api,
+            // Concurrent requests can't share the serial request queue
+            parallel: concurrency > 1,
           })
           .then(data => {
             try {
               fnLoadedOne(skeleton_id, data);
             } catch (e) {
-              cancelError = e;
+              if (!cancelError) {
+                cancelError = e;
+                errorSkeletonId = skeleton_id;
+              }
             }
           })
           .catch(error => {
@@ -118,27 +135,29 @@ var fetchSkeletons = function(skeleton_ids, fnMakeURL, fnPost, fnLoadedOne, // j
             fnFailedLoading(skeleton_id);
           })
           .then(() => {
+            running -= 1;
+            i += 1;
+            $('#counting-loaded-skeletons').text(i + " / " + skeleton_ids.length);
+            // Next iteration, unless loading was stopped
+            if (!cancelError && !cancelationRequested && next < skeleton_ids.length) {
+              loadNext();
+              return;
+            }
+            // Wait for the remaining open requests
+            if (running > 0) {
+              return;
+            }
             if (cancelError) {
               finish();
               CATMAID.handleError(cancelError);
-              CATMAID.msg("ERROR", `Problem loading skeleton ${skeleton_id}`);
+              CATMAID.msg("ERROR", `Problem loading skeleton ${errorSkeletonId}`);
             } else {
-               // Cancel if requested
-               if (cancelationRequested) {
-                 CATMAID.warn("Canceled skeleton loading");
-                 finish();
-                 fnDone();
-                 return;
-               }
-              // Next iteration
-              i += 1;
-              $('#counting-loaded-skeletons').text(i + " / " + skeleton_ids.length);
-              if (i < skeleton_ids.length) {
-                loadOne(skeleton_ids[i]);
-              } else {
-                finish();
-                fnDone();
+              // Cancel if requested
+              if (cancelationRequested && i < skeleton_ids.length) {
+                CATMAID.warn("Canceled skeleton loading");
               }
+              finish();
+              fnDone();
             }
           });
       };
@@ -163,7 +182,10 @@ var fetchSkeletons = function(skeleton_ids, fnMakeURL, fnPost, fnLoadedOne, // j
       }).bind(this));
   }
   if (skeleton_ids.length > 0) {
-    loadOne(skeleton_ids[0]);
+    let nRequests = Math.min(Math.max(1, concurrency), skeleton_ids.length);
+    for (let j=0; j<nRequests; ++j) {
+      loadNext();
+    }
   } else {
     fnDone();
   }

@@ -159,6 +159,9 @@
     this.allowedConnectorIds = null;
     // Counts filter runs, to ignore the results of outdated ones
     this.filterRun = 0;
+    // Arbors and volumes loaded by filter runs, reused by later runs until
+    // the skeletons are loaded again
+    this.filterInput = {};
     // Counts clear() calls, to ignore loads started before
     this.loadCounter = 0;
   };
@@ -874,6 +877,7 @@
     // Ignore pending filter runs and loads
     ++this.filterRun;
     ++this.loadCounter;
+    this.filterInput = {};
     this.allowedNodeIds = null;
     this.allowedConnectorIds = null;
     this.stopLayoutWorker();
@@ -907,6 +911,7 @@
       if (!this.skeletons.has(skeletonId)) continue;
       removedModels[skeletonId] = this.getSkeletonModel(skeletonId);
       this.skeletons.delete(skeletonId);
+      this.dropFilterInput(skeletonId);
       if (this.isGrouped(skeletonId)) {
         // Group nodes and their edges are rebuilt below
         groupsChanged = true;
@@ -986,6 +991,8 @@
       .then(skeletons => {
         // The widget was cleared while loading
         if (loadId !== this.loadCounter) return;
+        // Refresh reloads volumes of filter rules, too
+        if (isReload) this.filterInput = {};
         let addedModels = {};
         for (let [skeletonId, skeleton] of skeletons) {
           let model = models[skeletonId];
@@ -997,6 +1004,7 @@
           if (!loaded) addedModels[skeletonId] = model;
           skeleton.model = model.clone();
           this.skeletons.set(skeletonId, skeleton);
+          this.dropFilterInput(skeletonId);
         }
         return (restore ? this.prepareRestore(restore) : Promise.resolve())
           // Filter rules have to see new and changed skeletons as well
@@ -4284,8 +4292,10 @@
       return Promise.resolve().then(update);
     }
 
-    let filter = new CATMAID.SkeletonFilter(this.filterRules, skeletons);
-    return filter.execute()
+    // Arbors are loaded only once for all filter runs
+    let filter = new CATMAID.SkeletonFilter(this.filterRules, skeletons,
+        this.filterInput);
+    return filter.execute(undefined, true)
       .then(filtered => {
         // Rules or skeletons changed in the meantime, a newer run handles it
         if (run !== this.filterRun) return;
@@ -4296,6 +4306,16 @@
         return update();
       })
       .catch(CATMAID.handleError);
+  };
+
+  /**
+   * Forget the arbor that filter runs loaded for the passed in skeleton, so
+   * that the next run loads it again.
+   */
+  GraphWidget2.prototype.dropFilterInput = function(skeletonId) {
+    if (this.filterInput.skeletons) {
+      delete this.filterInput.skeletons[skeletonId];
+    }
   };
 
   /**

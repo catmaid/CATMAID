@@ -70,7 +70,17 @@ Graph Widget 2:
   MB instead of 0.5 MB for 938 neurons), but such a graph is loaded and laid
   out in about 5 s (drawn after about 9 s) instead of about 58 s.
 
+- Node filters: the neuron arbors loaded for node filters are kept until the
+  neurons are loaded again (e.g. with Refresh). Changing filter rules doesn't
+  load them again, unless a rule needs data that wasn't loaded yet.
+
 Miscellaneous:
+
+- Node filters in all widgets load up to four neuron arbors at a time instead
+  of one after another. With 200 neurons and four server processes, this took
+  about 55% of the time. Widgets that reuse filter input (e.g. the Volume
+  widget) now only load neurons that aren't loaded yet or lack data a filter
+  needs, instead of all neurons.
 
 - The compact-skeleton APIs now support a boolean with_edition_times parameter
   (default: false). If true, treenodes, connectors and tags are returned with

@@ -876,7 +876,11 @@
     ++this.loadCounter;
     this.allowedNodeIds = null;
     this.allowedConnectorIds = null;
-    if (this.cy) this.cy.elements().remove();
+    this.stopLayoutWorker();
+    if (this.cy) {
+      this.resumeDrawing();
+      this.cy.elements().remove();
+    }
     this.updateShowHiddenButton();
     this.prunePathOrigins();
     this.pruneSelections();
@@ -1792,10 +1796,13 @@
       fit: false,
       stop: () => {
         if (callback) callback();
+        // A newer layout run keeps drawing paused until it is done
+        if (this.drawingPausedFor === options) this.resumeDrawing();
         if (this.layout_fit) this.fitView();
       },
     });
     this.stopLayoutWorker();
+    this.resumeDrawing();
     if (options.name === 'spread') {
       this.runSpreadLayout(options);
     } else {
@@ -1824,6 +1831,13 @@
     if (nodes.length < 2 || width <= 0 || height <= 0) {
       cy.layout(options).run();
       return;
+    }
+
+    // Drawing a large graph blocks the page for seconds and is wasted while
+    // the layout moves all nodes. It is drawn once when the layout stops.
+    if (this.isLargeGraph()) {
+      this.pauseDrawing(options);
+      CATMAID.info("Laying out the graph, it is drawn when done");
     }
 
     let workerUrl = URL.createObjectURL(new Blob(
@@ -1862,6 +1876,22 @@
       this.layoutWorker.terminate();
       this.layoutWorker = null;
     }
+  };
+
+  /**
+   * Don't draw the graph until resumeDrawing() is called. Cytoscape.js skips
+   * all frames while it is batching. The passed in layout options identify
+   * the layout run that resumes drawing.
+   */
+  GraphWidget2.prototype.pauseDrawing = function(layoutOptions) {
+    if (!this.drawingPausedFor) this.cy.startBatch();
+    this.drawingPausedFor = layoutOptions;
+  };
+
+  GraphWidget2.prototype.resumeDrawing = function() {
+    if (!this.drawingPausedFor) return;
+    this.drawingPausedFor = null;
+    this.cy.endBatch();
   };
 
   // Same as the Spread layout of Cytoscape.js 2

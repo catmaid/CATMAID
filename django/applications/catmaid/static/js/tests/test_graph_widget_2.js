@@ -135,3 +135,24 @@ QUnit.test('Graph Widget 2: force-directed layout worker', function(assert) {
     minDist: 20,
   });
 });
+
+QUnit.test('Graph Widget 2: filter input on joins and close', function(assert) {
+  let originalProject = window.project;
+  window.project = {id: 1};
+  let joined = CATMAID.Skeletons.EVENT_SKELETONS_JOINED;
+  let widget = new CATMAID.GraphWidget2();
+  try {
+    widget.filterInput = {skeletons: {1: {}, 2: {}, 3: {}}};
+    // Skeleton 2 is joined into skeleton 1
+    CATMAID.Skeletons.trigger(joined, 2, 1);
+    assert.deepEqual(Object.keys(widget.filterInput.skeletons), ['2', '3'],
+        "The arbor of the remaining skeleton is dropped after a join");
+  } finally {
+    widget.destroy();
+    window.project = originalProject;
+  }
+  assert.deepEqual(widget.filterInput, {}, "Closing the widget drops the filter input");
+  widget.filterInput = {skeletons: {3: {}}};
+  CATMAID.Skeletons.trigger(joined, 1, 3);
+  assert.ok(widget.filterInput.skeletons[3], "A closed widget ignores joins");
+});

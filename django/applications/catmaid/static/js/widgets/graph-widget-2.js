@@ -164,6 +164,9 @@
     this.filterInput = {};
     // Counts clear() calls, to ignore loads started before
     this.loadCounter = 0;
+
+    CATMAID.Skeletons.on(CATMAID.Skeletons.EVENT_SKELETONS_JOINED,
+        this.handleSkeletonsJoined, this);
   };
 
   GraphWidget2.prototype = Object.create(CATMAID.SkeletonSource.prototype);
@@ -180,9 +183,12 @@
     this.unregisterInstance();
     this.unregisterSource();
     CATMAID.NeuronNameService.getInstance().unregister(this);
+    CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETONS_JOINED,
+        this.handleSkeletonsJoined, this);
     // Ignore pending filter runs and loads
     ++this.filterRun;
     ++this.loadCounter;
+    this.filterInput = {};
     // Stop the render loop and free the graph
     if (this.cy) {
       this.cy.destroy();
@@ -4316,6 +4322,16 @@
     if (this.filterInput.skeletons) {
       delete this.filterInput.skeletons[skeletonId];
     }
+  };
+
+  /**
+   * The skeleton that remains after a join has a different arbor. Only the
+   * filter input is dropped here, the graph keeps the old skeleton data until
+   * Refresh. The removed skeleton is handled by the skeleton source manager.
+   */
+  GraphWidget2.prototype.handleSkeletonsJoined = function(deletedSkeletonId,
+      resultSkeletonId) {
+    this.dropFilterInput(resultSkeletonId);
   };
 
   /**

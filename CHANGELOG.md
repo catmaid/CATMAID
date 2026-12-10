@@ -13,6 +13,66 @@
 
 ### Features and enhancements
 
+Graph Widget 2:
+
+- A new widget, Graph Widget 2, is meant to replace the Graph widget, which
+  remains available. It builds the graph from the individual links of
+  treenodes to connectors, instead of edges summarized by the server. All link
+  types are supported (synapses, gap junctions, attachments, etc.), with one
+  edge per link type and pair of nodes. It uses Cytoscape.js 3 instead of 2. A
+  help page describes all tabs and lists the old names of renamed controls.
+
+- What stays the same: for whole neurons it shows the same nodes and edges as
+  the Graph widget (compared on graphs with up to 938 neurons and 11,904
+  edges). Splits (axon/dendrite, axon/backbone/terminals, synapse clusters,
+  tags), groups, Grow (circles and paths), selection and alignment tools, named
+  selections, node filters, the exports (adjacency matrix, GML, SVG, Quantify,
+  Connectivity Matrix) and the Delete, j and Shift shortcuts give the same
+  results as in the Graph widget. Outbound relative edge labels are unchanged.
+  Graph widget files can be opened, including splits, which are computed
+  again. Tag splits aren't stored in these files, so those neurons are shown
+  unsplit with a warning.
+
+- Splits and groups: neurons are split at the treenode level, and a neuron can
+  also be split at the active node. Splitting works with active node filters.
+  Synapse cluster splits don't add unlabeled branch point nodes anymore. Groups
+  can contain parts of split neurons. Neurons passed on to other widgets keep
+  their own color and name instead of the group's.
+
+- Edges: inbound relative edge labels only count presynaptic partners (the
+  Graph widget also counted other postsynaptic links on the same connectors).
+  Relative labels of parts and groups use their own links. The edge filters are
+  named "Min. links", "Min. confidence" and "Synapse type", and "Show hidden"
+  doesn't bring back filtered edges. Hiding self edges is a persistent option.
+  Toggling link types doesn't reload data. Edge labels have a visible white
+  outline by default, also in the SVG export.
+
+- Analysis: Grow follows the link types selected in the Edges tab (the Graph
+  widget only used synapses). I/O, betweenness centrality, circles of hell,
+  unconnected nodes and the adjacency matrix only use shown edges and ignore
+  edges between parts of the same neuron. The Graph widget also included
+  hidden edges.
+
+- Layout and interface: the Spread layout computes its force-directed step in
+  the background and no longer blocks the page. Graphs with more than 2000
+  edges are laid out without animation and drawn faster while panning and
+  zooming. The Arbor and Springy layouts are gone (not available in
+  Cytoscape.js 3). Display settings moved from the Properties dialog to a View
+  tab, grid snapping to a new Align tab, and grouping to a Groups tab. Browser
+  prompts and alerts are replaced by dialogs and messages in the widget.
+
+- Saving: the widget saves its own JSON format with settings, neurons, splits,
+  groups, positions and selections. Connectivity isn't saved and is loaded
+  again when a file is opened.
+
+- Loading: the widget transfers more data than the Graph widget (e.g. about 7
+  MB instead of 0.5 MB for 938 neurons), but such a graph is loaded and laid
+  out in about 14 s instead of about 58 s.
+
+- API: compact-skeleton and compact-detail support `with_relation_ids`, and
+  compact-detail also `with_linked_nodes_only` and `split_node_ids`.
+  `graph/circlesofhell` and `graph/dps` accept an optional `link_types` list.
+
 Miscellaneous:
 
 - The compact-skeleton APIs now support a boolean with_edition_times parameter
@@ -37,6 +97,16 @@ Miscellaneous:
   with/without volumes.
 
 ### Bug fixes
+
+- Graph widget: synapses between two split neurons are now assigned to the
+  right parts. Before, they could turn into self loops, and synapses onto
+  neurons that couldn't be split were dropped.
+
+- Graph widget: with a tag split, neurons without the tag stay in the graph
+  unsplit. Before, they disappeared together with their edges.
+
+- Graph widget: relative edge labels work with split neurons and use each
+  part's own links. Before, they raised an error and the graph wasn't updated.
 
 
 

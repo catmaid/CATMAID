@@ -173,6 +173,7 @@
   };
 
   GraphWidget2.prototype.destroy = function() {
+    this.stopLayoutWorker();
     this.unregisterInstance();
     this.unregisterSource();
     CATMAID.NeuronNameService.getInstance().unregister(this);
@@ -1481,6 +1482,9 @@
         let selectionOrder = new Map(this.selectionOrder);
         this.cy.elements().remove();
         this.cy.add(elements);
+        // Panning and zooming large graphs uses an image of the graph, drawing
+        // all edges takes too long for every frame.
+        this.cy.renderer().textureOnViewport = this.isLargeGraph();
         if (restoredPositions) {
           this.cy.nodes().forEach(node => {
             let position = restoredPositions.get(this.getNodeKey(node));
@@ -1749,7 +1753,8 @@
    * fitView(), to respect the view options. Layouts don't move locked nodes.
    */
   GraphWidget2.LAYOUTS = [
-    {title: 'Spread (force-directed)', options: {name: 'spread'}},
+    // The force-directed step runs in a web worker, see runSpreadLayout()
+    {title: 'Spread (force-directed)', options: {name: 'spread', prelayout: false}},
     {title: 'Hierarchical', options: {name: 'breadthfirst'}},
     {title: 'Grid', options: {name: 'grid'}},
     {title: 'Circle', options: {name: 'circle'}},
@@ -1773,13 +1778,211 @@
    */
   GraphWidget2.prototype.runLayout = function(callback) {
     let layout = GraphWidget2.LAYOUTS[this.layoutIndex];
-    this.cy.layout(Object.assign({}, layout.options, {
+    let options = Object.assign({}, layout.options, {
       fit: false,
       stop: () => {
         if (callback) callback();
         if (this.layout_fit) this.fitView();
       },
-    })).run();
+    });
+    this.stopLayoutWorker();
+    if (options.name === 'spread') {
+      this.runSpreadLayout(options);
+    } else {
+      this.cy.layout(options).run();
+    }
+  };
+
+  /**
+   * Run the Spread layout like Cytoscape.js 2 did: a Fruchterman-Reingold
+   * force-directed layout of all nodes, followed by the Voronoi based spreading
+   * of the Spread extension. The Spread extension for Cytoscape.js 3 replaced
+   * the first step with a cose pre-layout, which blocks the page for large
+   * graphs and whose result it doesn't use. Therefore the first step runs in a
+   * web worker here and the extension only does the second one. Locked nodes
+   * keep their position.
+   */
+  GraphWidget2.prototype.runSpreadLayout = function(options) {
+    let cy = this.cy;
+    let nodes = cy.nodes();
+    let padding = options.padding === undefined ? 20 : options.padding;
+    let width = cy.width() - 2 * padding;
+    let height = cy.height() - 2 * padding;
+    // Each animation step redraws all edges, which takes too long for large
+    // graphs.
+    if (this.isLargeGraph()) options.animate = false;
+    if (nodes.length < 2 || width <= 0 || height <= 0) {
+      cy.layout(options).run();
+      return;
+    }
+
+    let workerUrl = URL.createObjectURL(new Blob(
+        [`(${GraphWidget2.forceDirectedLayoutWorker.toString()})();`],
+        {type: 'application/javascript'}));
+    let worker = new Worker(workerUrl);
+    this.layoutWorker = worker;
+    let finish = positions => {
+      worker.terminate();
+      URL.revokeObjectURL(workerUrl);
+      // A newer layout run or closing the widget replaced this worker
+      if (this.layoutWorker !== worker || !this.cy) return;
+      this.layoutWorker = null;
+      if (positions) {
+        nodes.positions((node, i) => positions[i]);
+      }
+      cy.layout(options).run();
+    };
+    worker.onmessage = event => finish(event.data);
+    worker.onerror = event => {
+      CATMAID.warn(`Couldn't compute the force-directed layout: ${event.message}`);
+      finish(null);
+    };
+    worker.postMessage({
+      nodeIds: nodes.map(node => node.id()),
+      edges: cy.edges().map(edge => [edge.source().id(), edge.target().id()]),
+      width: width,
+      height: height,
+      iterations: GraphWidget2.SPREAD_FORCE_DIRECTED_ITERATIONS,
+      minDist: options.minDist === undefined ? 20 : options.minDist,
+    });
+  };
+
+  GraphWidget2.prototype.stopLayoutWorker = function() {
+    if (this.layoutWorker) {
+      this.layoutWorker.terminate();
+      this.layoutWorker = null;
+    }
+  };
+
+  // Same as the Spread layout of Cytoscape.js 2
+  GraphWidget2.SPREAD_FORCE_DIRECTED_ITERATIONS = 50;
+
+  // Graphs with more edges are drawn and laid out in ways that keep the page
+  // responsive, e.g. without animation.
+  GraphWidget2.LARGE_GRAPH_EDGES = 2000;
+
+  GraphWidget2.prototype.isLargeGraph = function() {
+    return this.cy.edges().length > GraphWidget2.LARGE_GRAPH_EDGES;
+  };
+
+  /**
+   * Web worker code for the force-directed step of the Spread layout. This is
+   * the Fruchterman-Reingold implementation of the foograph library, as used by
+   * the Spread layout of Cytoscape.js 2: random start positions, a virtual
+   * center vertex per connected component to keep components together, and
+   * the result fitted into the layout area. It receives {nodeIds, edges,
+   * width, height, iterations, minDist} and answers with a list of {x, y} in
+   * the order of nodeIds. It must not use any variables from outside.
+   */
+  GraphWidget2.forceDirectedLayoutWorker = function() {
+    self.onmessage = function(event) {
+      let {nodeIds, edges, width, height, iterations, minDist} = event.data;
+      let n = nodeIds.length;
+      let index = new Map(nodeIds.map((id, i) => [id, i]));
+      let x = [], y = [];
+      for (let i = 0; i < n; ++i) {
+        x.push(Math.round(Math.random() * height));
+        y.push(Math.round(Math.random() * height));
+      }
+      // Attraction works along each link once, from source to target
+      let links = edges.map(([source, target]) => [index.get(source), index.get(target)]);
+      let k = Math.sqrt(width * height / n);
+
+      // Connected components, ignoring edge direction
+      let neighbors = Array.from({length: n}, () => []);
+      for (let [source, target] of links) {
+        neighbors[source].push(target);
+        neighbors[target].push(source);
+      }
+      let component = new Array(n).fill(-1);
+      let nComponents = 0;
+      for (let i = 0; i < n; ++i) {
+        if (component[i] !== -1) continue;
+        let stack = [i];
+        component[i] = nComponents;
+        while (stack.length > 0) {
+          let v = stack.pop();
+          for (let u of neighbors[v]) {
+            if (component[u] === -1) {
+              component[u] = nComponents;
+              stack.push(u);
+            }
+          }
+        }
+        ++nComponents;
+      }
+      // Connect all vertices of a component to a virtual center vertex, and
+      // all centers with each other.
+      if (nComponents > 1) {
+        for (let c = 0; c < nComponents; ++c) {
+          x.push(-1);
+          y.push(-1);
+        }
+        for (let i = 0; i < n; ++i) links.push([i, n + component[i]]);
+        for (let c1 = 0; c1 < nComponents; ++c1) {
+          for (let c2 = 0; c2 < nComponents; ++c2) {
+            if (c1 !== c2) links.push([n + c1, n + c2]);
+          }
+        }
+      }
+
+      let nVertices = x.length;
+      let dx = new Float64Array(nVertices), dy = new Float64Array(nVertices);
+      let t = width / 10, dt = t / (iterations + 1);
+      for (let q = 0; q < iterations; ++q) {
+        // Repulsion between all vertices
+        for (let v = 0; v < nVertices; ++v) {
+          dx[v] = 0;
+          dy[v] = 0;
+          for (let u = 0; u < nVertices; ++u) {
+            if (u === v) continue;
+            let difx = x[v] - x[u], dify = y[v] - y[u];
+            let d = Math.max(minDist, Math.sqrt(difx * difx + dify * dify));
+            let force = 0.5 * k * k / d;
+            dx[v] += (difx / d) * force;
+            dy[v] += (dify / d) * force;
+          }
+        }
+        // Attraction along links
+        for (let [v, u] of links) {
+          let difx = x[v] - x[u], dify = y[v] - y[u];
+          let d = Math.max(minDist, Math.sqrt(difx * difx + dify * dify));
+          let force = 1.5 * d * d / k;
+          dx[v] -= (difx / d) * force;
+          dy[v] -= (dify / d) * force;
+          dx[u] += (difx / d) * force;
+          dy[u] += (dify / d) * force;
+        }
+        // Limit the displacement to the temperature, which cools down
+        for (let v = 0; v < nVertices; ++v) {
+          let d = Math.max(minDist, Math.sqrt(dx[v] * dx[v] + dy[v] * dy[v]));
+          x[v] = Math.round(x[v] + (dx[v] / d) * Math.min(d, t));
+          y[v] = Math.round(y[v] + (dy[v] / d) * Math.min(d, t));
+        }
+        t -= dt;
+      }
+
+      // Fit the real vertices into 80% of the area, keeping the aspect ratio,
+      // and center them.
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i < n; ++i) {
+        minX = Math.min(minX, x[i]);
+        minY = Math.min(minY, y[i]);
+        maxX = Math.max(maxX, x[i]);
+        maxY = Math.max(maxY, y[i]);
+      }
+      let scale = Math.min(0.8 * width / (maxX - minX || 1), 0.8 * height / (maxY - minY || 1));
+      let offsetX = (width - (maxX - minX) * scale) / 2;
+      let offsetY = (height - (maxY - minY) * scale) / 2;
+      let positions = [];
+      for (let i = 0; i < n; ++i) {
+        positions.push({
+          x: (x[i] - minX) * scale + offsetX,
+          y: (y[i] - minY) * scale + offsetY,
+        });
+      }
+      self.postMessage(positions);
+    };
   };
 
   GraphWidget2.prototype.relayout = function() {

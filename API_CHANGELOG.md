@@ -22,6 +22,11 @@ included in this changelog.
   The new parameter 'with_edition_times' can now be used to return the edition
   time for every returned treenode, connector and labe/tag.
 
+- `GET /{project_id}/skeletons/compact-skeleton` and `compact-detail`:
+  Support `with_relation_ids`, and compact-detail also `with_linked_nodes_only`
+  and `split_node_ids`. `graph/circlesofhell` and `graph/dps` accept an
+  optional `link_types` list.
+
 - `POST /{project_id}/skeletons/reroot`:
   A successful reroot operation now returns also the new root node's edition
   time.

@@ -70,10 +70,6 @@ Graph Widget 2:
   MB instead of 0.5 MB for 938 neurons), but such a graph is loaded and laid
   out in about 5 s (drawn after about 9 s) instead of about 58 s.
 
-- API: compact-skeleton and compact-detail support `with_relation_ids`, and
-  compact-detail also `with_linked_nodes_only` and `split_node_ids`.
-  `graph/circlesofhell` and `graph/dps` accept an optional `link_types` list.
-
 Miscellaneous:
 
 - The compact-skeleton APIs now support a boolean with_edition_times parameter

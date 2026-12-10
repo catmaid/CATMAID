@@ -55,11 +55,12 @@ Graph Widget 2:
 
 - Layout and interface: the Spread layout computes its force-directed step in
   the background and no longer blocks the page. Graphs with more than 2000
-  edges are laid out without animation and drawn faster while panning and
-  zooming. The Arbor and Springy layouts are gone (not available in
-  Cytoscape.js 3). Display settings moved from the Properties dialog to a View
-  tab, grid snapping to a new Align tab, and grouping to a Groups tab. Browser
-  prompts and alerts are replaced by dialogs and messages in the widget.
+  edges are laid out without animation, drawn only once the layout is done and
+  drawn faster while panning and zooming. The Arbor and Springy layouts are
+  gone (not available in Cytoscape.js 3). Display settings moved from the
+  Properties dialog to a View tab, grid snapping to a new Align tab, and
+  grouping to a Groups tab. Browser prompts and alerts are replaced by dialogs
+  and messages in the widget.
 
 - Saving: the widget saves its own JSON format with settings, neurons, splits,
   groups, positions and selections. Connectivity isn't saved and is loaded
@@ -67,7 +68,7 @@ Graph Widget 2:
 
 - Loading: the widget transfers more data than the Graph widget (e.g. about 7
   MB instead of 0.5 MB for 938 neurons), but such a graph is loaded and laid
-  out in about 14 s instead of about 58 s.
+  out in about 5 s (drawn after about 9 s) instead of about 58 s.
 
 - API: compact-skeleton and compact-detail support `with_relation_ids`, and
   compact-detail also `with_linked_nodes_only` and `split_node_ids`.

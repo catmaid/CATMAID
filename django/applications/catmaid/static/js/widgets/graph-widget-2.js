@@ -177,6 +177,14 @@
     this.unregisterInstance();
     this.unregisterSource();
     CATMAID.NeuronNameService.getInstance().unregister(this);
+    // Ignore pending filter runs and loads
+    ++this.filterRun;
+    ++this.loadCounter;
+    // Stop the render loop and free the graph
+    if (this.cy) {
+      this.cy.destroy();
+      this.cy = null;
+    }
   };
 
   GraphWidget2.prototype.getWidgetConfiguration = function() {
@@ -1376,6 +1384,8 @@
   GraphWidget2.prototype.updateGraph = function(restoredPositions) {
     return this.computeEdges()
       .then(edges => {
+        // The widget was closed in the meantime
+        if (!this.cy) return;
         let positions = {};
         let memberPositions = {};
         let skeletonPositions = {};

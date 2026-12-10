@@ -11,9 +11,10 @@
       let attributes = [];
 
       let promiseN5wasm = (new Function("return import('{% static 'libs/n5-wasm/n5_wasm.js' %}')"))()
-        .then(n5wasm =>
-          wasm_bindgen("{% static 'libs/n5-wasm/n5_wasm_bg.wasm' %}")
-          .then(() => wasm_bindgen));
+        .then(() =>
+          // The global n5_wasm variable is created in n5_wasm.js
+          n5_wasm({module_or_path: "{% static 'libs/n5-wasm/n5_wasm_bg.wasm' %}"})
+          .then(() => n5_wasm));
 
       let datasetScalePath = function(zoomLevel) {
         return datasetBase + (hasScaleLevels ? '/s' + zoomLevel : '');

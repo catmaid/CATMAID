@@ -60,6 +60,28 @@
       this.prefetch = new Set(this.prefetchOrder);
       this._prefetchTimeout = null;
       this.prefetchDelay = 500;
+
+      // Abort controllers for the block reads of the current view and of the
+      // current prefetch. They are replaced on every view change and abort
+      // block reads that aren't needed anymore.
+      this._viewRequests = null;
+      this._prefetchRequests = null;
+    }
+
+    unregister() {
+      window.clearTimeout(this._prefetchTimeout);
+      if (this._viewRequests) this._viewRequests.abort();
+      if (this._prefetchRequests) this._prefetchRequests.abort();
+      // The constructor unregisters before the cache is initialized if the
+      // source doesn't provide image blocks.
+      if (this._blockCache) {
+        this._blockCache.queue.get('prefetch' + this.stackViewer.getId()).length = 0;
+        this._blockCache.off(
+            CATMAID.ImageBlock.Cache.EVENT_BLOCK_CHANGED,
+            this._onBlockChanged, this);
+      }
+
+      super.unregister();
     }
 
     initCache(capacity = undefined) {
@@ -334,9 +356,15 @@
         let prepare = this.tileSource.prefersCombinedRequests() ?
             this._populateCache(tileInfo.zoom, toLoad.map(x => x[1])) :
             Promise.resolve([]);
+        let previousViewRequests = this._viewRequests;
+        let viewRequests = this._viewRequests = new AbortController();
+        let readOptions = {
+          priority: CATMAID.ImageBlock.Cache.PRIORITY_VIEW,
+          signal: viewRequests.signal,
+        };
         prepare.then(() => {
-              Promise.all(toLoad.map(([[i, j], coord]) => this
-                  ._readBlock(...coord.slice(0, 4))
+              let loaded = Promise.all(toLoad.map(([[i, j], coord]) => this
+                  ._readBlock(...coord.slice(0, 4), readOptions)
                   .then(block => {
                     if (this._context.renderer === null) return; // Layer was destroyed.
                     if (!this._tilesBuffer || !this._tilesBuffer[i] || !this._tilesBuffer[i][j] ||
@@ -348,10 +376,21 @@
                     this._tilesBuffer[i][j].coord = coord;
                     this._tilesBuffer[i][j].loaded = true;
                   })
-              )).then(this._swapBuffers.bind(this, false, this._swapBuffersTimeout));
+                  .catch(ignoreAbortError)
+              ));
+              // Only cancel reads of the previous view after reads of this view
+              // are made, so that blocks needed by both are not loaded twice.
+              if (previousViewRequests) previousViewRequests.abort();
+              loaded.then(this._swapBuffers.bind(this, false, this._swapBuffersTimeout));
             });
         loading = true;
       } else if (!loading) {
+        // All needed blocks are shown, blocks still loading for a previous
+        // view aren't needed anymore.
+        if (this._viewRequests) {
+          this._viewRequests.abort();
+          this._viewRequests = null;
+        }
         this._oldZoom = this._swapZoom;
         this._oldZ    = this._swapZ;
         this._renderIfReady();
@@ -374,10 +413,10 @@
       return this._blockCache.readBlocks(zoomLevel, locations);
     }
 
-    _readBlock(zoomLevel, x, y, z) {
+    _readBlock(zoomLevel, x, y, z, options = undefined) {
       let blockCoord = CATMAID.tools.permute([x, y, z], this.recipDimPerm);
 
-      return this._blockCache.readBlock(zoomLevel, ...blockCoord)
+      return this._blockCache.readBlock(zoomLevel, ...blockCoord, options)
         .then(block => {
           if (block) block = block.transpose(...this.dimPerm);
 
@@ -638,16 +677,49 @@
     _queuePrefetch() {
       let scaledStackPosition = this.stackViewer.scaledPositionInStack(this.stack);
 
+      let previousPrefetchRequests = this._prefetchRequests;
+      let prefetchRequests = this._prefetchRequests = new AbortController();
+      let readOptions = {
+        priority: CATMAID.ImageBlock.Cache.PRIORITY_PREFETCH,
+        signal: prefetchRequests.signal,
+      };
+
+      let coords = this.prefetchOrder
+        .filter(p => this.prefetch.has(p))
+        .reduce((coords, p) => {
+          coords.push(...p.coordinatesFor(this, scaledStackPosition));
+          return coords;
+        }, []);
+
       let queue = this._blockCache.queue.get('prefetch' + this.stackViewer.getId());
       queue.length = 0;
-      this.prefetchOrder
-        .filter(p => this.prefetch.has(p))
-        .forEach(p => queue.push(...p.coordinatesFor(this, scaledStackPosition)));
+      // The queue is processed from its end, so add blocks in reverse to
+      // prefetch them in the order of the prefetch policies.
+      for (let i = coords.length - 1; i >= 0; --i) {
+        let coord = coords[i];
+        if (this._blockCache.has(...coord)) continue;
+        if (this._blockCache.isLoading(...coord)) {
+          // Keep blocks loading that are still prefetched.
+          this._blockCache.readBlock(...coord, readOptions).catch(ignoreAbortError);
+        } else {
+          queue.push([...coord, readOptions]);
+        }
+      }
+
+      // Cancel prefetching of blocks that aren't prefetched anymore.
+      if (previousPrefetchRequests) previousPrefetchRequests.abort();
+
       this._blockCache.queue.dispatch();
     }
   }
 
   CATMAID.PixiImageBlockLayer = PixiImageBlockLayer;
+
+  function ignoreAbortError(error) {
+    if (!CATMAID.PromiseWorker.isAbortError(error)) {
+      throw error;
+    }
+  }
 
   function sliceDtypeToBlockDtype(sliceDtype) {
     if (sliceDtype.startsWith('big')) {

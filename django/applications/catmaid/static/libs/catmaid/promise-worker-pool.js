@@ -52,43 +52,91 @@ CATMAID.PromiseWorkerPool = class PromiseWorkerPool {
     return worker;
   }
 
+  /**
+   * Remove and return the queued message with the highest priority. Messages
+   * with the same priority are dispatched in the order they were posted.
+   */
+  _takeNext() {
+    let next = -1;
+    let nextPriority = -Infinity;
+    for (let i = 0; i < this._messageQueue.length; ++i) {
+      let priority = this._messageQueue[i].options.priority || 0;
+      if (priority > nextPriority) {
+        next = i;
+        nextPriority = priority;
+      }
+    }
+    return next === -1 ? undefined : this._messageQueue.splice(next, 1)[0];
+  }
+
   dispatch(worker) {
-    if (this._messageQueue.length) {
+    let entry = this._takeNext();
+    if (entry) {
       if (this._idle.has(worker)) {
         this._idle.delete(worker);
         this._busy.add(worker);
       }
 
-      let [message, resolve, reject] = this._messageQueue.shift();
-      worker.postMessage(message)
-        .then(result => resolve(result))
-        .catch(error => reject(error))
+      if (entry.cleanup) entry.cleanup();
+      worker.postMessage(entry.message, {signal: entry.options.signal})
+        .then(result => entry.resolve(result))
+        .catch(error => entry.reject(error))
         .finally(() => this.complete(worker));
     }
   }
 
-  postMessage(message) {
+  /**
+   * Send a message to the next available worker. Queued messages are
+   * dispatched by priority (`options.priority`, higher first, default 0).
+   * The priority is read when a message is dispatched, so it can still be
+   * changed while the message is queued. If `options.signal` is aborted, a
+   * queued message is removed from the queue and its promise is rejected. If
+   * the message is already running and its worker is abortable, the worker is
+   * asked to cancel it.
+   */
+  postMessage(message, options = {}) {
+    let signal = options.signal;
+    if (signal && signal.aborted) {
+      return Promise.reject(CATMAID.PromiseWorker.abortReason(signal));
+    }
+
     return new Promise((resolve, reject) => {
-      this._messageQueue.push([message, resolve, reject]);
+      let entry = {message, options, resolve, reject};
+
+      if (signal) {
+        let onAbort = () => {
+          let index = this._messageQueue.indexOf(entry);
+          if (index !== -1) {
+            this._messageQueue.splice(index, 1);
+            reject(CATMAID.PromiseWorker.abortReason(signal));
+          }
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        entry.cleanup = () => signal.removeEventListener('abort', onAbort);
+      }
+
+      this._messageQueue.push(entry);
 
       if (this._idle.size) {
         this.dispatch(this._idle.values().next().value);
       } else if (this.size() < this.maxWorkers) {
-        this.spawn().then(worker => this.dispatch(worker));
+        // The new worker takes the next message once it is initialized.
+        this.spawn();
       }
     });
   }
 
   terminate() {
-    this._worker.terminate();
+    window.clearTimeout(this._idleTimeout);
     for (let worker of this._busy) {
       worker.terminate();
     }
     for (let worker of this._idle) {
       worker.terminate();
     }
-    for (let [, , reject] of this._messageQueue) {
-      reject();
+    for (let entry of this._messageQueue) {
+      if (entry.cleanup) entry.cleanup();
+      entry.reject();
     }
     this._idle.clear();
     this._busy.clear();

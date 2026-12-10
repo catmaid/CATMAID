@@ -581,7 +581,12 @@
       throw new CATMAID.NotImplementedError();
     }
 
-    readBlock(zoomLevel, xi, yi, zi) {
+    /**
+     * Read a block. Implementations may use the optional `options.priority`
+     * (see `CATMAID.ImageBlock.Cache.PRIORITY_*`) and should cancel the
+     * request if `options.signal` is aborted.
+     */
+    readBlock(zoomLevel, xi, yi, zi, options = {}) {
       throw new CATMAID.NotImplementedError();
     }
 
@@ -594,6 +599,14 @@
     }
   };
 
+
+  /**
+   * Get the browser fetch priority hint for a block read.
+   */
+  function blockFetchPriority(options) {
+    if (options.priority === undefined) return 'auto';
+    return options.priority >= CATMAID.ImageBlock.Cache.PRIORITY_VIEW ? 'high' : 'low';
+  }
 
   /**
    * Image block source type for N5 datasets.
@@ -650,10 +663,18 @@
         // This is done inside a Function/eval so that Firefox does not fail
         // to parse this whole file because of the dynamic import.
         const jsPath = CATMAID.makeStaticURL('libs/n5-wasm/n5_wasm.js');
+        const wasmPath = CATMAID.makeStaticURL('libs/n5-wasm/n5_wasm_bg.wasm');
         this.promiseN5wasm = (new Function(`return import('${jsPath}')`))()
-            .then(n5wasm =>
-                wasm_bindgen(CATMAID.makeStaticURL('libs/n5-wasm/n5_wasm_bg.wasm'))
-                .then(() => wasm_bindgen));
+            // Compile the module here, so that it can be passed to workers.
+            .then(() => fetch(wasmPath))
+            .then(response => response.arrayBuffer())
+            .then(bytes => WebAssembly.compile(bytes))
+            .then(wasmModule => {
+              N5ImageBlockSource.wasmModule = wasmModule;
+              // The global n5_wasm variable is created in n5_wasm.js
+              return n5_wasm({module_or_path: wasmModule});
+            })
+            .then(() => n5_wasm);
       }
 
       return this.promiseN5wasm;
@@ -745,15 +766,22 @@
           undefined;
     }
 
-    readBlock(zoomLevel, ...sourceCoord) {
+    readBlock(zoomLevel, x, y, z, options = {}) {
       return this.promiseReady.then(() => {
         let path = this.datasetPath(zoomLevel);
         let dataAttrs = this.datasetAttributes[zoomLevel];
 
-        let blockCoord = CATMAID.tools.permute(sourceCoord, this.reciprocalSliceDims);
+        let blockCoord = CATMAID.tools.permute([x, y, z], this.reciprocalSliceDims);
 
-        return this.reader
-            .read_block_with_etag(path, dataAttrs, blockCoord.map(BigInt))
+        let reader = this.reader.with_request_init({
+          signal: options.signal,
+          priority: blockFetchPriority(options),
+        });
+        // The request doesn't reference the reader, so it can be freed now.
+        let request = reader.read_block_with_etag(path, dataAttrs, blockCoord.map(BigInt));
+        reader.free();
+
+        return request
             .then(block => {
               if (block) {
                 let etag = block.get_etag();
@@ -833,10 +861,11 @@
         this.workers = new CATMAID.PromiseWorkerPool(
           () => { return {
             worker: new CATMAID.PromiseWorker(
-              new Worker(CATMAID.makeStaticURL('libs/n5-wasm/n5_wasm_worker.js'))
+              new Worker(CATMAID.makeStaticURL('libs/n5-wasm/n5_wasm_worker.js')),
+              {abortable: true}
             ),
             init: (worker) => worker.postMessage([
-              [wasm_bindgen.__wbindgen_wasm_module],
+              CATMAID.N5ImageBlockSource.wasmModule,
               this.rootURL,
             ]),
           };}
@@ -844,17 +873,24 @@
       });
     }
 
-    readBlock(zoomLevel, ...sourceCoord) {
+    readBlock(zoomLevel, x, y, z, options = {}) {
       return this.promiseReady.then(() => {
         let path = this.datasetPath(zoomLevel);
         let dataAttrs = this.datasetAttributes[zoomLevel];
 
         if (!dataAttrs) return {block: null, etag: undefined};
 
-        let blockCoord = CATMAID.tools.permute(sourceCoord, this.reciprocalSliceDims);
+        let blockCoord = CATMAID.tools.permute([x, y, z], this.reciprocalSliceDims);
 
+        // The worker pool dispatches by `options.priority` and aborts with
+        // `options.signal`.
         return this.workers
-            .postMessage([path, dataAttrs.to_json(), blockCoord.map(BigInt)])
+            .postMessage([
+              path,
+              dataAttrs.to_json(),
+              blockCoord.map(BigInt),
+              blockFetchPriority(options),
+            ], options)
             .then(block => {
               if (block) {
                 let n = 1;
@@ -1154,7 +1190,8 @@
           undefined;
     }
 
-    readBlock(zoomLevel, ...sourceCoord) {
+    readBlock(zoomLevel, x, y, z, options = {}) {
+      let sourceCoord = [x, y, z];
       return this.promiseReady.then(() => {
         let path = this.datasetPath(zoomLevel);
         let dataAttrs = this.datasetAttributes;
@@ -1310,7 +1347,8 @@
       });
     }
 
-    readBlock(zoomLevel, ...sourceCoord) {
+    readBlock(zoomLevel, x, y, z, options = {}) {
+      let sourceCoord = [x, y, z];
       return this.promiseReady.then(() => {
         let path = this.datasetPath(zoomLevel);
         let dataAttrs = this.datasetAttributes;

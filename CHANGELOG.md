@@ -166,6 +166,14 @@ Miscellaneous:
   used. `CATMAID.ConvexHullVolume.showCompartments()` passed on its arguments in
   the wrong order and failed.
 
+- Image block layers (N5 mirrors): blocks of the current view are now loaded
+  before prefetched blocks. Block requests that aren't needed anymore (e.g.
+  after moving to another location or closing a stack) are now canceled, also
+  if they are already running.
+
+- Image block layers: a failed N5 block request doesn't block one of the
+  loading workers anymore.
+
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

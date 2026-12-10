@@ -31,16 +31,20 @@
       this._stateIDs = new Map();
       this._dirty = new Set();
 
+      // Running single block requests, by block key.
+      this._requests = new Map();
+
       this._cache.on(CATMAID.LRUCache.EVENT_EVICTED, this._onBlockEviction, this);
       CATMAID.asEventSource(this);
 
+      // Queued coordinates are [zoomLevel, x, y, z, options], see readBlock().
       this.queue = new CATMAID.MultiQueueDispatcher(
         this.source.prefersCombinedRequests() ?
             // Assume same zoom level
             coords => this.readBlocks(coords[0][0], coords) :
-            coord => this.readBlock(...coord),
+            coord => this.readBlock(...coord).catch(ignoreAbortError),
         4,
-        () => this._deduper.pending(),
+        () => this._deduper.pending() + this._requests.size,
         this.source.prefersCombinedRequests(),
         // Filter function that will only allow set requests of same zoom level
         // as last coord in queue.
@@ -90,27 +94,82 @@
         });
     }
 
-    readBlock(...zoomBlockCoord) {
-      let blockKey = zoomBlockCoord.join('/');
+    /**
+     * Read a block from the cache or, if it isn't cached, from the source.
+     * Concurrent reads of the same block share one source request.
+     *
+     * @param {Object} options (optional) The `priority` of the read (default:
+     *                         `Cache.PRIORITY_VIEW`) and an `AbortSignal`
+     *                         (`signal`) to cancel it. The source request is
+     *                         only canceled once all reads that share it are
+     *                         aborted, and its priority is the highest of
+     *                         theirs. Reads without signal can't be canceled.
+     * @returns {Promise} Resolves with the block. Rejects with an
+     *                    `AbortError` if aborted.
+     */
+    readBlock(zoomLevel, x, y, z, {priority = ImageBlock.Cache.PRIORITY_VIEW, signal} = {}) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
       let block = this._cache.get(blockKey);
 
       if (block) {
         return Promise.resolve(block);
       }
 
-      let blockPromise = this._deduper.dedup(
-          blockKey,
-          () => this.source.readBlock(...zoomBlockCoord));
+      if (signal && signal.aborted) {
+        return Promise.reject(CATMAID.PromiseWorker.abortReason(signal));
+      }
 
-      return blockPromise
-          .then(block_data => {
-            if (!block_data) return undefined;
-            const {block, etag} = block_data;
-            this._stateIDs.set(blockKey, etag);
-            this._cache.set(blockKey, block);
-            this.queue.dispatch();
-            return block;
-          });
+      // Blocks can also be part of a running combined request.
+      let combinedRequest = this._deduper.get(blockKey);
+      if (combinedRequest) {
+        return combinedRequest.then(blockEntry => blockEntry ? blockEntry.block : undefined);
+      }
+
+      let request = this._requests.get(blockKey);
+      if (request) {
+        request.priority = Math.max(request.priority, priority);
+      } else {
+        request = new BlockRequest(priority, () => {
+          // Aborted requests can't be shared anymore.
+          if (this._requests.get(blockKey) === request) {
+            this._requests.delete(blockKey);
+          }
+        });
+        this._requests.set(blockKey, request);
+        // The request is passed on as options, so that sources can use its
+        // current priority and its signal.
+        request.promise = this.source.readBlock(zoomLevel, x, y, z, request)
+            .then(block_data => {
+              if (!block_data) return undefined;
+              const {block, etag} = block_data;
+              this._stateIDs.set(blockKey, etag);
+              this._cache.set(blockKey, block);
+              return block;
+            })
+            .finally(() => {
+              if (this._requests.get(blockKey) === request) {
+                this._requests.delete(blockKey);
+              }
+              this.queue.dispatch();
+            });
+      }
+
+      return request.addReader(signal);
+    }
+
+    /**
+     * Whether a block is cached.
+     */
+    has(zoomLevel, x, y, z) {
+      return this._cache.has([zoomLevel, x, y, z].join('/'));
+    }
+
+    /**
+     * Whether a block is currently requested from the source.
+     */
+    isLoading(zoomLevel, x, y, z) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      return this._requests.has(blockKey) || !!this._deduper.get(blockKey);
     }
 
     setBlock(zoomLevel, x, y, z, block) {
@@ -142,6 +201,57 @@
   };
 
   ImageBlock.Cache.DEFAULT_CAPACITY = 256;
+
+  // Blocks that are needed for the current view are loaded before blocks that
+  // are only prefetched.
+  ImageBlock.Cache.PRIORITY_PREFETCH = 0;
+  ImageBlock.Cache.PRIORITY_VIEW = 1;
+
+  /**
+   * A source request for a single block, shared by all reads of the block. It
+   * is aborted once all its abortable readers are aborted, unless it also has
+   * a reader that can't be aborted.
+   */
+  class BlockRequest {
+    constructor(priority, onAbort) {
+      this.priority = priority;
+      this._controller = new AbortController();
+      this.signal = this._controller.signal;
+      this._onAbort = onAbort;
+      this._abortableReaders = 0;
+      this._pinned = false;
+      this.promise = null;
+    }
+
+    addReader(signal) {
+      if (!signal) {
+        this._pinned = true;
+        return this.promise;
+      }
+
+      this._abortableReaders++;
+      return new Promise((resolve, reject) => {
+        let abort = () => {
+          reject(CATMAID.PromiseWorker.abortReason(signal));
+          this._abortableReaders--;
+          if (this._abortableReaders === 0 && !this._pinned) {
+            this._onAbort();
+            this._controller.abort();
+          }
+        };
+        signal.addEventListener('abort', abort, {once: true});
+        this.promise
+          .then(resolve, reject)
+          .finally(() => signal.removeEventListener('abort', abort));
+      });
+    }
+  }
+
+  function ignoreAbortError(error) {
+    if (!CATMAID.PromiseWorker.isAbortError(error)) {
+      throw error;
+    }
+  }
 
   ImageBlock.Cache.EVENT_BLOCK_CHANGED = 'imageblock_cache_event_block_changed';
   ImageBlock.Cache.EVENT_DIRTY_BLOCK_EVICTED = 'imageblock_cache_event_dirty_block_evicted';

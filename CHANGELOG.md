@@ -89,6 +89,9 @@ Miscellaneous:
   With current Erlang versions, RabbitMQ 3.12 from Ubuntu didn't start anymore,
   which made the container hang at startup unless Celery and ASGI were disabled.
 
+- Docker: the ASGI channel layer can connect to RabbitMQ again. Its URL wasn't
+  accepted by channels_rabbitmq, which made WebSocket messages hang.
+
 - Node filters in all widgets load up to four neuron arbors at a time instead
   of one after another. With 200 neurons and four server processes, this took
   about 55% of the time. Widgets that reuse filter input (e.g. the Volume

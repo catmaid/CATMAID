@@ -254,7 +254,7 @@ init_catmaid () {
   'default': {
       'BACKEND': 'channels_rabbitmq.core.RabbitmqChannelLayer',
       'CONFIG': {
-          'host': 'amqp://guest:guest@localhost:5672//',
+          'host': 'amqp://guest:guest@localhost:5672/%2F',
       },
   },
 }" >> mysite/settings.py

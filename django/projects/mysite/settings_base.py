@@ -77,7 +77,8 @@ INSTALLED_APPS = (
     'pipeline',
     'rest_framework',
     'rest_framework.authtoken',
-    'rest_framework_swagger',
+    'drf_spectacular',
+    'drf_spectacular_sidecar',
     'channels',
     'allauth',
     'allauth.account',
@@ -485,7 +486,7 @@ REST_FRAMEWORK = {
     # If no authentication is possible, use guardian's anonymous user
     'UNAUTHENTICATED_USER': 'guardian.utils.get_anonymous_user',
     'VIEW_DESCRIPTION_FUNCTION': 'custom_rest_swagger_googledoc.get_googledocstring',
-    # Parser classes priority-wise for Swagger
+    # Parser classes priority-wise
     'DEFAULT_PARSER_CLASSES': [
         'rest_framework.parsers.FormParser',
         'rest_framework.parsers.MultiPartParser',
@@ -495,9 +496,19 @@ REST_FRAMEWORK = {
     'URL_FORMAT_OVERRIDE': None,
 }
 
-SWAGGER_SETTINGS = {
-    'DOC_EXPANSION': 'list',
-    'APIS_SORTER': 'alpha'
+# API documentation (OpenAPI schema and Swagger UI at /apis/)
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'CATMAID API',
+    'VERSION': VERSION,
+    'COMPONENT_SPLIT_REQUEST': True,
+    'SERVE_INCLUDE_SCHEMA': False,
+    # Serve Swagger UI from static files rather than a CDN
+    'SWAGGER_UI_DIST': 'SIDECAR',
+    'SWAGGER_UI_FAVICON_HREF': 'SIDECAR',
+    'SWAGGER_UI_SETTINGS': {
+        'docExpansion': 'list',
+        'operationsSorter': 'alpha',
+    },
 }
 
 # Needed for NRRD export

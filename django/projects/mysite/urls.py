@@ -12,10 +12,8 @@ from django.views.static import serve
 
 from catmaid.control.authentication import ObtainAuthToken
 
-from rest_framework_swagger.views import get_swagger_view
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
-
-schema_view = get_swagger_view(title='CATMAID API')
 
 # Administration
 admin.site = AdminSitePlus()
@@ -45,7 +43,8 @@ urlpatterns += [
 
 # API Documentation
 urlpatterns += [
-    re_path(r'^apis/', schema_view),
+    re_path(r'^apis/$', SpectacularSwaggerView.as_view(url_name='api-schema'), name='api-docs'),
+    re_path(r'^apis/schema/$', SpectacularAPIView.as_view(), name='api-schema'),
     re_path(r'^api-token-auth/', ObtainAuthToken.as_view()),
 ]
 

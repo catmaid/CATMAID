@@ -1,6 +1,3 @@
-coreapi==2.3.3
-coreapi-cli==1.0.9
-openapi-codec==1.3.2
 docutils==0.21.2
 Markdown==3.8.1
 Pygments==2.20.0

@@ -365,11 +365,11 @@ class CATMAIDConfig(AppConfig):
                     raise ImproperlyConfigured(f"Please make sure settings field {field} "
                             f"is of one of the types {allowed_types} (current type: {current_type})")
 
-        # Make sure swagger (API doc) knows about a potential sub-directory
-        if not hasattr(settings, 'SWAGGER_SETTINGS'):
-            settings.SWAGGER_SETTINGS = {}
-        if 'api_path' not in settings.SWAGGER_SETTINGS:
-            settings.SWAGGER_SETTINGS['api_path'] = settings.CATMAID_URL
+        # Make sure the API documentation knows about a potential sub-directory
+        if not hasattr(settings, 'SPECTACULAR_SETTINGS'):
+            settings.SPECTACULAR_SETTINGS = {}
+        if 'SERVERS' not in settings.SPECTACULAR_SETTINGS:
+            settings.SPECTACULAR_SETTINGS['SERVERS'] = [{'url': settings.CATMAID_URL}]
 
 
     def check_superuser(self) -> None:

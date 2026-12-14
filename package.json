@@ -1,19 +1,19 @@
 {
   "devDependencies": {
+    "@redocly/cli": "^2.91.0",
     "csslint": "1.0.5",
-    "jsdoc": "^3.6.3",
-    "jshint": "^2.10.2",
-    "karma": "6.3.16",
-    "karma-chrome-launcher": "3.1.0",
-    "karma-qunit": "4.1.2",
+    "jsdoc": "^4.0.5",
+    "jshint": "^2.13.6",
+    "karma": "6.4.4",
+    "karma-chrome-launcher": "3.2.0",
+    "karma-qunit": "4.2.3",
     "karma-sinon": "1.0.5",
-    "minimatch": "3.0.4",
-    "minimist": "1.2.6",
-    "mkdirp": "0.5.1",
-    "optimist": "0.6.1",
-    "qunit": "^2.9.2",
-    "redoc-cli": "^0.9.12",
+    "qunit": "^2.26.0",
     "sinon": "5.0.7"
+  },
+  "overrides": {
+    "lodash": "^4.18.1",
+    "minimatch@<3.1.5": "^3.1.5"
   },
   "scripts": {
     "lint:js": "jshint --config=.travis.jshintrc --exclude-path=.travis.jshintignore django/applications",
@@ -27,9 +27,5 @@
     "typecheck": "npm run typecheck:mypy-diff",
     "jsdoc": "jsdoc -r django/applications/catmaid/static/js",
     "karma": "karma start karma.conf.js"
-  },
-  "dependencies": {
-    "elliptic": "^6.6.1",
-    "prismjs": "^1.30.0"
   }
 }

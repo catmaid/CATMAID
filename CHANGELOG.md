@@ -101,6 +101,9 @@ Miscellaneous:
   available, a worker's first request replaced its SIGINT handler, so stopping
   or restarting uWSGI waited until the workers were killed.
 
+- Docker: stopping the container runs the shutdown only once and stops RabbitMQ
+  cleanly. Should uWSGI ever need to be killed, its workers are killed too.
+
 - Node filters in all widgets load up to four neuron arbors at a time instead
   of one after another. With 200 neurons and four server processes, this took
   about 55% of the time. Widgets that reuse filter input (e.g. the Volume

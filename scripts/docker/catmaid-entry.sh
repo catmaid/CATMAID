@@ -293,8 +293,10 @@ shutdown_catmaid () {
   supervisorctl stop all
   echo "Stopping Supervisord"
   pkill -TERM supervisord
-  echo "Stopping RabbitMQ"
-  pkill -TERM rabbitmq-server
+  if [[ "$CM_RUN_CELERY" = true || "$CM_RUN_ASGI" = true ]]; then
+    echo "Stopping RabbitMQ"
+    rabbitmqctl -q stop
+  fi
   echo "Stopping PostgreSQL"
   pkill -TERM postgres
 }
@@ -303,7 +305,9 @@ shutdown_catmaid () {
 # properly.
 handle_shutdown () {
   echo "Setting up shutdown signal handler"
-  trap 'echo "Received shutdown request"; shutdown_catmaid; exit 0' SIGINT SIGTERM SIGHUP EXIT
+  # The EXIT trap is removed first, otherwise "exit" would run the shutdown
+  # a second time.
+  trap 'trap - EXIT; echo "Received shutdown request"; shutdown_catmaid; exit 0' SIGINT SIGTERM SIGHUP EXIT
 }
 
 if [ "$1" = 'standalone' ]; then

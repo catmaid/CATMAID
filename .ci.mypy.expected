@@ -1,6 +1,6 @@
-django/projects/mysite/pipelinefiles.py:141: error: Need type annotation for "non_pipeline_js" (hint: "non_pipeline_js: dict[<type>, <type>] = ...")  [var-annotated]
-django/projects/mysite/pipelinefiles.py:168: error: Incompatible types in assignment (expression has type "str", variable has type "list[str]")  [assignment]
-django/projects/mysite/pipelinefiles.py:170: error: List item 0 has incompatible type "list[str]"; expected "str"  [list-item]
+django/projects/mysite/pipelinefiles.py:146: error: Need type annotation for "non_pipeline_js" (hint: "non_pipeline_js: dict[<type>, <type>] = ...")  [var-annotated]
+django/projects/mysite/pipelinefiles.py:173: error: Incompatible types in assignment (expression has type "str", variable has type "list[str]")  [assignment]
+django/projects/mysite/pipelinefiles.py:175: error: List item 0 has incompatible type "list[str]"; expected "str"  [list-item]
 django/lib/custom_rest_swagger_googledoc.py:19: error: Library stubs not installed for "docutils"  [import-untyped]
 django/lib/custom_rest_swagger_googledoc.py:19: note: Hint: "python3 -m pip install types-docutils"
 django/applications/catmaid/management/commands/catmaid_update_cache_tables.py:2: error: Library stubs not installed for "ujson"  [import-untyped]
@@ -37,12 +37,12 @@ django/applications/catmaid/views/dataexporter.py:3: error: Library stubs not in
 django/applications/catmaid/views/dataexporter.py:7: error: Module "django" has no attribute "forms"  [attr-defined]
 django/applications/catmaid/control/useranalytics.py:4: error: Library stubs not installed for "dateutil"  [import-untyped]
 django/applications/catmaid/control/tile.py:211: error: Module has no attribute "decodestring"  [attr-defined]
-django/applications/catmaid/control/skeletonexport.py:68: error: Incompatible default for parameter "soma_markers" (default has type "None", parameter has type "list[str]")  [assignment]
-django/applications/catmaid/control/skeletonexport.py:68: note: PEP 484 prohibits implicit Optional. Accordingly, mypy has changed its default to no_implicit_optional=True
-django/applications/catmaid/control/skeletonexport.py:68: note: Use https://github.com/hauntsaninja/no_implicit_optional to automatically upgrade your codebase
-django/applications/catmaid/control/skeletonexport.py:197: error: Incompatible default for parameter "format" (default has type "None", parameter has type "str")  [assignment]
-django/applications/catmaid/control/skeletonexport.py:197: note: PEP 484 prohibits implicit Optional. Accordingly, mypy has changed its default to no_implicit_optional=True
-django/applications/catmaid/control/skeletonexport.py:197: note: Use https://github.com/hauntsaninja/no_implicit_optional to automatically upgrade your codebase
+django/applications/catmaid/control/skeletonexport.py:69: error: Incompatible default for parameter "soma_markers" (default has type "None", parameter has type "list[str]")  [assignment]
+django/applications/catmaid/control/skeletonexport.py:69: note: PEP 484 prohibits implicit Optional. Accordingly, mypy has changed its default to no_implicit_optional=True
+django/applications/catmaid/control/skeletonexport.py:69: note: Use https://github.com/hauntsaninja/no_implicit_optional to automatically upgrade your codebase
+django/applications/catmaid/control/skeletonexport.py:198: error: Incompatible default for parameter "format" (default has type "None", parameter has type "str")  [assignment]
+django/applications/catmaid/control/skeletonexport.py:198: note: PEP 484 prohibits implicit Optional. Accordingly, mypy has changed its default to no_implicit_optional=True
+django/applications/catmaid/control/skeletonexport.py:198: note: Use https://github.com/hauntsaninja/no_implicit_optional to automatically upgrade your codebase
 django/applications/catmaid/control/importer.py:7: error: Library stubs not installed for "requests"  [import-untyped]
 django/applications/catmaid/control/importer.py:11: error: Library stubs not installed for "yaml"  [import-untyped]
 django/applications/catmaid/control/importer.py:11: note: Hint: "python3 -m pip install types-PyYAML"
@@ -71,4 +71,4 @@ django/applications/catmaid/history.py:3: error: Library stubs not installed for
 django/applications/catmaid/control/stack.py:8: error: Library stubs not installed for "requests"  [import-untyped]
 django/applications/catmaid/control/node.py:15: error: Library stubs not installed for "ujson"  [import-untyped]
 django/applications/catmaid/control/node.py:15: note: Hint: "python3 -m pip install types-ujson"
-Found 59 errors in 38 files (checked 341 source files)
+Found 59 errors in 38 files (checked 342 source files)

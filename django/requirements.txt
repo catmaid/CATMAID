@@ -24,8 +24,7 @@ psycopg==3.3.6; platform_python_implementation == 'PyPy'
 python-dateutil==2.9.0
 PyYAML==6.0.2
 requests==2.33.0
-scipy==1.14.1; platform_python_implementation != 'PyPy'
-scipy==1.5.4; platform_python_implementation == 'PyPy'
+scipy==1.14.1
 setuptools<81
 trimesh==4.5.3
 ujson==5.13.0

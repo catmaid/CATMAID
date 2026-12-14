@@ -1829,7 +1829,7 @@ def skeleton_info_raw(request:HttpRequest, project_id=None) -> JsonResponse:
             Whether to return detailed connectivity information that includes
             partner sites.
           required: false
-          type: voolean
+          type: boolean
           paramType: form
           default: false
         - name: link_types

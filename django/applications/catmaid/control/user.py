@@ -42,7 +42,7 @@ def user_list(request:HttpRequest) -> JsonResponse:
       description: |
         Export encrypted passwords. Requires admin access.
       required: false
-      type: boolean,
+      type: boolean
       default: false
     """
     with_passwords = get_request_bool(request.GET, 'with_passwords', False)

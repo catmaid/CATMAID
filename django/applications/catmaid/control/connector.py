@@ -793,7 +793,7 @@ def connectors_from_treenodes(request:HttpRequest, project_id) -> JsonResponse:
     parameters:
       - name: project_id
         description: The project to operate in.
-        type: integeger
+        type: integer
         paramType: path
         required: true
       - name: treenode_ids

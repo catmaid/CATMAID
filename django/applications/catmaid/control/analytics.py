@@ -30,7 +30,8 @@ def list_broken_section_nodes(request, project_id=None) -> JsonResponse:
       - name: 'skeleton_ids'
         description: List of skeleton IDs to constrain tests on
         type: array
-        item: integer
+        items:
+          type: integer
         required: false
     type:
      - type: array

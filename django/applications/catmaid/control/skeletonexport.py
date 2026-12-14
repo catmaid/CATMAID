@@ -478,12 +478,12 @@ def compact_skeleton_detail_many(request:HttpRequest, project_id=None) -> Union[
     history tables enabled.
     ---
     parameters:
-    - skeleton_ids:
-        description: List of skeletons
-        type: array
-        items:
-          type: integer
-        required: true
+    - name: skeleton_ids
+      description: List of skeletons
+      type: array
+      items:
+        type: integer
+      required: true
     - name: with_connectors
       description: |
         Whether linked connectors should be returned.

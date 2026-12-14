@@ -14,6 +14,12 @@ included in this changelog.
 
 ### Modifications
 
+- `GET /apis/schema/`:
+  The API is now described by an OpenAPI 3 schema (YAML, or JSON with the
+  `Accept: application/vnd.oai.openapi+json` header). It replaces the Swagger 2
+  schema that was available from `/apis/` with `?format=openapi`. Form
+  parameters of GET requests are listed as query parameters.
+
 - `GET|POST /{project_id}/skeletons/compact-detail`:
   The new parameter 'with_edition_times' can now be used to return the edition
   time for every returned treenode, connector and labe/tag.

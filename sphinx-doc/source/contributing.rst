@@ -189,10 +189,16 @@ CATMAID server itself via the ``/apis/`` page::
 Functions that are exposed as HTTP API endpoints should declare what HTTP
 methods they accept using the :code:`@api_view` decorator. Endpoints' docstrings
 should define what parameters they accept and the strucuture of their response
-in `Swagger spec
-<https://github.com/swagger-api/swagger-spec/blob/master/versions/1.2.md>`_
-using django-rest-swagger's `YAML hooks
-<http://django-rest-swagger.readthedocs.org/en/latest/yaml.html>`_:
+in YAML following the `Swagger 1.2 spec
+<https://github.com/swagger-api/swagger-spec/blob/master/versions/1.2.md>`_,
+below a line containing only ``---``. The text above this line is used as
+description. CATMAID converts this into an `OpenAPI 3
+<https://spec.openapis.org/oas/v3.0.3>`_ schema using `drf-spectacular
+<https://drf-spectacular.readthedocs.io>`_ (see
+``django/lib/custom_swagger_schema.py``). Parameters with ``paramType: form``
+are part of the request body for POST, PUT and PATCH requests and are listed as
+query parameters for GET and DELETE requests. Response models aren't included
+in the schema yet:
 
 .. code-block:: python
 

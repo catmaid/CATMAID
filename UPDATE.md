@@ -8,6 +8,15 @@ and other administration related changes are listed in order.
   anymore. If your virtualenv uses Python 3.10, create a new one based on a
   newer Python version and reinstall the requirements into it.
 
+- The API documentation now uses drf-spectacular instead of django-rest-swagger.
+  After updating the Python environment, the following packages aren't needed
+  anymore and can be removed: `pip uninstall django-rest-swagger coreapi
+  coreapi-cli openapi-codec`. A `SWAGGER_SETTINGS` variable in settings.py is
+  ignored now, `SPECTACULAR_SETTINGS` can be used instead. Like before, the
+  `CATMAID_URL` setting is used as the API's base URL, unless
+  `SPECTACULAR_SETTINGS['SERVERS']` is set. The Swagger UI files are served as
+  static files, make sure to run `manage.py collectstatic`.
+
 - If your settings.py includes a line like STATICFILES_STORAGE = ..., you need
   to update this to STORAGES['staticfiles']['BACKEND'] = ...
 

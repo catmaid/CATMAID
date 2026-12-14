@@ -22,6 +22,10 @@ online <api-doc>` and from the CATMAID server itself via the ``/apis/`` page::
 
     http://<catmaid_servername>/<catmaid_subdirectory>/apis/
 
+The underlying OpenAPI 3 schema is available from ``/apis/schema/`` (as YAML,
+or as JSON with an ``Accept: application/vnd.oai.openapi+json`` header) and can
+be used to generate API clients.
+
 The API documentation list groups of related endpoints, like "skeletons",
 and specific HTTP methods ("GET", "POST", etc.) and URIs for calling each
 endpoint.

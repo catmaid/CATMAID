@@ -1204,6 +1204,13 @@
     var additional = {edges: []};
 
     var unsplittable = [];
+    // Map of split skeleton ID vs function returning the part ID of a treenode.
+    // Connectors are only processed once all parts are known, so that partners
+    // that turn out to be unsplittable are treated as regular nodes.
+    var partFinders = {};
+    // Map of part ID vs {pre, post} link counts binned by confidence, used
+    // like the overall counts of skeletons for relative edge labels.
+    var partCounts = {};
 
     Object.keys(morphology).forEach((function(skid) {
       var m = morphology[skid],
@@ -1345,7 +1352,9 @@
                                           weight: 10}});
           });
         } else {
-          CATMAID.info("No subgraph possible for '" + name + "' and tag '" + this.tag_title + "'");
+          CATMAID.info("No subgraph possible for '" + name + "' and tag '" + this.tag_text + "'");
+          unsplittable.push(skid);
+          return;
         }
       } else if (mode > 0) {
         // Synapse clustering: mode is the bandwidth
@@ -1418,13 +1427,18 @@
         });
       }
 
-      var findPartID = function(treenodeID) {
+      partFinders[skid] = function(treenodeID) {
         var IDs = Object.keys(parts);
         for (var i=0; i<IDs.length; ++i) {
           if (parts[IDs[i]](treenodeID)) return IDs[i];
         }
         return null;
       };
+    }).bind(this));
+
+    Object.keys(partFinders).forEach((function(skid) {
+      var m = morphology[skid],
+          findPartID = partFinders[skid];
 
       // ... and connected to all other nodes: preparing data
       // m[1] is the array of connectors as returned in json
@@ -1453,6 +1467,14 @@
         if (connector_ids) connector_ids.push(connectorID);
         else map[other_skid] = [connectorID]; // OK to have some connectors repeated if they connect to it more than once.
 
+        // Count all links of the part, also to skeletons not in the graph
+        var counts = partCounts[node_id];
+        if (!counts) {
+          counts = {pre: [0, 0, 0, 0, 0], post: [0, 0, 0, 0, 0]};
+          partCounts[node_id] = counts;
+        }
+        (presynaptic ? counts.pre : counts.post)[confidence - 1] += 1;
+
         // Stop here if the other skeleton is not in the graph
         // (The accumulated partners will be used for the grow and find path operations.)
         if (!models[other_skid]) return;
@@ -1467,15 +1489,17 @@
                        post: {}};
           subedges[connectorID] = connector;
         }
-        connector.pre = node_id;
+        // The presynaptic part is set by the rows of the presynaptic skeleton,
+        // which can be processed before or after this one.
         if (presynaptic) {
-          if (undefined === this.subgraphs[targetSkid]) {
+          connector.pre = node_id;
+          if (!partFinders[targetSkid]) {
             var count = connector.post[targetSkid] || [0, 0, 0, 0, 0];
             count[confidence - 1] += 1;
             connector.post[targetSkid] = count;
           }
         } else {
-          if (undefined === this.subgraphs[sourceSkid]) connector.pre = sourceSkid;
+          if (!partFinders[sourceSkid]) connector.pre = sourceSkid;
           var count = connector.post[node_id] || [0, 0, 0, 0, 0];
           count[confidence - 1] += 1;
           connector.post[node_id] = count;
@@ -1523,6 +1547,7 @@
     return {nodes: nodes, // ready to be appended to elements.nodes
             edges: additional.edges, // ready to be appended to elements.edges
             edges_raw: edges_raw, // to be processed with asEdge prior to appending to elements.edges
+            part_counts: partCounts, // link counts of parts, for relative edge labels
             unsplittable_skids: unsplittable}; // to be removed from this.subgraphs and re-added as regular nodes
   };
 
@@ -1657,6 +1682,15 @@
     // Recreate subgraphs
     if (subgraph_skids.length > 0) {
       var sg = this._recreateSubgraphs(morphology, models);
+
+      // Relative edge labels of parts use the part's own links
+      var preId = edgeLabelOptions.relationMap['presynaptic_to'],
+          postId = edgeLabelOptions.relationMap['postsynaptic_to'];
+      Object.keys(sg.part_counts).forEach(function(partId) {
+        var index = edgeLabelOptions.originIndex[partId] = {};
+        if (undefined !== preId) index[preId] = sg.part_counts[partId].pre;
+        if (undefined !== postId) index[postId] = sg.part_counts[partId].post;
+      });
 
       // Append all new nodes and edges from the subgraphs
       elements.nodes = elements.nodes.concat(sg.nodes);

@@ -15,7 +15,7 @@ from guardian.shortcuts import assign_perm
 from catmaid.control.annotation import _annotate_entities, annotations_for_skeleton
 from catmaid.control.skeleton import _get_neuronname_from_skeletonid
 from catmaid.models import (
-    ClassInstance, ClassInstanceClassInstance, Log, Review, TreenodeConnector,
+    ClassInstance, ClassInstanceClassInstance, Log, Relation, Review, TreenodeConnector,
     ReviewerWhitelist, Treenode, User, ClientDatastore, ClientData,
     TreenodeClassInstance
 )
@@ -87,6 +87,284 @@ class SkeletonsApiTests(CatmaidApiTestCase):
         self.assertAlmostEqual(parsed_response['x'], 1065)
         self.assertAlmostEqual(parsed_response['y'], 3035)
         self.assertAlmostEqual(parsed_response['z'], 0)
+
+
+    def test_compact_detail_many_relation_ids(self):
+        self.fake_authentication()
+        # Add an attachment link (1026, attached_to) from node 285 in skeleton
+        # 235 to connector 2463, which isn't covered by the relation index.
+        TreenodeConnector.objects.create(project_id=self.test_project_id,
+                user_id=3, relation_id=1026, treenode_id=285,
+                connector_id=2463, skeleton_id=235)
+
+        def get_links(with_relation_ids):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/compact-detail', {
+                        'skeleton_ids': [235],
+                        'with_connectors': True,
+                        'with_relation_ids': with_relation_ids,
+                    })
+            self.assertStatus(response)
+            parsed_response = json.loads(response.content.decode('utf-8'))
+            connectors = parsed_response['skeletons']['235'][1]
+            return sorted((c[0], c[1], c[2]) for c in connectors)
+
+        # By default, connector links use the relation index and only indexed
+        # relations are returned.
+        self.assertEqual(get_links(False), [
+            (247, 432, 0),
+            (285, 356, 0),
+            (415, 421, 0),
+        ])
+
+        # With relation IDs, links of all link types are returned.
+        self.assertEqual(get_links(True), [
+            (247, 432, 1023),
+            (285, 356, 1023),
+            (285, 2463, 1026),
+            (415, 421, 1023),
+        ])
+
+    def test_compact_detail_partner_counts(self):
+        self.fake_authentication()
+        pre = Relation.objects.get(project_id=self.test_project_id,
+                relation_name='presynaptic_to').id
+        post = Relation.objects.get(project_id=self.test_project_id,
+                relation_name='postsynaptic_to').id
+        # Lower the confidence of a postsynaptic partner link of skeleton 235
+        # and of one of its own links, to get different confidence bins.
+        partner_link = TreenodeConnector.objects.filter(
+                project_id=self.test_project_id, relation_id=post,
+                connector__treenodeconnector__skeleton_id=235,
+                connector__treenodeconnector__relation_id=pre).exclude(
+                skeleton_id=235).order_by('id').first()
+        partner_link.confidence = 3
+        partner_link.save()
+        own_link = TreenodeConnector.objects.filter(
+                skeleton_id=235, relation_id=pre).order_by('id').first()
+        own_link.confidence = 2
+        own_link.save()
+
+        def get_connectors(**params):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/compact-detail', dict({
+                        'skeleton_ids': [235],
+                        'with_connectors': True,
+                        'with_relation_ids': True,
+                    }, **params))
+            self.assertStatus(response)
+            parsed_response = json.loads(response.content.decode('utf-8'))
+            return parsed_response['skeletons']['235'][1]
+
+        # Without the new flags, rows keep their six columns
+        plain = get_connectors()
+        self.assertTrue(all(len(row) == 6 for row in plain))
+
+        rows = get_connectors(with_link_confidence=True, with_partner_counts=True)
+        self.assertEqual(len(rows), len(plain))
+        partner_relations = {pre: post, post: pre}
+        for row in rows:
+            self.assertEqual(len(row), 8)
+            link = TreenodeConnector.objects.get(skeleton_id=235,
+                    treenode_id=row[0], connector_id=row[1], relation_id=row[2])
+            self.assertEqual(row[6], link.confidence)
+            expected_counts = [0] * 5
+            for partner in TreenodeConnector.objects.filter(
+                    connector_id=link.connector_id,
+                    relation_id=partner_relations[link.relation_id]).exclude(id=link.id):
+                expected_counts[partner.confidence - 1] += 1
+            self.assertEqual(row[7], expected_counts)
+
+        # The test data should cover partners with different confidences
+        all_counts = [row[7] for row in rows]
+        self.assertTrue(any(counts[2] > 0 for counts in all_counts))
+        self.assertTrue(any(counts[4] > 0 for counts in all_counts))
+        self.assertIn(2, [row[6] for row in rows])
+
+        # The user ID comes before the confidence
+        rows_with_users = get_connectors(with_link_confidence=True,
+                with_user_info=True)
+        self.assertTrue(all(len(row) == 8 for row in rows_with_users))
+        self.assertEqual(sorted(row[7] for row in rows_with_users),
+                sorted(row[6] for row in rows))
+
+        # Not available with history data
+        response = self.client.post(
+                f'/{self.test_project_id}/skeletons/compact-detail', {
+                    'skeleton_ids': [235],
+                    'with_connectors': True,
+                    'with_history': True,
+                    'with_partner_counts': True,
+                })
+        parsed_response = json.loads(response.content.decode('utf-8'))
+        self.assertIn('error', parsed_response)
+
+    def test_compact_detail_linked_nodes_only(self):
+        self.fake_authentication()
+        # Gap junction links (1025, gapjunction_with) are their own partner
+        # relation: two links of different skeletons and confidences at
+        # connector 432, plus an attachment link without partner relation.
+        for treenode_id, confidence in ((367, 4), (2374, 2)):
+            treenode = Treenode.objects.get(id=treenode_id)
+            TreenodeConnector.objects.create(project_id=self.test_project_id,
+                    user_id=3, relation_id=1025, treenode_id=treenode_id,
+                    connector_id=432, skeleton_id=treenode.skeleton_id,
+                    confidence=confidence)
+        TreenodeConnector.objects.create(project_id=self.test_project_id,
+                user_id=3, relation_id=1026, treenode_id=285,
+                connector_id=2463, skeleton_id=235)
+        skeleton_ids = sorted(set(Treenode.objects.filter(
+                project_id=self.test_project_id).values_list('skeleton_id', flat=True)))
+        linked_skeleton_ids = set(TreenodeConnector.objects.filter(
+                project_id=self.test_project_id).values_list('skeleton_id', flat=True))
+        unlinked_skeleton_ids = [s for s in skeleton_ids if s not in linked_skeleton_ids]
+        self.assertTrue(unlinked_skeleton_ids)
+
+        def get_skeletons(**params):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/compact-detail', dict({
+                        'skeleton_ids': skeleton_ids,
+                        'with_connectors': True,
+                    }, **params))
+            self.assertStatus(response)
+            return json.loads(response.content.decode('utf-8'))['skeletons']
+
+        for flags in ({'with_relation_ids': True, 'with_link_confidence': True,
+                       'with_partner_counts': True, 'with_user_info': True},
+                      {'with_edition_times': True, 'ordered': True}):
+            full = get_skeletons(**flags)
+            reduced = get_skeletons(with_linked_nodes_only=True, **flags)
+            self.assertEqual(sorted(reduced.keys()), sorted(full.keys()))
+            for skeleton_id, (nodes, connectors, tags, reviews, annotations) in full.items():
+                reduced_nodes, reduced_connectors = reduced[skeleton_id][:2]
+                # Links are the same, nodes only the root and linked ones
+                self.assertEqual(sorted(reduced_connectors), sorted(connectors))
+                linked = set(row[0] for row in connectors)
+                expected_nodes = [row for row in nodes if row[1] is None or row[0] in linked]
+                self.assertEqual(sorted(reduced_nodes, key=lambda r: r[0]),
+                        sorted(expected_nodes, key=lambda r: r[0]))
+                self.assertEqual(reduced[skeleton_id][2:], [{}, [], []])
+                if flags.get('ordered'):
+                    self.assertEqual(reduced_nodes, sorted(reduced_nodes, key=lambda r: r[0]))
+            # Skeletons without links get only their root
+            for skeleton_id in unlinked_skeleton_ids:
+                self.assertEqual(len(reduced[str(skeleton_id)][0]), 1)
+                self.assertIsNone(reduced[str(skeleton_id)][0][0][1])
+
+        # The test data covers gap junction partner counts, which exclude the
+        # link itself
+        gap_junction_rows = [row for skeleton in get_skeletons(with_linked_nodes_only=True,
+                with_relation_ids=True, with_link_confidence=True,
+                with_partner_counts=True).values() for row in skeleton[1] if row[2] == 1025]
+        self.assertEqual(sorted((row[6], row[7]) for row in gap_junction_rows),
+                [(2, [0, 0, 0, 1, 0]), (4, [0, 1, 0, 0, 0])])
+
+        # Not available with history data, tags, reviews or annotations
+        for flag in ('with_history', 'with_tags', 'with_reviews', 'with_annotations'):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/compact-detail', {
+                        'skeleton_ids': [235],
+                        'with_linked_nodes_only': True,
+                        flag: True,
+                    })
+            parsed_response = json.loads(response.content.decode('utf-8'))
+            self.assertIn('error', parsed_response)
+
+        # Unknown skeletons give an error
+        response = self.client.post(
+                f'/{self.test_project_id}/skeletons/compact-detail', {
+                    'skeleton_ids': [235, 999999],
+                    'with_linked_nodes_only': True,
+                })
+        self.assertEqual(response.status_code, 404)
+
+    def test_compact_detail_split_nodes(self):
+        self.fake_authentication()
+        skeleton_ids = sorted(set(Treenode.objects.filter(
+                project_id=self.test_project_id).values_list('skeleton_id', flat=True)))
+        # One skeleton isn't requested, to check that its split nodes are ignored
+        foreign_skeleton_id = next(s for s in reversed(skeleton_ids) if s != 235
+                and Treenode.objects.filter(skeleton_id=s).count() > 1)
+        requested_skeleton_ids = [s for s in skeleton_ids if s != foreign_skeleton_id]
+
+        def get_result(**params):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/compact-detail', dict({
+                        'skeleton_ids': requested_skeleton_ids,
+                        'with_connectors': True,
+                    }, **params))
+            self.assertStatus(response)
+            return json.loads(response.content.decode('utf-8'))
+
+        full = get_result()['skeletons']
+        nodes = full['235'][0]
+        parents = {row[0]: row[1] for row in nodes}
+        linked = set(row[0] for row in full['235'][1])
+        children:Dict[int, list] = {}
+        for node_id, parent_id in parents.items():
+            children.setdefault(parent_id, []).append(node_id)
+
+        def get_unlinked_inner_children(node_id):
+            return sorted(n for n in children.get(node_id, [])
+                    if n not in linked and children.get(n))
+
+        # An unlinked split node with an unlinked split child, which has
+        # children itself, and a linked split node
+        unlinked_split = next(n for n in sorted(parents) if parents[n] is not None
+                and n not in linked and get_unlinked_inner_children(n))
+        nested_split = get_unlinked_inner_children(unlinked_split)[0]
+        linked_split = next(n for n in sorted(linked) if parents[n] is not None)
+        foreign_split = Treenode.objects.filter(skeleton_id=foreign_skeleton_id) \
+                .exclude(parent_id=None).values_list('id', flat=True).first()
+        missing_split = 999999
+        self.assertFalse(Treenode.objects.filter(id=missing_split).exists())
+        split_node_ids = [unlinked_split, nested_split, linked_split, foreign_split,
+                missing_split]
+
+        for flags in ({}, {'ordered': True, 'with_edition_times': True}):
+            result = get_result(with_linked_nodes_only=True,
+                    split_node_ids=split_node_ids, **flags)
+            reduced = result['skeletons']
+            reduced_nodes = reduced['235'][0]
+            reduced_ids = set(row[0] for row in reduced_nodes)
+            # Split nodes are returned with the root and the linked nodes
+            expected_ids = set(n for n in parents if parents[n] is None or n in linked) | \
+                    {unlinked_split, nested_split, linked_split}
+            self.assertEqual(reduced_ids, expected_ids)
+            full_nodes = get_result(**flags)['skeletons']['235'][0]
+            self.assertEqual(sorted(reduced_nodes, key=lambda r: r[0]),
+                    sorted((row for row in full_nodes if row[0] in expected_ids), key=lambda r: r[0]))
+            # The nearest returned ancestor of each returned node
+            expected_parents = []
+            for node_id in expected_ids:
+                parent_id = parents[node_id]
+                while parent_id is not None and parent_id not in expected_ids:
+                    parent_id = parents[parent_id]
+                expected_parents.append([node_id, parent_id])
+            self.assertEqual(list(result['reduced_parents'].keys()), ['235'])
+            self.assertEqual(sorted(result['reduced_parents']['235']), sorted(expected_parents))
+            self.assertIn([nested_split, unlinked_split], result['reduced_parents']['235'])
+            # Other skeletons are the same as without split nodes
+            unsplit = get_result(with_linked_nodes_only=True, **flags)['skeletons']
+            for skeleton_id in reduced:
+                if skeleton_id != '235':
+                    self.assertEqual(reduced[skeleton_id], unsplit[skeleton_id])
+            self.assertNotIn(str(foreign_skeleton_id), reduced)
+
+        # Without split nodes in the requested skeletons, reduced parents are
+        # empty. Without split node IDs, they are missing.
+        self.assertEqual(get_result(with_linked_nodes_only=True,
+                split_node_ids=[missing_split])['reduced_parents'], {})
+        self.assertNotIn('reduced_parents', get_result(with_linked_nodes_only=True))
+
+        # Split nodes need linked nodes only
+        response = self.client.post(
+                f'/{self.test_project_id}/skeletons/compact-detail', {
+                    'skeleton_ids': [235],
+                    'split_node_ids': [unlinked_split],
+                })
+        parsed_response = json.loads(response.content.decode('utf-8'))
+        self.assertIn('error', parsed_response)
 
 
     def test_import_skeleton_with_64_bit_ids(self):

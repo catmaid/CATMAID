@@ -177,6 +177,13 @@
     this.input = cache || {};
   };
 
+  /**
+   * How many arbors are requested at the same time. With 200 neurons and four
+   * server processes, four requests at a time took about 55% of the time of
+   * one at a time.
+   */
+  CATMAID.SkeletonFilter.FETCH_CONCURRENCY = 4;
+
 
   /**
    * Fetch all arbors as compact arbors and parse them into an Arbor
@@ -207,7 +214,15 @@
           };
         },
         function(skid, json) {
-          var arborInfo = arbors[skid] = {};
+          var arborInfo = arbors[skid] = {
+            // Lets cached arbors be checked for the parts a filter needs
+            loadedParts: {
+              arbor: !!needsArbor,
+              partners: !!needsPartners,
+              tags: !!needsTags,
+              time: !!needsTime,
+            },
+          };
           if (needsArbor) {
             var ap = new CATMAID.ArborParser();
             ap.tree(json[0]);
@@ -253,7 +268,7 @@
         function() {
           resolve(arbors);
         },
-        "GET");
+        "GET", false, undefined, CATMAID.SkeletonFilter.FETCH_CONCURRENCY);
     });
   };
 
@@ -323,12 +338,29 @@
 
     if (needsArbor || needsTags || needsPartners) {
       if (input.skeletons === undefined) { input.skeletons = {}; }
+      // Cached arbors can be used if they were loaded with all needed parts
       let neededSkeletonIds = skeletonIds.filter(function(skeletonId) {
-        return !input.skeletons[skeletonId];
+        let arborInfo = input.skeletons[skeletonId];
+        let loaded = arborInfo && arborInfo.loadedParts;
+        return !loaded || (needsArbor && !loaded.arbor) ||
+            (needsPartners && !loaded.partners) ||
+            (needsTags && !loaded.tags) || (needsTime && !loaded.time);
       });
       if (neededSkeletonIds.length > 0) {
-        let fetchSkeletons = CATMAID.SkeletonFilter.fetchArbors(skeletonIds,
-            needsArbor, needsPartners, needsTags, needsTime, input.skeletons);
+        // Reloaded arbors replace cached ones, so keep their parts
+        let parts = {arbor: needsArbor, partners: needsPartners, tags: needsTags,
+            time: needsTime};
+        for (let skeletonId of neededSkeletonIds) {
+          let arborInfo = input.skeletons[skeletonId];
+          let loaded = arborInfo && arborInfo.loadedParts;
+          if (loaded) {
+            for (let part in parts) {
+              parts[part] = parts[part] || loaded[part];
+            }
+          }
+        }
+        let fetchSkeletons = CATMAID.SkeletonFilter.fetchArbors(neededSkeletonIds,
+            parts.arbor, parts.partners, parts.tags, parts.time, input.skeletons);
         prepareActions.push(fetchSkeletons);
       }
     }

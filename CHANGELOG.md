@@ -97,6 +97,10 @@ Miscellaneous:
   Celery tasks now also work with other channel layers, like Redis, and use the
   channel layer's RabbitMQ host instead of Celery's broker.
 
+- uWSGI workers stop again on SIGINT after they handled requests. If R was
+  available, a worker's first request replaced its SIGINT handler, so stopping
+  or restarting uWSGI waited until the workers were killed.
+
 - Node filters in all widgets load up to four neuron arbors at a time instead
   of one after another. With 200 neurons and four server processes, this took
   about 55% of the time. Widgets that reuse filter input (e.g. the Volume

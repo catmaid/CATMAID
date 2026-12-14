@@ -312,6 +312,11 @@ class CATMAIDConfig(AppConfig):
             rpy2.rinterface_lib.embedded.set_initoptions(('rpy2', '--quiet', '--no-save',
                     '--no-restore', '--no-init-file', '--no-environ', '--max-ppsize=500000'))
             rinterface.initr()
+            # Importing rpy2's high-level interface makes it set up R once
+            # more, which replaces the process's SIGINT handler. If this
+            # happened only later, e.g. in a forked uWSGI worker on its first
+            # request, the worker wouldn't stop on SIGINT anymore.
+            import rpy2.robjects as robjects  # noqa: F401
 
     # A list of settings that are expected to be available.
     required_setting_fields = {

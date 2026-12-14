@@ -92,6 +92,11 @@ Miscellaneous:
 - Docker: the ASGI channel layer can connect to RabbitMQ again. Its URL wasn't
   accepted by channels_rabbitmq, which made WebSocket messages hang.
 
+- WebSocket messages sent from outside of Celery tasks, e.g. by the grid cache
+  update worker, now work with the RabbitMQ channel layer. Messages sent from
+  Celery tasks now also work with other channel layers, like Redis, and use the
+  channel layer's RabbitMQ host instead of Celery's broker.
+
 - Node filters in all widgets load up to four neuron arbors at a time instead
   of one after another. With 200 neurons and four server processes, this took
   about 55% of the time. Widgets that reuse filter input (e.g. the Volume

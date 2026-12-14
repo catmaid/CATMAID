@@ -16,6 +16,8 @@ RUN apt-get update -y \
     && wget --quiet -O - "https://keys.openpgp.org/vks/v1/by-fingerprint/0A9AF2115F4687BD29803A206B73A36E6026DFCA" | gpg --dearmor | tee /usr/share/keyrings/com.rabbitmq.team.gpg > /dev/null \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/com.rabbitmq.team.gpg] https://deb1.rabbitmq.com/rabbitmq-erlang/ubuntu/noble noble main" > /etc/apt/sources.list.d/rabbitmq.list \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/com.rabbitmq.team.gpg] https://deb2.rabbitmq.com/rabbitmq-erlang/ubuntu/noble noble main" >> /etc/apt/sources.list.d/rabbitmq.list \
+    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/com.rabbitmq.team.gpg] https://deb1.rabbitmq.com/rabbitmq-server/ubuntu/noble noble main" >> /etc/apt/sources.list.d/rabbitmq.list \
+    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/com.rabbitmq.team.gpg] https://deb2.rabbitmq.com/rabbitmq-server/ubuntu/noble noble main" >> /etc/apt/sources.list.d/rabbitmq.list \
     && wget --quiet -O - https://postgresql.org/media/keys/ACCC4CF8.asc > /usr/share/keyrings/apt.postgresql.org.asc \
     && echo "deb [signed-by=/usr/share/keyrings/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" >> /etc/apt/sources.list.d/pgdg.list \
     && wget --quiet -O - "https://nginx.org/keys/nginx_signing.key" | gpg --dearmor | tee /usr/share/keyrings/org.nginx.gpg > /dev/null \
@@ -26,9 +28,7 @@ RUN apt-get update -y \
     && apt-get install -y python3.11 python3.11-venv python3.11-dev git python3-pip \
     && apt-get install -y rabbitmq-server \
     && apt-get install -y postgresql-17 postgresql-17-postgis-3 \
-    && apt-get install -y rabbitmq-server \
     && apt-get install -y nginx supervisor \
-    && apt-get install -y rabbitmq-server \
     && apt-get install -y r-base r-base-dev mesa-common-dev libglu1-mesa-dev \
         libssl-dev libssh2-1-dev libcurl4-openssl-dev cmtk curl cargo \
     && rm -rf /var/lib/apt/lists/*
@@ -66,6 +66,7 @@ RUN cd /home/ && git describe > /home/git-version && rm -r /home/.git
 # uWSGI setup
 RUN /home/env/bin/pip install uwsgi \
     && ln -s /home/scripts/docker/supervisor-catmaid.conf /etc/supervisor/conf.d/ \
+    && ln -sf /home/scripts/docker/rabbitmq.conf /etc/rabbitmq/rabbitmq.conf \
     && mkdir -p /var/run/catmaid \
     && chown www-data /var/run/catmaid \
     && chmod +x /home/scripts/docker/start-catmaid.sh \

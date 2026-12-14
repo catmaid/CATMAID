@@ -39,11 +39,17 @@ installed::
 
    sudo apt-get install rabbitmq-server
 
-This should also start the server automatically. RabbitMQ comes with a plugin
-infrastructure and one particular useful plugin is one that adds support for
-management commands. Based on this one is able to get information on Celery
-workers through the broker from within Django's admin interface. To enable it,
-call::
+This should also start the server automatically. RabbitMQ 4.3 and newer doesn't
+allow transient non-exclusive queues by default anymore, but Celery uses one for
+its remote control commands. With these versions, add the following line to
+``/etc/rabbitmq/rabbitmq.conf`` and restart RabbitMQ::
+
+  deprecated_features.permit.transient_nonexcl_queues = true
+
+RabbitMQ comes with a plugin infrastructure and one particular useful plugin is
+one that adds support for management commands. Based on this one is able to get
+information on Celery workers through the broker from within Django's admin
+interface. To enable it, call::
 
   sudo rabbitmq-plugins enable rabbitmq_management
 

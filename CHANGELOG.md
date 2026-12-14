@@ -85,6 +85,10 @@ Miscellaneous:
   read from the YAML in doc strings. Form parameters of GET requests are now
   listed as query parameters.
 
+- The Docker image now uses RabbitMQ 4 from the RabbitMQ team's repositories.
+  With current Erlang versions, RabbitMQ 3.12 from Ubuntu didn't start anymore,
+  which made the container hang at startup unless Celery and ASGI were disabled.
+
 - Node filters in all widgets load up to four neuron arbors at a time instead
   of one after another. With 200 neurons and four server processes, this took
   about 55% of the time. Widgets that reuse filter input (e.g. the Volume

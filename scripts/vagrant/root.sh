@@ -43,7 +43,7 @@ add-apt-repository ppa:ubuntugis/ppa
 add-apt-repository ppa:git-core/ppa
 
 # node PPA
-curl -sL https://deb.nodesource.com/setup_12.x | sudo -E bash -
+curl -sL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 
 # R PPA
 echo "deb https://cloud.r-project.org/bin/linux/ubuntu ${CODENAME}-cran40/" >> /etc/apt/sources.list

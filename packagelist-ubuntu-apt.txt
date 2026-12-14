@@ -3,7 +3,7 @@ postgresql-16-postgis-3
 gcc
 gfortran
 git
-python3.10-dev
+python3.11-dev
 postgresql-common
 libpq-dev
 libhdf5-serial-dev

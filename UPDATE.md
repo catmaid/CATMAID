@@ -4,7 +4,9 @@ and other administration related changes are listed in order.
 
 ## Under development
 
-- This version requires Python 3.10, 3.11 or 3.12.
+- This version requires Python 3.11 or newer, Python 3.10 is not supported
+  anymore. If your virtualenv uses Python 3.10, create a new one based on a
+  newer Python version and reinstall the requirements into it.
 
 - If your settings.py includes a line like STATICFILES_STORAGE = ..., you need
   to update this to STORAGES['staticfiles']['BACKEND'] = ...

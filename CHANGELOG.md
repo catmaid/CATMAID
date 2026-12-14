@@ -2,8 +2,9 @@
 
 ### Notes
 
-- The minimum supported Python Version is now 3.10. Additionally, version 3.11
-  and 3.12 are supported.
+- The minimum supported Python Version is now 3.11. Additionally, version 3.12
+  is supported. Python 3.10 isn't supported anymore, because it reached its end
+  of life and current versions of dependencies like Pillow require Python 3.11.
 
 - The PostgreSQL driver psycopg2 has been replaced by psycopg 3. Make sure to
   update the Python environment (`pip install -r django/requirements.txt`). The

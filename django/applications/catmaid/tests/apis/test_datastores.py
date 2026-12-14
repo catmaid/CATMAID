@@ -13,14 +13,14 @@ class DatastoresApiTests(CatmaidApiTestCase):
         parsed_response = json.loads(response.content.decode('utf-8'))
         self.assertIn('error', parsed_response)
         self.assertIn('type', parsed_response)
-        self.assertEquals('PermissionError', parsed_response['type'])
+        self.assertEqual('PermissionError', parsed_response['type'])
 
         response = self.client.post(url)
         self.assertEqual(response.status_code, 403)
         parsed_response = json.loads(response.content.decode('utf-8'))
         self.assertIn('error', parsed_response)
         self.assertIn('type', parsed_response)
-        self.assertEquals('PermissionError', parsed_response['type'])
+        self.assertEqual('PermissionError', parsed_response['type'])
 
         # Test basic datastore creation.
         self.fake_authentication()

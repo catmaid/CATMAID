@@ -17,7 +17,7 @@ class MessagesApiTests(CatmaidApiTestCase):
         parsed_response = json.loads(response.content.decode('utf-8'))
         self.assertIn('error', parsed_response)
         self.assertIn('type', parsed_response)
-        self.assertEquals('Http404', parsed_response['type'])
+        self.assertEqual('Http404', parsed_response['type'])
 
 
     def test_read_message_without_action(self):

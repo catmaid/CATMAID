@@ -122,7 +122,7 @@ class StateCheckingTest(CatmaidTestCase):
         s1 = {
             'parent': ['vn:5543379:5543376:433833.000:244407.000:76125.000', '2016-03-15T03:37:56.217Z']
         }
-        with self.assertRaisesRegexp(ValueError, "Invalid state provided"):
+        with self.assertRaisesRegex(ValueError, "Invalid state provided"):
             state.parse_state(json.dumps(s1))
 
     def test_wrong_node_state(self):

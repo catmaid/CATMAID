@@ -136,8 +136,6 @@ Miscellaneous:
 - Graph widget: relative edge labels work with split neurons and use each
   part's own links. Before, they raised an error and the graph wasn't updated.
 
-
-
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

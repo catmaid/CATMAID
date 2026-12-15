@@ -300,6 +300,20 @@ jQuery.expr[":"].icontainsnot = jQuery.expr.createPseudo(function(arg) {
 
 
 /**
+ * Plotly.js configuration
+ */
+(function(CATMAID) {
+
+  // Since v4, Plotly shows a button to upload plot data to Plotly's cloud
+  // service by default. CATMAID data shouldn't leave the server this way.
+  Plotly.setPlotConfig({
+    showSendToCloud: false,
+  });
+
+})(CATMAID);
+
+
+/**
  * Pixi.js extensions
  */
 (function(CATMAID) {

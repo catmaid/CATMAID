@@ -3449,14 +3449,14 @@
         },
         scene: {
           xaxis: {
-            title: 'Absolute dot product',
+            title: {text: 'Absolute dot product'},
             nticks: 6,
           },
           yaxis: {
-            title: 'Distance (µm)',
+            title: {text: 'Distance (µm)'},
           },
           zaxis: {
-            title: 'Score',
+            title: {text: 'Score'},
           }
         }
       });

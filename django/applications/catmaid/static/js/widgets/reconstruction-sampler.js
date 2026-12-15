@@ -2176,7 +2176,7 @@
         pad: 4
       },
       xaxis: {
-        title: 'Binned length (nm) of ignored leaf fragments'
+        title: {text: 'Binned length (nm) of ignored leaf fragments'}
       }});
 
     // Open a table with all treenodes that are part in the respective bin of

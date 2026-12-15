@@ -77,7 +77,8 @@
    * Release any Pixi resources owned by this context.
    */
   PixiContext.prototype.destroy = function () {
-    this.renderer.destroy();
+    // Also remove the canvas from the DOM
+    this.renderer.destroy(true);
     this.renderer = null;
     this.stage = null;
   };

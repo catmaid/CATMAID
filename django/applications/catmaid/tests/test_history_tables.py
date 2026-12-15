@@ -15,20 +15,15 @@ class HistoryTableTests(TransactionTestCase):
 
     def setUp(self):
         """Create a project and a suer with browse/annotate permissions on
-        it. Both are referenced when creating
+        it. Both are referenced when creating. History tracking is enabled for
+        each test.
         """
+        history.enable_history_tracking()
         self.user = User.objects.create(username="test", password="test")
         self.admin = User.objects.create(username="admin", password="admin", is_superuser=True)
         self.project = Project.objects.create(title="Testproject")
         assign_perm('can_browse', self.user, self.project)
         assign_perm('can_annotate', self.user, self.project)
-
-    def run(self, *args):
-        """Wrap running of individual tests to make sure history tracking is
-        enabled for each test.
-        """
-        history.enable_history_tracking()
-        return super().run(*args)
 
     tables_with_history = (
         # CATMAID tables

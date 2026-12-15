@@ -8,8 +8,6 @@ module.exports = function(config) {
     files: [
       // jQuery has to be included first, other libraries expect it
       'django/static/js/libs/jquery-lib.js',
-      // Raphael needs to be imported explicitly or it will fail
-      'django/static/js/libs/raphael-lib.js',
       // Include everything but the CATMAID library
       'django/static/js/libs/!(catmaid-lib).js',
       // Include CATMAID library last

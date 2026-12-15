@@ -208,7 +208,7 @@ def put_tile(request:HttpRequest, project_id=None, stack_id=None) -> HttpRespons
 
     with closing(h5py.File(fpath, 'a')) as hfile:
         hdfpath = '/labels/scale/' + str(int(scale)) + '/data'
-        image_from_canvas = np.asarray( Image.open( BytesIO(base64.decodestring(image)) ) )
+        image_from_canvas = np.asarray( Image.open( BytesIO(base64.b64decode(image)) ) )
         hfile[hdfpath][y:y+height,x:x+width,z] = image_from_canvas[:,:,0]
 
     return HttpResponse("Image pushed to HDF5.", content_type="plain/text")

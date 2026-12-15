@@ -232,7 +232,6 @@
     // Collect data for export
     var csvRows = [headers.join(",")];
 
-    var self = this;
     $(tableSel + " tbody tr").each(function(i) {
       var row = [];
       $(this).find("td").each(function(idx) {

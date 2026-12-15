@@ -82,15 +82,17 @@
   };
 
   /**
-   * Allows to set all grid options at once
+   * Allows to set all grid options at once. Options that aren't valid numbers
+   * are ignored. Offsets can be zero, sizes have to be positive.
    */
   GridLayer.prototype.setOptions = function(cellWidth, cellHeight, xOffset, yOffset, lineWidth)
   {
-    if (cellWidth) this.cellWidth = cellWidth;
-    if (cellHeight) this.cellHeight = cellHeight;
-    if (xOffset) this.xOffset = xOffset;
-    if (yOffset) this.yOffset = yOffset;
-    if (lineWidth) this.lineWidth = lineWidth;
+    var isPositive = function(v) { return Number.isFinite(v) && v > 0; };
+    if (isPositive(cellWidth)) this.cellWidth = cellWidth;
+    if (isPositive(cellHeight)) this.cellHeight = cellHeight;
+    if (Number.isFinite(xOffset)) this.xOffset = xOffset;
+    if (Number.isFinite(yOffset)) this.yOffset = yOffset;
+    if (isPositive(lineWidth)) this.lineWidth = lineWidth;
   };
 
   GridLayer.prototype.setSize = function(width, height)

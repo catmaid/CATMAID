@@ -71,4 +71,4 @@ django/applications/catmaid/history.py:3: error: Library stubs not installed for
 django/applications/catmaid/control/stack.py:8: error: Library stubs not installed for "requests"  [import-untyped]
 django/applications/catmaid/control/node.py:15: error: Library stubs not installed for "ujson"  [import-untyped]
 django/applications/catmaid/control/node.py:15: note: Hint: "python3 -m pip install types-ujson"
-Found 59 errors in 38 files (checked 343 source files)
+Found 59 errors in 38 files (checked 344 source files)

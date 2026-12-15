@@ -60,7 +60,7 @@ def connector_types(request:HttpRequest, project_id) -> JsonResponse:
 def graphedge_list(request:HttpRequest, project_id=None) -> JsonResponse:
     """ Assumes that first element of skeletonlist is pre, and second is post """
     skeletonlist = get_request_list(request.POST, 'skeletonlist[]')
-    skeletonlist = map(int, skeletonlist)
+    skeletonlist = list(map(int, skeletonlist))
     p = get_object_or_404(Project, pk=project_id)
     edge:Dict = {}
     connectordata = {}

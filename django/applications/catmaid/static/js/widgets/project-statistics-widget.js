@@ -392,54 +392,73 @@
      * <data>. The data maps user IDs to values.
      */
     var update_piechart = function(data, chart_name) {
-      var userIds = Object.keys(data);
-      var userNodeCounts = userIds.map(function(userId) {
-        var count = this[userId];
-        // Due to the way Raphael renders a single 100% user, no pie chart
-        // unless there is at least one other value > 0. Therefore, zero is not
-        // represented as zero for Raphael, but almost zero.
-        return count === 0 ? 0.00001 : count;
-      }, data);
-
-      if (userNodeCounts.length === 1) {
-        userIds.push("Anonymous");
-        userNodeCounts.push(0.00001);
+      // Sort slices by value. All values starting with the first one below one
+      // percent of the total are merged into a single "Others" slice.
+      var slices = Object.keys(data).map(function(userId) {
+        return {userId: userId, value: data[userId], others: false};
+      }).sort(function(a, b) { return b.value - a.value; });
+      var total = slices.reduce(function(sum, s) { return sum + s.value; }, 0);
+      var firstSmall = slices.findIndex(function(s) {
+        return 100 * s.value / total < 1;
+      });
+      var cut = Math.min(firstSmall === -1 ? slices.length : firstSmall, 100);
+      if (cut < slices.length - 1) {
+        var otherSlices = slices.splice(cut);
+        slices.push({
+          value: otherSlices.reduce(function(sum, s) { return sum + s.value; }, 0),
+          others: true,
+        });
       }
 
       $('#' + chart_name).empty();
 
       var x = 90, y = 100, radius = 80, height = 200;
-      // Create basic pie chart without any labels
-      var rpie = Raphael(chart_name, '100%', height);
       var colorizer = d3.scale.category10();
-      // WARNING: Raphael will change the data.values array in place, shortening it
-      // and replacing the long tail of low values to a single entry that
-      // is annotated with the boolean flag "others".
-      // The parameter maxSlices should be accepted but it is ignored.
-      var pie = rpie.piechart(x, y, radius, userNodeCounts, {
-          colors: userNodeCounts.map(function(v, i) { return colorizer(i);}),
-      });
+      var svg = d3.select('#' + chart_name).append('svg')
+        .attr('width', '100%')
+        .attr('height', height);
 
-      /* Manually draw labels, because the legend can easily grow to large and
-       * Raphael has no way of dealing with this properly. Therefore, name columns
-       * are created manually if the list grows too long in Y. Of course, also the
-       * X can be maxed out and this is the reason the SVG's width is set to 100%.
+      // Center the largest slice at the top, other slices follow clockwise.
+      var firstAngle = total > 0 ? 2 * Math.PI * slices[0].value / total : 0;
+      var pie = d3.layout.pie()
+        .sort(null)
+        .value(function(s) { return s.value; })
+        .startAngle(-firstAngle / 2)
+        .endAngle(2 * Math.PI - firstAngle / 2);
+      var arc = d3.svg.arc()
+        .innerRadius(0)
+        .outerRadius(radius);
+      var sectors = svg.append('g')
+        .attr('transform', 'translate(' + x + ',' + y + ')')
+        .selectAll('path')
+        .data(total > 0 ? pie(slices) : [])
+        .enter().append('path')
+          .attr({
+            'd': arc,
+            'fill': function(d, i) { return colorizer(i); },
+            'stroke': '#fff',
+            'stroke-width': 1,
+            'stroke-linejoin': 'round',
+          });
+
+      /* Manually draw labels, because the legend can easily grow too large.
+       * Therefore, name columns are created manually if the list grows too
+       * long in Y. Of course, also the X can be maxed out and this is the
+       * reason the SVG's width is set to 100%.
        */
-      pie.labels = rpie.set();
-      // Top left corner of the whole lefend
+      // Top left corner of the whole legend
       var legend_x = x + radius + 16;
       var legend_y = y - radius;
       // The height of one legend line
       var line_height = 17;
-      // Shifting is needed for making columns if the list grows to long
+      // Shifting is needed for making columns if the list grows too long
       var shift_x = 0, shift_y = 0;
       // The current maximum label lengths, can increase over time
       var max_label_width = 0;
+      var circ_r = 5;
+      var text_indent = 2 * circ_r + 10;
       // Draw all labels, including a colored circle in front of it
-      userNodeCounts.forEach(function(e, i) {
-        var userId = userIds[e.order];
-        var circ_r = 5;
-        var text_indent = 2 * circ_r + 10;
+      var labels = slices.map(function(s, i) {
         var l_x = legend_x + shift_x;
         var l_y = legend_y + i * line_height + shift_y;
         // Make name columns if names don't fit under below each other
@@ -448,53 +467,49 @@
           shift_y = -1 * (i + 1) * line_height;
         }
 
-        var color = pie.series[i].attrs.fill;
+        var color = colorizer(i);
         // Draw leading color circle
-        var circle = rpie.circle(l_x + circ_r, l_y + circ_r, circ_r)
-            .attr({
-                'stroke': color,
-                'fill': color,
-            });
-        // Draw label, the rounding is needed to to a corner case with a single
-        // 100% users with other zero contribution users, for which we set the
-        // zero values to 0.00001 above.
-        var labelText = (e.others ? "Others" : CATMAID.User.safe_get(userId).login) +
-            " (" + Math.round(e.value) + ")";
-        var text = rpie.text(l_x + 2 * circ_r + 10, l_y + circ_r, labelText)
+        var circle = svg.append('circle')
           .attr({
-            'text-anchor': 'start',
-            'font': '12px Arial, sans-serif',
+            'cx': l_x + circ_r,
+            'cy': l_y + circ_r,
+            'r': circ_r,
+            'stroke': color,
+            'fill': color,
           });
+        var labelText = (s.others ? "Others" : CATMAID.User.safe_get(s.userId).login) +
+            " (" + s.value + ")";
+        var text = svg.append('text')
+          .attr({
+            'x': l_x + text_indent,
+            'y': l_y + circ_r,
+            'dominant-baseline': 'central',
+            'text-anchor': 'start',
+            'font-family': 'Arial, sans-serif',
+            'font-size': '12px',
+          })
+          .text(labelText);
         // Find maximum text width
-        var bb = text.getBBox();
-        if (bb.width > max_label_width) {
-            max_label_width = bb.width;
-        }
-        // Remember label
-        pie.labels.push(rpie.set());
-        pie.labels[i].push(circle);
-        pie.labels[i].push(text);
+        max_label_width = Math.max(max_label_width, text.node().getBBox().width);
+
+        return {circle: circle, text: text};
       });
 
       // Add hover functionality
-      pie.hover(
-        function () {
+      sectors
+        .on('mouseover', function(d, i) {
           // Scale everything up
-          this.sector.stop();
-          this.sector.scale(1.1, 1.1, this.cx, this.cy);
-          if (this.label) {
-            this.label[0].stop();
-            this.label[0].attr({ r: 7.5 });
-            this.label[1].attr({"font-weight": 800});
-          }
-        },
-        function () {
+          d3.select(this).interrupt().attr('transform', 'scale(1.1)');
+          labels[i].circle.interrupt().attr('r', 1.5 * circ_r);
+          labels[i].text.attr('font-weight', 800);
+        })
+        .on('mouseout', function(d, i) {
           // Scale everything back to normal
-          this.sector.animate({ transform: "s1 1 " + this.cx + " " + this.cy }, 500, "bounce");
-          if (this.label) {
-            this.label[0].animate({ r: 5 }, 500, "bounce");
-            this.label[1].attr({"font-weight": 400});
-          }
+          d3.select(this).transition().duration(500).ease('bounce')
+            .attr('transform', 'scale(1)');
+          labels[i].circle.transition().duration(500).ease('bounce')
+            .attr('r', circ_r);
+          labels[i].text.attr('font-weight', 400);
         });
     };
 

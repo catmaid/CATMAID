@@ -66,7 +66,7 @@ def get_treenodes_qs(project_id=None, skeleton_id=None, with_labels:bool=True) -
 
 
 def get_swc_string(project_id, skeleton_id, treenodes_qs:QuerySet, linearize_ids:bool=False,
-        soma_markers:List[str]=None, get_extra_cols=None) -> str:
+        soma_markers:Optional[List[str]]=None, get_extra_cols=None) -> str:
     """
     Structure identifiers (www.neuromorpho.org):
     0 - undefined
@@ -195,7 +195,7 @@ def get_swc_string(project_id, skeleton_id, treenodes_qs:QuerySet, linearize_ids
         result += " ".join(map(str, row)) + "\n"
     return result
 
-def export_skeleton_response(request:HttpRequest, project_id=None, skeleton_id=None, format:str=None) -> Union[HttpResponse, JsonResponse]:
+def export_skeleton_response(request:HttpRequest, project_id=None, skeleton_id=None, format:Optional[str]=None) -> Union[HttpResponse, JsonResponse]:
     treenode_qs, labels_qs, labelconnector_qs = get_treenodes_qs(project_id, skeleton_id)
 
     # Make sure we export in consistent order

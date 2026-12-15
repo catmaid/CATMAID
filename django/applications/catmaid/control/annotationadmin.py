@@ -130,7 +130,7 @@ def get_source_type(wizard) -> str:
 
 
 @shared_task()
-def async_project_copy_job(import_task_id) -> str:
+def async_project_copy_job(import_task_id) -> None:
 
     from catmaid.control.importer import GenericImporter
     task_logger = get_task_logger(__name__)

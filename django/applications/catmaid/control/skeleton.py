@@ -501,7 +501,7 @@ def contributor_statistics_multiple(request:HttpRequest, project_id=None, skelet
         #
         return len(min_review_bins), multi_review_bins
 
-    rev = None
+    rev:Optional[DefaultDict[Any, Dict]] = None
     last_skeleton_id = None
     review_contributors:DefaultDict[Any, int] = defaultdict(int)  # reviewer_id vs count of nodes reviewed
 

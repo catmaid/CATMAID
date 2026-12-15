@@ -20,6 +20,7 @@ dictonary at the end of this file.
 
 from collections import OrderedDict
 from importlib import import_module
+from typing import Dict
 
 
 # python module names of CATMAID extensions which could potentially be installed
@@ -143,14 +144,14 @@ for k, v in libraries_js.items():
 # Some libraries expect their own JavaScript files to be available under a
 # particular name. Therefore, we can't use pipeline with them and include them
 # separately. Entries follow the same pattern as above: key - path.
-non_pipeline_js = {}
+non_pipeline_js:Dict[str, str] = {}
 
 # Even non-pipeline files have to be made known to pipeline, because it takes
 # care of collecting them into the STATIC_ROOT directory.
-for k, v in non_pipeline_js.items():
-    JAVASCRIPT[k] = {
-        'source_filenames': [v],
-        'output_filename': v
+for name, path in non_pipeline_js.items():
+    JAVASCRIPT[name] = {
+        'source_filenames': [path],
+        'output_filename': path
     }
 
 
@@ -170,10 +171,10 @@ copy_only_files = {
 }
 
 # Let pipeline know about copy-only files.
-for k, v in copy_only_files.items():
-    JAVASCRIPT[k] = {
-        'source_filenames': [v],
-        'output_filename': v
+for name, path in copy_only_files.items():
+    JAVASCRIPT[name] = {
+        'source_filenames': [path],
+        'output_filename': path
     }
 
 # Regular CATMAID front-end files

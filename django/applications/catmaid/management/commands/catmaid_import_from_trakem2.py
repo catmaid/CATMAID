@@ -40,17 +40,17 @@ User = get_user_model()
 
 class TrakEM2():
 
-    Project = None
-    Ball = None
-    Tree = None
-    Treeline = None
-    AreaTree = None
-    AreaList = None
-    Connector = None
-    Process = None
-    TaskFactory = None
-    String = None
-    RadiusNode = None
+    Project:Any = None
+    Ball:Any = None
+    Tree:Any = None
+    Treeline:Any = None
+    AreaTree:Any = None
+    AreaList:Any = None
+    Connector:Any = None
+    Process:Any = None
+    TaskFactory:Any = None
+    String:Any = None
+    RadiusNode:Any = None
 
     @classmethod
     def init(cls):

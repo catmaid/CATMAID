@@ -7,6 +7,12 @@ var project;
 
   "use strict";
 
+  // Hide the browser warning message if WebGL is available. Browsers that
+  // can run this file support everything else CATMAID needs.
+  if ('WebGLRenderingContext' in window) {
+    document.documentElement.classList.add('browser-supported');
+  }
+
   /**
    * Global access to window and project control events and variables.
    * @namespace
@@ -1591,7 +1597,7 @@ var project;
    * long polling.
    */
   Client.prototype.refreshBackChannel = function() {
-    if (Modernizr.websockets) {
+    if ('WebSocket' in window) {
       // Close existing socket, if any
       if (this._updateSocket) {
         this._updateSocket.close();
@@ -3289,42 +3295,25 @@ var project;
    * Called by the onload-handler of document.body.
    */
   CATMAID.initWebClient = function() {
-    // If the browser supports everything but webgl, let the user dismiss the warning message
-    if (Modernizr.opacity && Modernizr.canvas && Modernizr.svg && Modernizr.json)
-    {
-      $('#browser_unsupported .message').append($('<p><a href="#">Dismiss<a/></p>').click(function () {
-        $('#browser_unsupported').hide();
-      }));
-    }
+    // If the warning message is shown, only WebGL is missing. Let the user
+    // dismiss it.
+    $('#browser_unsupported .message').append($('<p><a href="#">Dismiss<a/></p>').click(function () {
+      $('#browser_unsupported').hide();
+    }));
 
-    // If promises are missing, load a polyfill then try to init again.
-    if (!Modernizr.promises)
-    {
-      var script = document.createElement('script');
-      script.type = 'text/javascript';
-      script.src = STATIC_URL_JS + 'libs/promise-polyfill/es6-promise-2.0.1.min.js';
-      script.onload = function () {
-        window.ES6Promise.polyfill();
-        Modernizr.promises = true;
-        CATMAID.initWebClient();
-      };
-      document.head.appendChild(script);
-      return;
-    } else {
-      /**
-       * Make sure we have finally() available.
-       * From: https://stackoverflow.com/questions/53327711
-       */
-      Promise.prototype.finally = Promise.prototype.finally || {
-        finally (fn) {
-          const onFinally = value => Promise.resolve(fn()).then(() => value);
-          return this.then(
-            result => onFinally(result),
-            reason => onFinally(Promise.reject(reason))
-          );
-        }
-      }.finally;
-    }
+    /**
+     * Make sure we have finally() available.
+     * From: https://stackoverflow.com/questions/53327711
+     */
+    Promise.prototype.finally = Promise.prototype.finally || {
+      finally (fn) {
+        const onFinally = value => Promise.resolve(fn()).then(() => value);
+        return this.then(
+          result => onFinally(result),
+          reason => onFinally(Promise.reject(reason))
+        );
+      }
+    }.finally;
 
     // Initialize a new CATMAID front-end
     var options = CATMAID.tools.parseQuery(window.location.href);

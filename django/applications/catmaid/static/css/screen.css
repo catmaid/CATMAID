@@ -291,8 +291,8 @@ div#context-help {}
   background: #FFFFFF;
 }
 
-/* Hide the browser warning messsage if all features are present */
-html.mod-js.mod-opacity.mod-canvas.mod-svg.mod-webgl.mod-json.mod-promises #browser_unsupported {
+/* Hide the browser warning messsage if all features are present (init.js) */
+html.browser-supported #browser_unsupported {
   display: none;
 }
 

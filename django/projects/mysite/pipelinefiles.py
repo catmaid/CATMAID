@@ -78,7 +78,6 @@ STYLESHEETS['catmaid'] = {
 }
 
 libraries_js = OrderedDict([
-    ('modernizr', ['*.js']),
     ('jquery', ['jquery-2.1.3.min.js',
                'jquery-ui.min.js', 'jquery-ui.*.js',
                'jquery.dataTables.min.js', 'jquery.*.js',

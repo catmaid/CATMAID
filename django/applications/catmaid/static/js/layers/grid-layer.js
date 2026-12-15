@@ -2,6 +2,8 @@
 
   "use strict";
 
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
   /**
    * A GridLayer object can render a SVG grid to a view. Its offset is relative to
    * the project's origin.
@@ -29,8 +31,15 @@
     // Append it to DOM
     stackViewer.getView().appendChild(this.view);
 
-    // Create SVG
-    this.paper = Raphael(this.view, stackViewer.viewWidth, stackViewer.viewHeight);
+    // Create SVG with a single path for all grid lines
+    this.svg = document.createElementNS(SVG_NS, 'svg');
+    this.svg.style.overflow = 'hidden';
+    this.svg.style.position = 'relative';
+    this.view.appendChild(this.svg);
+    this.path = document.createElementNS(SVG_NS, 'path');
+    this.path.setAttribute('fill', 'none');
+    this.svg.appendChild(this.path);
+    this.setSize(stackViewer.viewWidth, stackViewer.viewHeight);
   };
 
   GridLayer.prototype = {};
@@ -63,9 +72,15 @@
     if (lineWidth) this.lineWidth = lineWidth;
   };
 
+  GridLayer.prototype.setSize = function(width, height)
+  {
+    this.svg.setAttribute('width', width);
+    this.svg.setAttribute('height', height);
+  };
+
   GridLayer.prototype.resize = function(width, height)
   {
-    this.paper.setSize(width, height);
+    this.setSize(width, height);
     this.redraw();
   };
 
@@ -95,22 +110,20 @@
     var width = (localViewBox.max.x - localViewBox.min.x) * this.stackViewer.scale;
     var height = (localViewBox.max.y - localViewBox.min.y) * this.stackViewer.scale;
 
-    // Clean paper
-    this.paper.clear();
+    var segments = [];
     // Horizontal lines
     for (var r=0; r<numVCells; ++r) {
       var yFrom = Math.round(yGridStartL +  r * cellHeightL);
-      var line = this.paper.path("M0," + yFrom + "H" + width + "Z");
-      line.attr('stroke', this.lineColor);
-      line.attr('stroke-width', this.lineWidth);
+      segments.push("M0," + yFrom + "H" + width);
     }
     // Vertical lines
     for (var c=0; c<numHCells; ++c) {
       var xFrom = Math.round(xGridStartL + c * cellWidthL);
-      var line = this.paper.path("M" + xFrom + ",0V" + height + "Z");
-      line.attr('stroke', this.lineColor);
-      line.attr('stroke-width', this.lineWidth);
+      segments.push("M" + xFrom + ",0V" + height);
     }
+    this.path.setAttribute('d', segments.join(''));
+    this.path.setAttribute('stroke', this.lineColor);
+    this.path.setAttribute('stroke-width', this.lineWidth);
 
     if (completionCallback) {
         completionCallback();

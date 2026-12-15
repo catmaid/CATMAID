@@ -116,7 +116,6 @@ libraries_js = OrderedDict([
                      'cytoscape-dagre.js', 'cytoscape3-end.js']),
     ('jsnetworkx', ['*.js']),
     ('filesaver', ['*.js']),
-    ('screw-filereader', ['*.js']),
     ('streamsaver', ['StreamSaver.js', 'polyfill.min.js']),
     ('webm-writer.js', ['*.js']),
     ('blazy', ['blazy.min.js']),

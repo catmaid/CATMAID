@@ -139,7 +139,7 @@ class Command(BaseCommand):
                 return p
 
     def handle(self, *args, **options):
-        local_logger = args['logger'] if 'logger' in args else logger
+        local_logger = options.get('logger', logger)
         set_log_level(local_logger, options.get('verbosity', 1))
         if options['map_users'] and options['user']:
             raise CommandError("Can't override users and map users at the " +

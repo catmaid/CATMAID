@@ -49,7 +49,7 @@ def find_common_ancestor(tree, nodes, ds=None, root_node=None) -> Tuple[Any, Any
     # Pick the pair with the shortest edge count to root
     first, second = sorted({node: distances[node] for node in nodes}.items(), key=itemgetter(1))[:2]
     # Start from the second, and bring it to an edge count equal to the first
-    while second[1] < first[1]:
+    while second[1] > first[1]:
         second = (next(tree.predecessors(second[0])), second[1] - 1)
     # Walk parents up for both until finding the common ancestor
     first = first[0]

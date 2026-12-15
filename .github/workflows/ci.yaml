@@ -16,6 +16,7 @@ jobs:
       - run: |
           pip install "$(grep -E '^flake8' django/requirements-test.txt)"
           pip install "$(grep -E '^mypy' django/requirements-test.txt)"
+          pip install $(grep -E '^types-' django/requirements-test.txt)
         name: Install lint tools
       - run: flake8 --statistics --count django
       - run: npm run typecheck:mypy-diff

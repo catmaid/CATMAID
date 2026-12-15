@@ -5,6 +5,27 @@
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   /**
+   * Get the screen positions of all grid lines in a view along one axis. Grid
+   * lines are at multiples of the cell size in project space. Each line is
+   * rounded independently of the view position, so that all lines move
+   * together when the view is panned.
+   *
+   * @param {number} min      View start in project space, relative to the grid
+   * @param {number} max      View end in project space, relative to the grid
+   * @param {number} cellSize Cell size in project space
+   * @param {number} pxScale  Screen pixels per project space unit
+   * @return {number[]} Line positions in screen pixels, relative to the view start
+   */
+  var gridLinePositions = function(min, max, cellSize, pxScale) {
+    var origin = Math.round(min * pxScale);
+    var positions = [];
+    for (var i = Math.ceil(min / cellSize), last = Math.floor(max / cellSize); i <= last; ++i) {
+      positions.push(Math.round(i * cellSize * pxScale) - origin);
+    }
+    return positions;
+  };
+
+  /**
    * A GridLayer object can render a SVG grid to a view. Its offset is relative to
    * the project's origin.
    */
@@ -90,37 +111,22 @@
     var localViewBox = this.stackViewer.createStackViewBox();
     var worldViewBox = this.stackViewer.primaryStack.createStackToProjectBox(localViewBox);
 
-    // Find first horizontal and vertical start coordinate for grid, in
-    // world/project coordinates.
-    var xGridStartW = this.cellWidth - (worldViewBox.min.x - this.xOffset) % this.cellWidth;
-    var yGridStartW = this.cellHeight - (worldViewBox.min.y - this.yOffset) % this.cellHeight;
-
     // TODO: Make this work with different orientations
-    // The drawing math should be done in local/stack coordinates to avoid a
-    // performance hit.
-    var xGridStartL = (xGridStartW - this.stackViewer.primaryStack.translation.x) * (this.stackViewer.scale / this.stackViewer.primaryStack.resolution.x);
-    var yGridStartL = (yGridStartW - this.stackViewer.primaryStack.translation.y) * (this.stackViewer.scale / this.stackViewer.primaryStack.resolution.y);
-    // Round later to not let rounding errors add up
-    var cellWidthL = (this.cellWidth * this.stackViewer.scale) / this.stackViewer.primaryStack.resolution.x;
-    var cellHeightL = (this.cellHeight * this.stackViewer.scale) / this.stackViewer.primaryStack.resolution.y;
-
-    // Number of cells and grid height/width
-    var numHCells = Math.ceil((worldViewBox.max.x - worldViewBox.min.x - xGridStartW) / this.cellWidth) + 1;
-    var numVCells = Math.ceil((worldViewBox.max.y - worldViewBox.min.y - yGridStartW) / this.cellHeight) + 1;
+    var resolution = this.stackViewer.primaryStack.resolution;
     var width = (localViewBox.max.x - localViewBox.min.x) * this.stackViewer.scale;
     var height = (localViewBox.max.y - localViewBox.min.y) * this.stackViewer.scale;
 
     var segments = [];
     // Horizontal lines
-    for (var r=0; r<numVCells; ++r) {
-      var yFrom = Math.round(yGridStartL +  r * cellHeightL);
-      segments.push("M0," + yFrom + "H" + width);
-    }
+    gridLinePositions(worldViewBox.min.y - this.yOffset, worldViewBox.max.y - this.yOffset,
+        this.cellHeight, this.stackViewer.scale / resolution.y).forEach(function(y) {
+      segments.push("M0," + y + "H" + width);
+    });
     // Vertical lines
-    for (var c=0; c<numHCells; ++c) {
-      var xFrom = Math.round(xGridStartL + c * cellWidthL);
-      segments.push("M" + xFrom + ",0V" + height);
-    }
+    gridLinePositions(worldViewBox.min.x - this.xOffset, worldViewBox.max.x - this.xOffset,
+        this.cellWidth, this.stackViewer.scale / resolution.x).forEach(function(x) {
+      segments.push("M" + x + ",0V" + height);
+    });
     this.path.setAttribute('d', segments.join(''));
     this.path.setAttribute('stroke', this.lineColor);
     this.path.setAttribute('stroke-width', this.lineWidth);

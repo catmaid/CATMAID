@@ -55,10 +55,7 @@ django/applications/catmaid/static/js/widgets/clustering_widget.js: line 130, co
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 389, col 15, 'expandRequest' is defined but never used.
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 389, col 30, 'parentName' is defined but never used.
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 428, col 15, 'id_of_node' is defined but never used.
-django/applications/catmaid/static/js/widgets/clustering_widget.js: line 795, col 19, 'graph_name' is defined but never used.
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 634, col 13, 'max_x' is defined but never used.
-django/applications/catmaid/static/js/widgets/clustering_widget.js: line 691, col 13, 'x' is defined but never used.
-django/applications/catmaid/static/js/widgets/clustering_widget.js: line 691, col 25, 'h' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/input.js: line 104, col 7, 'self' is defined but never used.
 django/applications/catmaid/static/js/widgets/input.js: line 5, col 10, 'Input' is defined but never used.
@@ -151,4 +148,4 @@ django/applications/catmaid/static/libs/catmaid/synapse_clustering.js: line 349,
 
 django/applications/catmaid/static/libs/catmaid/time-series.js: line 19, col 12, 'returnMaxTime' is defined but never used.
 
-113 errors
+110 errors

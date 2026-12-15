@@ -633,20 +633,22 @@
         });
         var max_x = 5 + (dendrogram.ivl.length - 1) * 10;
 
-        // create Raphael canvas
+        // create SVG canvas
         var width = 400;
         var height = 500;
-        var padding = 3;
         var canvas = document.createElement('div');
         canvas.setAttribute("id", "clustering-canvas");
         canvas.style.width = width + "px";
         canvas.style.height = height + "px";
         container.appendChild(canvas);
-        var r = new Raphael(canvas);
         // allow scaling with keeping the aspect ratio
-        r.setViewBox(0, 0, width, height, true);
-        r.setSize('100%', '100%');
-        r.canvas.setAttribute('preserveAspectRatio', 'xMinYMin');
+        var svg = d3.select(canvas).append('svg')
+          .attr({
+            'width': '100%',
+            'height': '100%',
+            'viewBox': [0, 0, width, height].join(' '),
+            'preserveAspectRatio': 'xMinYMin',
+          });
 
         // Sort clusters in a way that NaN clusters are drawn first
         // and create color array.
@@ -666,72 +668,87 @@
           }
         });
 
-        // create dendrogram
-        var padding = 30;
-        var chart = r.linechart(
-          padding, 0,          // left top anchor
-          width - padding, height - padding,  // bottom right anchor
-          x_coords,
-          y_coords,
-          {
-             nostroke: false,   // lines between points are drawn
-             axis: "0 0 0 1",   // draw axis on the left
-             smooth: false,   // don't curve the lines
-             colors: colors,
-             axisystep: 10,
-             minx: 0.0,
-             maxy: max_y < 1.0 ? 1.0 : max_y,
+        // create dendrogram, leave space for the axis on the left
+        var padding = 40, gutter = 10;
+        var all_x = [].concat.apply([], x_coords);
+        var all_y = [].concat.apply([], y_coords);
+        var xScale = d3.scale.linear()
+          .domain([0, Math.max.apply(Math, all_x)])
+          .range([padding, width - gutter]);
+        var yScale = d3.scale.linear()
+          .domain([Math.min.apply(Math, all_y), max_y < 1.0 ? 1.0 : max_y])
+          .range([height - padding, gutter]);
+
+        // draw axis on the left
+        var yAxis = d3.svg.axis()
+          .scale(yScale)
+          .orient('left')
+          .ticks(10);
+        var axisGroup = svg.append('g')
+          .attr('transform', 'translate(' + padding + ',0)')
+          .call(yAxis);
+        // Style the axis explicitly, so that exported SVGs look the same
+        axisGroup.selectAll('path, line')
+          .attr({
+            'fill': 'none',
+            'stroke': '#000',
+            'shape-rendering': 'crispEdges',
+          });
+        axisGroup.selectAll('text')
+          .attr({
+            'font-family': 'sans-serif',
+            'font-size': '11px',
           });
 
-        // get the paper coordinates of the x axis
-        var x_axis_y = chart.worldToPaperY(0.0);
+        // draw one line for each cluster
+        var line = d3.svg.line()
+          .x(function(d) { return xScale(d[0]); })
+          .y(function(d) { return yScale(d[1]); });
+        svg.append('g')
+          .selectAll('path')
+          .data(x_coords.map(function(xs, i) { return d3.zip(xs, y_coords[i]); }))
+          .enter().append('path')
+            .attr({
+              'd': line,
+              'fill': 'none',
+              'stroke': function(d, i) { return colors[i]; },
+              'stroke-width': 2,
+            });
 
-        // label leaves with incrementing numbers
-        chart.labels = r.set();
-        var x = 15; var h = 5;
         // draw labels 6px below X axis
-        var label_y = x_axis_y + 6;
-        // SciPy positions leaves every ten ticks, starting at five.
-        // Iterate the clusters and get coordinates of leaf nodes.
-        var label_coords = [];
-        for (var i=0;i<dendrogram.leaves.length;i++) {
-          var x_coord = 5 + i*10;
-          var label_x = chart.worldToPaperX(x_coord);
-          label_coords.push( {'x': label_x, 'y': label_y} );
-        }
-        // draw labels
-        var label_center_y = null;
-        var max_label_width = null;
-        var labels = [];
-        $.each(label_coords, function(i, coord) {
-          // only draw labels for real leaves
-          if (dendrogram.leaves[i] < dendrogram.ivl.length) {
-            // draw label
-            var text = r.text(coord.x, coord.y, dendrogram.ivl[i]);
-            // find maximum text width
-            var bb = text.getBBox();
-            if (max_label_width === null)
-              max_label_width = bb.width;
-            else if (bb.width > max_label_width)
-              max_label_width = bb.width;
-            // rotate the label
-            text.transform("r270");
-            // align it vertically to the top
-            var h = Math.abs(bb.y2) - Math.abs(bb.y) + 1;
-            text.attr({
-              //'y': bb.y + h,
-              'text-anchor': "end",
-              'font': "11px 'Fontin Sans', Fontin-Sans, sans-serif" });
-            // store vertical label center if not already done
-            if (label_center_y === null) {
-              label_center_y = bb.y + h;
-            }
-            // remember this label
-            labels.push(text);
+        var label_y = yScale(0.0) + 6;
+        // SciPy positions leaves every ten ticks, starting at five. Only draw
+        // labels for real leaves. Labels are rotated and end at their anchor.
+        // Their width is measured with a canvas, because the SVG isn't part of
+        // the document yet.
+        var label_font_family = "'Fontin Sans', Fontin-Sans, sans-serif";
+        var label_font_size = '11px';
+        var measureContext = document.createElement('canvas').getContext('2d');
+        measureContext.font = label_font_size + ' ' + label_font_family;
+        var max_label_width = 0;
+        var labels = dendrogram.leaves.map(function(leaf, i) {
+          if (leaf >= dendrogram.ivl.length) {
+            return null;
           }
+          var label_x = xScale(5 + i * 10);
+          var text = svg.append('text')
+            .attr({
+              'x': label_x,
+              'y': label_y,
+              'transform': 'rotate(-90 ' + label_x + ' ' + label_y + ')',
+              'text-anchor': 'end',
+              'dominant-baseline': 'central',
+              'font-family': label_font_family,
+              'font-size': label_font_size,
+            })
+            .text(dendrogram.ivl[i]);
+          // find maximum text width
+          max_label_width = Math.max(max_label_width,
+              measureContext.measureText(dendrogram.ivl[i]).width);
+          return text;
         });
         // adjust viewbox to make everything visible
-        r.setViewBox(0, 0, width, height + max_label_width, true);
+        svg.attr('viewBox', [0, 0, width, height + max_label_width].join(' '));
 
         // add a handle for cluster resizing
         var rhandle = document.createElement("div");
@@ -781,37 +798,33 @@
         // add handle
         container.appendChild(rhandle);
 
-        // attach hovering functions
-        var current_label = null;
-        chart.hoverColumn(
-          function() {
-            // The first leaf of a SciPy dendrogram is at x=5,
-            // calculate relative x to this.
-            var rel_leaf_x = Math.round(chart.paperToWorldX(this.x) - 5);
-            // Only show tags if a leaf column is hovered, i.e. the relative
-            // x coordinate can be divided by 10 without remainder.
-            if (rel_leaf_x % 10 === 0) {
-              var graph_idx = rel_leaf_x / 10;
-              var graph_name = dendrogram.ivl[graph_idx];
-              // highlight label
-              current_label = labels[graph_idx];
-              current_label.attr({'fill': "#0000FF"});
-            }
-          },
-          function() {
-            if (current_label) {
-              current_label.attr({'fill': "#000000"});
-              current_label = null;
-            }
-          });
+        // Highlight the label of a leaf while its column is hovered. The
+        // first leaf of a SciPy dendrogram is at x=5, the next ones follow
+        // every ten ticks.
+        labels.forEach(function(label, i) {
+          if (!label) {
+            return;
+          }
+          svg.append('rect')
+            .attr({
+              'x': xScale(i * 10),
+              'y': gutter,
+              'width': xScale(10) - xScale(0),
+              'height': label_y + max_label_width - gutter,
+              'fill': '#fff',
+              'fill-opacity': 0,
+            })
+            .on('mouseover', function() { label.attr('fill', '#0000FF'); })
+            .on('mouseout', function() { label.attr('fill', '#000000'); });
+        });
 
         // create export link
-        var export_link = $("#dendrogram_export_link");
+        var export_link = $("#dendrogram_export_link", container);
         if (export_link.length !== 0) {
           export_link = export_link[0];
-          var svg = r.toSVG();
+          var svgData = new XMLSerializer().serializeToString(svg.node());
           var encoded_uri = "data:image/svg+xml;charset=utf-8," +
-            encodeURIComponent(svg);
+            encodeURIComponent(svgData);
           export_link.setAttribute("href", encoded_uri);
           // The "download" attribute isn't supported by every browser,
           // try it nevertheless.

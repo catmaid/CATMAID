@@ -63,6 +63,28 @@
   };
 
 
+  // Fetch options for mirrors that need authentication, e.g. with cookies or
+  // HTTP authentication. They aren't used by default, because browsers reject
+  // responses with "Access-Control-Allow-Origin: *" to requests with
+  // credentials, and many public data servers answer this way.
+  const CREDENTIALED_FETCH_OPTIONS = {credentials: 'include'};
+
+  /**
+   * Find out whether a URL can only be fetched with credentials. Resolves with
+   * `CREDENTIALED_FETCH_OPTIONS` if so, otherwise with empty options. The
+   * browser cache isn't used for this, because a cached response of an earlier
+   * request with credentials would hide that they are needed. Optional request
+   * options, e.g. headers, are used for both requests.
+   */
+  function detectFetchOptions(url, requestOptions = {}) {
+    let fetchable = options => fetch(url, Object.assign({mode: 'cors', cache: 'no-cache'},
+          requestOptions, options))
+        .then(response => response.ok, () => false);
+    return fetchable({})
+      .then(ok => ok ? {} : fetchable(CREDENTIALED_FETCH_OPTIONS)
+        .then(okWithCredentials => okWithCredentials ? CREDENTIALED_FETCH_OPTIONS : {}));
+  }
+
   CATMAID.AbstractTileSource = function (id, baseURL, fileExtension, tileWidth, tileHeight) {
     this.id = id;
     this.baseURL = baseURL;
@@ -111,6 +133,28 @@
   };
 
   /**
+   * Find out whether requests to this tile source need credentials, using the
+   * canary location of a stack. This is done only once, the result is
+   * available as `fetchOptions` afterwards. Until then, it is undefined.
+   *
+   * @param  {Project} project
+   * @param  {Stack}   stack
+   * @return {Promise} Resolves with the fetch options for requests to this
+   *                   tile source.
+   */
+  CATMAID.AbstractTileSource.prototype.getFetchOptions = function (project, stack) {
+    if (!this._fetchOptionsDetection) {
+      this._fetchOptionsDetection = detectFetchOptions(this.getCanaryUrl(project, stack),
+          {headers: this.getRequestHeaders()})
+        .then(options => {
+          this.fetchOptions = options;
+          return options;
+        });
+    }
+    return this._fetchOptionsDetection;
+  };
+
+  /**
    * Check whether the canary location for a stack is accessible via this tile
    * source and what time it takes to load. Checks for normal and CORS requests,
    * for DOM and WebGL tiles respectively.
@@ -142,19 +186,19 @@
       normalImg.src = url;
     });
 
-    var beforeCorsLoad = performance.now();
-    var corsReq = new Request(url, {
-        mode: 'cors',
-        // With "credentials: include", we can also send e.g. cached HTTP Auth
-        // parameters from other origins to load image data from another server.
-        // Authorization is otherwise not included.
-        credentials: 'include',
-        headers: this.getRequestHeaders()});
-    corsReq = fetch(corsReq)
-      .then(function (response) {
-        var contentHeader = response.headers.get('Content-Type');
-        return [contentHeader && contentHeader.startsWith('image'),
-            performance.now() - beforeCorsLoad];
+    // Credentials are only included if the tile source needs them.
+    var corsReq = this.getFetchOptions(project, stack)
+      .then(options => {
+        var beforeCorsLoad = performance.now();
+        return fetch(new Request(url, Object.assign({
+              mode: 'cors',
+              headers: this.getRequestHeaders()
+            }, options)))
+          .then(function (response) {
+            var contentHeader = response.headers.get('Content-Type');
+            return [contentHeader && contentHeader.startsWith('image'),
+                performance.now() - beforeCorsLoad];
+          });
       })
       .catch(function () { return [false, Infinity]; });
 
@@ -599,26 +643,6 @@
     }
   };
 
-
-  // Fetch options for mirrors that need authentication, e.g. with cookies or
-  // HTTP authentication. They aren't used by default, because browsers reject
-  // responses with "Access-Control-Allow-Origin: *" to requests with
-  // credentials, and many public data servers answer this way.
-  const CREDENTIALED_FETCH_OPTIONS = {credentials: 'include'};
-
-  /**
-   * Find out whether a URL can only be fetched with credentials. Resolves with
-   * `CREDENTIALED_FETCH_OPTIONS` if so, otherwise with empty options. The
-   * browser cache isn't used for this, because a cached response of an earlier
-   * request with credentials would hide that they are needed.
-   */
-  function detectFetchOptions(url) {
-    let fetchable = options => fetch(url, Object.assign({mode: 'cors', cache: 'no-cache'}, options))
-        .then(response => response.ok, () => false);
-    return fetchable({})
-      .then(ok => ok ? {} : fetchable(CREDENTIALED_FETCH_OPTIONS)
-        .then(okWithCredentials => okWithCredentials ? CREDENTIALED_FETCH_OPTIONS : {}));
-  }
 
   /**
    * Get the browser fetch priority hint for a block read.

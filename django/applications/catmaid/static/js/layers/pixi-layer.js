@@ -125,13 +125,8 @@
 
   Loader.prototype.constructor = Loader;
 
-  Loader.prototype.add = function (url, headers, completionCallback) {
-    var request = new Request(
-        url,
-        // With "credentials: include", we can also send e.g. cached HTTP Auth
-        // parameters from other origins to load image data from another server.
-        // Authorization is otherwise not included.
-        {mode: 'cors', credentials: 'include', headers: headers});
+  Loader.prototype.add = function (url, requestOptions, completionCallback) {
+    var request = new Request(url, Object.assign({mode: 'cors'}, requestOptions));
     this._queue.add(request);
     var remove = (function () { this._queue.delete(request); }).bind(this);
     fetch(request)
@@ -177,7 +172,7 @@
     this._loader = new Loader(this._concurrency);
     this._loading = {};
     this._loadingQueue = [];
-    this._loadingQueueHeaders = {};
+    this._loadingQueueOptions = {};
     this._loadingRequests = new Set();
     this._unused = [];
     this._unusedCapacity = 256;
@@ -192,12 +187,15 @@
    * have all loaded. Requests can be fulfilled from caches and are deduplicated
    * with other loading requests.
    *
-   * @param  {string[]} urls     The set of texture URLs to load.
-   * @param  {Function} callback Callback when the request successfully completes.
+   * @param  {string[]} urls           The set of texture URLs to load.
+   * @param  {Object}   requestOptions Options for the fetch requests, e.g.
+   *                                   headers and credentials.
+   * @param  {Function} callback       Callback when the request successfully
+   *                                   completes.
    * @return {Object}            A request tracking object that can be used to
    *                             to cancel this request.
    */
-  PixiContext.TextureManager.prototype.load = function (urls, headers, callback) {
+  PixiContext.TextureManager.prototype.load = function (urls, requestOptions, callback) {
     var request = {urls: urls, callback: callback, remaining: 0};
     // Remove any URLs already cached or being loaded by other requests.
     var newUrls = urls.filter(function (url) {
@@ -213,7 +211,7 @@
     }, this);
 
     newUrls.forEach(function (url) {
-      this._loadingQueueHeaders[url] = headers;
+      this._loadingQueueOptions[url] = requestOptions;
     }, this);
 
     if (request.remaining === 0) {
@@ -241,9 +239,9 @@
     this._loadingQueue = remainingQueue;
     toLoad.forEach(function (url) {
       this._loader.add(url,
-                       this._loadingQueueHeaders[url],
+                       this._loadingQueueOptions[url],
                        this._boundResourceLoaded);
-      delete this._loadingQueueHeaders[url];
+      delete this._loadingQueueOptions[url];
     }, this);
   };
 

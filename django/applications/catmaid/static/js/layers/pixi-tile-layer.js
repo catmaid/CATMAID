@@ -130,6 +130,20 @@
 
   /** @inheritdoc */
   PixiTileLayer.prototype.redraw = function (completionCallback, blocking) {
+    // Tile requests need to know whether the tile source requires credentials.
+    // Tiles that fail to load aren't requested again, so wait for this before
+    // loading tiles and redraw then, if this layer is still in use.
+    if (this.tileSource.fetchOptions === undefined) {
+      this.tileSource.getFetchOptions(project, this.stack)
+        .then(() => {
+          if (this.stackViewer.getLayerKey(this) !== null) {
+            this.redraw(completionCallback, blocking);
+          }
+        })
+        .catch(CATMAID.handleError);
+      return;
+    }
+
     var scaledStackPosition = this.stackViewer.scaledPositionInStack(this.stack);
     scaledStackPosition.z += this.getTranslation();
 
@@ -284,7 +298,8 @@
       this._renderIntervalRunningTime = 0;
       var newRequest = CATMAID.PixiContext.GlobalTextureManager.load(
           toLoad,
-          this.tileSource.getRequestHeaders(),
+          Object.assign({headers: this.tileSource.getRequestHeaders()},
+              this.tileSource.fetchOptions),
           () => {
             this._swapBuffers(false, this._swapBuffersTimeout);
             window.clearInterval(this._renderInterval);

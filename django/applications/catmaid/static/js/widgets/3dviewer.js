@@ -193,7 +193,7 @@
     var canvasWidth = w,
         canvasHeight = h;
 
-    if (!THREEx.FullScreen.activated()) {
+    if (!document.fullscreenElement) {
       $('#view_in_3d_webgl_widget' + this.widgetID).css('overflowY', 'hidden');
       if(isNaN(h) && isNaN(w)) {
         canvasHeight = 800;
@@ -278,10 +278,12 @@
   };
 
   WebGLApplication.prototype.fullscreenWebGL = function() {
-    if (THREEx.FullScreen.activated()){
-      THREEx.FullScreen.cancel();
+    if (document.fullscreenElement) {
+      document.exitFullscreen()
+        .catch(CATMAID.handleError);
     } else {
-      THREEx.FullScreen.request(document.getElementById('viewer-3d-webgl-canvas' + this.widgetID));
+      document.getElementById('viewer-3d-webgl-canvas' + this.widgetID).requestFullscreen()
+        .catch(CATMAID.handleError);
       var w = window.innerWidth, h = window.innerHeight;
       this.resizeView( w, h );
       // Explicitly resize controls, because the internal resize handler of the

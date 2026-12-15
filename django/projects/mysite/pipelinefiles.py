@@ -102,7 +102,6 @@ libraries_js = OrderedDict([
                  'renderer/Projector.js',
                  'renderer/SVGRenderer.js', 'exporters/OBJExporter.js',
                  'math/Lut.js', 'modifiers/*.js']),
-    ('threex', ['*.js']),
     ('plotly', ['*.js']),
     ('pixi.js', ['*.js']),
     ('pointyjs', ['*.js']),

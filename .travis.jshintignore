@@ -26,7 +26,6 @@ django/applications/catmaid/static/libs/pixi.js/**
 django/applications/catmaid/static/libs/promise-polyfill/**
 django/applications/catmaid/static/libs/raphael/**
 django/applications/catmaid/static/libs/three.js/**
-django/applications/catmaid/static/libs/threex/**
 django/applications/catmaid/static/libs/screw-filereader/**
 django/applications/catmaid/static/libs/streamsaver/**
 django/applications/catmaid/static/libs/webm-writer.js/**

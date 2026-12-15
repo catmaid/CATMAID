@@ -535,7 +535,7 @@ class ImportingWizard(SessionWizardView):
                         json.loads(json_spec), filter_term, base_url=base_url)
             elif source == 'yaml-spec':
                 project_index, projects, not_readable = get_projects_from_raw_data(
-                        yaml.load_all(yaml_spec), filter_term, base_url=base_url)
+                        yaml.load_all(yaml_spec, Loader=yaml.FullLoader), filter_term, base_url=base_url)
             else:
                 # Get all folders that match the selected criteria
                 data_dir = os.path.join(settings.CATMAID_IMPORT_PATH, path)
@@ -1239,7 +1239,7 @@ def import_projects(user, pre_projects, tags, permissions,
                         # Copy properties of known imported stacks to matching
                         # existing ones that have a valid link to the existing
                         # project.
-                        stack = existing_stack
+                        stack = linked_objects[0]
                         for k, v in stack_properties.items():
                             if hasattr(stack, k):
                                 setattr(stack, k, v)
@@ -1995,7 +1995,7 @@ class GenericImporter(AbstractImporter):
         # point, ROI and volume
         if self.transform:
             n_transformed = 0
-            clamped_locations = defaultdict(int)
+            clamped_locations:DefaultDict[Any, int] = defaultdict(int)
             self.logger.info('Applying stored transformation')
             single_location_types = [Treenode, Connector, Location, DeepLink, Point, RegionOfInterest]
             for location_type in single_location_types:
@@ -2109,7 +2109,7 @@ class GenericImporter(AbstractImporter):
                     imported_class_instances = import_objects_by_type_and_id[ClassInstance]
                     # Update referenced skeleton ID and project
                     skeleton_summary = list(map(lambda s: (
-                            imported_class_instances.get(s[0]).id,
+                            imported_class_instances[s[0]].id,
                             self.target.id,
                             s[2], s[3], s[4], s[5], s[6], s[7], s[8]),
                             skeleton_summary))

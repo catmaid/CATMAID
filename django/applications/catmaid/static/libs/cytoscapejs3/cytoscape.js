@@ -2532,6 +2532,9 @@
       var _this$byGroup = this.byGroup(),
         nodes = _this$byGroup.nodes,
         edges = _this$byGroup.edges;
+      edges = edges.filter(function (edge) {
+        return nodes.has(edge.source()) && nodes.has(edge.target());
+      });
       var numNodes = nodes.length;
       var forest = new Array(numNodes);
       var A = nodes; // assumes byGroup() creates new collections that can be safely mutated
@@ -3300,19 +3303,15 @@
         arr.splice(0, begin);
       }
     }
-
-    // all non finite (e.g. Infinity, NaN) elements must be -Infinity so they go to the start
-    var off = 0; // offset from non-finite values
+    var off = 0; // number of non-finite values retained at the start of the sorted array
     for (var i = arr.length - 1; i >= 0; i--) {
-      var v = arr[i];
-      if (includeHoles) {
-        if (!isFinite(v)) {
+      if (!isFinite(arr[i])) {
+        if (includeHoles) {
           arr[i] = -Infinity;
           off++;
+        } else {
+          arr.splice(i, 1);
         }
-      } else {
-        // just remove it if we don't want to consider holes
-        arr.splice(i, 1);
       }
     }
     if (sort) {
@@ -3320,12 +3319,12 @@
         return a - b;
       }); // requires copy = true if you don't want to change the orig
     }
-    var len = arr.length;
-    var mid = Math.floor(len / 2);
+    var len = arr.length - off;
+    var mid = Math.floor(len / 2) + off;
     if (len % 2 !== 0) {
-      return arr[mid + 1 + off];
+      return arr[mid];
     } else {
-      return (arr[mid - 1 + off] + arr[mid + off]) / 2;
+      return (arr[mid - 1] + arr[mid]) / 2;
     }
   };
 
@@ -3346,6 +3345,14 @@
       }
     }
     return out;
+  };
+
+  // whether a is a positive integer multiple of b, tolerating floating-point error
+  // (e.g. summed deltas: 90.9090909090909 * 3 / 90.9090909090909 can be 3.0000000000000004)
+  var isIntegerMultiple = function isIntegerMultiple(a, b) {
+    var ratio = a / b;
+    var nearest = Math.round(ratio);
+    return nearest >= 1 && Math.abs(ratio - nearest) < 1e-6;
   };
   var deg2rad = function deg2rad(deg) {
     return Math.PI * deg / 180;
@@ -4409,8 +4416,41 @@
       ctrlPtOffsetPct: 0.05
     };
   };
+  var getRotatedLabelBox$1 = function getRotatedLabelBox(bb, lx, ly, theta, ox, oy, th) {
+    var lx1 = bb.x1 - th - ox;
+    var lx2 = bb.x2 + th - ox;
+    var ly1 = bb.y1 - th - oy;
+    var ly2 = bb.y2 + th - oy;
+    if (theta) {
+      var cos = Math.cos(theta);
+      var sin = Math.sin(theta);
+      var rotate = function rotate(x, y) {
+        x = x - lx;
+        y = y - ly;
+        return {
+          x: x * cos - y * sin + lx + ox,
+          y: x * sin + y * cos + ly + oy
+        };
+      };
+      return [rotate(lx1, ly1), rotate(lx2, ly1), rotate(lx2, ly2), rotate(lx1, ly2)];
+    } else {
+      return [{
+        x: lx1 + ox,
+        y: ly1 + oy
+      }, {
+        x: lx2 + ox,
+        y: ly1 + oy
+      }, {
+        x: lx2 + ox,
+        y: ly2 + oy
+      }, {
+        x: lx1 + ox,
+        y: ly2 + oy
+      }];
+    }
+  };
 
-  // Separating Axis Theorem (SAT) to determine if two polygons intersect. 
+  // Separating Axis Theorem (SAT) to determine if two polygons intersect.
   // The function takes two polygons as input and returns a boolean value indicating 
   // whether the two polygons intersect.
   function satPolygonIntersection(poly1, poly2) {
@@ -4479,6 +4519,39 @@
     }
     return true; // polygons intersect
   }
+  function doLinesIntersect(p1, p2, q1, q2) {
+    function ccw(a, b, c) {
+      return (c.y - a.y) * (b.x - a.x) > (b.y - a.y) * (c.x - a.x);
+    }
+    return ccw(p1, q1, q2) !== ccw(p2, q1, q2) && ccw(p1, p2, q1) !== ccw(p1, p2, q2);
+  }
+  function pointInPolygon(point, polygon) {
+    var inside = false;
+    for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      var pi = polygon[i];
+      var pj = polygon[j];
+      var intersects = pi.y > point.y !== pj.y > point.y && point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x;
+      if (intersects) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  // Whether the line segment p1-p2 intersects, or is contained by, the given polygon.
+  function segmentIntersectsPolygon(p1, p2, polygon) {
+    if (pointInPolygon(p1, polygon)) {
+      return true;
+    }
+    for (var i = 0; i < polygon.length; i++) {
+      var q1 = polygon[i];
+      var q2 = polygon[(i + 1) % polygon.length];
+      if (doLinesIntersect(p1, p2, q1, q2)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   var pageRankDefaults = defaults$g({
     dampingFactor: 0.8,
@@ -4543,7 +4616,7 @@
 
       // Add additional probability based on damping factor
       // Also, take into account columns that have sum = 0
-      var p = 1.0 / numNodes + additionalProb; // Shorthand
+      var p = dampingFactor / numNodes + additionalProb; // Shorthand
 
       // Traverse matrix, column by column
       for (var _j = 0; _j < numNodes; _j++) {
@@ -4557,7 +4630,7 @@
           // Node jth has outgoing link, compute normalized probabilities
           for (var _i3 = 0; _i3 < numNodes; _i3++) {
             var _n3 = _i3 * numNodes + _j;
-            matrix[_n3] = matrix[_n3] / columnSum[_j] + additionalProb;
+            matrix[_n3] = dampingFactor * matrix[_n3] / columnSum[_j] + additionalProb;
           }
         }
       }
@@ -5112,23 +5185,19 @@
     }
     return clusters;
   };
-  var isDuplicate = function isDuplicate(c1, c2) {
-    for (var i = 0; i < c1.length; i++) {
-      if (!c2[i] || c1[i].id() !== c2[i].id()) {
+  var removeDuplicates = function removeDuplicates(clusters) {
+    var seen = new Set$1();
+    return clusters.filter(function (cluster) {
+      // assign() lists every cluster's nodes in the same order as the input.
+      var key = JSON.stringify(cluster.map(function (node) {
+        return node.id();
+      }));
+      if (seen.has(key)) {
         return false;
       }
-    }
-    return true;
-  };
-  var removeDuplicates = function removeDuplicates(clusters) {
-    for (var i = 0; i < clusters.length; i++) {
-      for (var j = 0; j < clusters.length; j++) {
-        if (i != j && isDuplicate(clusters[i], clusters[j])) {
-          clusters.splice(j, 1);
-        }
-      }
-    }
-    return clusters;
+      seen.add(key);
+      return true;
+    });
   };
   var markovClustering = function markovClustering(options) {
     var nodes = this.nodes();
@@ -5436,6 +5505,7 @@
       for (var c = 0; c < opts.k; c++) {
         // Get all nodes that belong to this cluster
         var cluster = buildCluster(c, nodes, assignment);
+        clusters[c] = cluster;
         if (cluster.length === 0) {
           // If cluster is empty, break out early & move to next cluster
           continue;
@@ -5460,17 +5530,25 @@
           }
         }
         centroids[c] = newCentroid;
-        clusters[c] = cy.collection(cluster);
       }
       iterations++;
     }
-    return clusters;
+    return Array.from(clusters, function (cluster) {
+      return cy.collection(cluster);
+    });
   };
   var kMedoids = function kMedoids(options) {
     var cy = this.cy();
     var nodes = this.nodes();
     var node = null;
     var opts = setOptions$2(options);
+
+    // k distinct medoids are required, so k cannot exceed the number of nodes.
+    // Otherwise randomMedoids() can never pick k unique nodes and loops forever
+    // (e.g. an empty collection, where it also reads from an empty node list).
+    if (opts.k > nodes.length) {
+      error("kMedoids: k (".concat(opts.k, ") cannot exceed the number of nodes (").concat(nodes.length, ")."));
+    }
 
     // Begin k-medoids algorithm
     var clusters = new Array(opts.k);
@@ -5504,6 +5582,7 @@
       for (var m = 0; m < medoids.length; m++) {
         // Get all nodes that belong to this medoid
         var cluster = buildCluster(m, nodes, assignment);
+        clusters[m] = cluster;
         if (cluster.length === 0) {
           // If cluster is empty, break out early & move to next cluster
           continue;
@@ -5519,11 +5598,12 @@
             isStillMoving = true;
           }
         }
-        clusters[m] = cy.collection(cluster);
       }
       iterations++;
     }
-    return clusters;
+    return Array.from(clusters, function (cluster) {
+      return cy.collection(cluster);
+    });
   };
   var updateCentroids = function updateCentroids(centroids, nodes, U, weight, opts) {
     var numerator, denominator;
@@ -5731,12 +5811,14 @@
       merged = {
         left: c1,
         right: c2,
-        key: c1.key
+        key: c1.key,
+        size: c1.size + c2.size
       };
     } else {
       merged = {
         value: c1.value.concat(c2.value),
-        key: c1.key
+        key: c1.key,
+        size: c1.size + c2.size
       };
     }
     clusters[c1.index] = merged;
@@ -5862,6 +5944,13 @@
     var cy = this.cy();
     var nodes = this.nodes();
 
+    // Nothing to cluster: return no clusters and add no dendrogram. Handles the
+    // empty case locally so dendrogram mode never indexes into empty `clusters`
+    // (which previously threw a TypeError), and keeps both modes consistent.
+    if (nodes.length === 0) {
+      return [];
+    }
+
     // Set parameters of algorithm: linkage type, distance metric, etc.
     var opts = setOptions$1(options);
     var attrs = opts.attributes;
@@ -5884,7 +5973,8 @@
       var cluster = {
         value: opts.mode === 'dendrogram' ? nodes[n] : [nodes[n]],
         key: n,
-        index: n
+        index: n,
+        size: 1
       };
       clusters[n] = cluster;
       index[n] = cluster;
@@ -5959,8 +6049,9 @@
     ]
   });
   var setOptions = function setOptions(options) {
-    var dmp = options.damping;
-    var pref = options.preference;
+    var opts = defaults$9(options);
+    var dmp = opts.damping;
+    var pref = opts.preference;
     if (!(0.5 <= dmp && dmp < 1)) {
       error("Damping must range on [0.5, 1).  Got: ".concat(dmp));
     }
@@ -5972,7 +6063,7 @@
         return "'".concat(p, "'");
       }).join(', '), "] or a number.  Got: ").concat(pref));
     }
-    return defaults$9(options);
+    return opts;
   };
 
   var getSimilarity = function getSimilarity(type, n1, n2, attributes) {
@@ -6025,8 +6116,8 @@
           max = S[i * n + e];
         }
       }
-      if (index > 0) {
-        clusters.push(index);
+      if (index >= 0) {
+        clusters[i] = index;
       }
     }
     for (var _ei = 0; _ei < exemplars.length; _ei++) {
@@ -6311,8 +6402,18 @@
             startVertex = oddOut;
           }
         }
-      } else {
-        if (!startVertex) startVertex = eles[0].id();
+      } else if (!startVertex) {
+        for (var i = 0; i < eles.length; i++) {
+          var ele = eles[i];
+          if (!ele.isNode()) continue;
+          var id = ele.id();
+          if (nodes[id].length) {
+            startVertex = id;
+            break;
+          }
+          if (!startVertex) startVertex = id;
+        }
+        if (!startVertex) return result;
       }
       var walk = function walk(v) {
         var currentNode = v;
@@ -6339,18 +6440,17 @@
         return subtour;
       };
       var trail = [];
-      var subtour = [];
-      subtour = walk(startVertex);
-      while (subtour.length != 1) {
-        if (nodes[subtour[0]].length == 0) {
-          trail.unshift(eles.getElementById(subtour.shift()));
-          trail.unshift(eles.getElementById(subtour.shift()));
-        } else {
+      var subtour = walk(startVertex);
+      while (subtour.length) {
+        if (nodes[subtour[0]].length) {
           subtour = walk(subtour.shift()).concat(subtour);
+        } else {
+          trail.unshift(eles.getElementById(subtour.shift()));
+          if (subtour.length) {
+            trail.unshift(eles.getElementById(subtour.shift()));
+          }
         }
       }
-      trail.unshift(eles.getElementById(subtour.shift())); // final node
-
       for (var d in nodes) {
         if (nodes[d].length) {
           return result;
@@ -10183,7 +10283,10 @@
       operator = operator.replace('@', '');
       caseInsensitive = true;
     }
-    if (isFieldStr || isValStr || caseInsensitive) {
+
+    // substring operators always compare string representations, even for numbers
+    var isSubstrCmp = operator === '*=' || operator === '^=' || operator === '$=';
+    if (isFieldStr || isValStr || caseInsensitive || isSubstrCmp) {
       fieldStr = !isFieldStr && !isFieldNum ? '' : '' + fieldVal;
       valStr = '' + value;
     }
@@ -10434,8 +10537,29 @@
     }
   };
   var selfn = Selector.prototype;
+
+  // Copy the mixins by defining their properties rather than assigning them.  When
+  // Object.prototype is frozen (a hardening against prototype pollution), assigning
+  // `toString` throws because the inherited property is read-only (the "override mistake").
+  // Same keys as Object.assign: own enumerable string keys, then own enumerable symbols.
+  var ownEnumerableKeys = function ownEnumerableKeys(obj) {
+    var keys = Object.keys(obj);
+    if (Object.getOwnPropertySymbols != null) {
+      keys = keys.concat(Object.getOwnPropertySymbols(obj).filter(function (sym) {
+        return Object.prototype.propertyIsEnumerable.call(obj, sym);
+      }));
+    }
+    return keys;
+  };
   [parse$1, matching].forEach(function (p) {
-    return extend(selfn, p);
+    return ownEnumerableKeys(p).forEach(function (k) {
+      return Object.defineProperty(selfn, k, {
+        value: p[k],
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    });
   });
   selfn.text = function () {
     return this.inputText;
@@ -10561,15 +10685,14 @@
 
   var elesfn$f = {
     parent: function parent(selector) {
-      var parents = [];
-
-      // optimisation for single ele call
-      if (this.length === 1) {
+      // optimisation for unfiltered single ele calls
+      if (selector === undefined && this.length === 1) {
         var parent = this[0]._private.parent;
         if (parent) {
           return parent;
         }
       }
+      var parents = [];
       for (var i = 0; i < this.length; i++) {
         var ele = this[i];
         var _parent = ele._private.parent;
@@ -10912,6 +11035,9 @@
           ele.children().shift(delta, silent);
         }
         ele.dirtyBoundingBoxCache();
+        if (ele.isNode()) {
+          ele.connectedEdges().dirtyBoundingBoxCache();
+        }
       }
     }
   };
@@ -11199,6 +11325,30 @@
       h: y2 - y1
     };
   };
+  var getLabelPolygon = function getLabelPolygon(ele) {
+    var label = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : 'main';
+    if (!ele || !ele.cy().styleEnabled()) {
+      return null;
+    }
+    var prefix = label === 'main' ? undefined : label; // 'source' | 'target' | undefined
+
+    var _p = ele._private;
+    var cache = _p.labelPolygonCache;
+    var posKey = getLabelPolygonPosKey(ele);
+    var isDirty = cache == null || cache[label] == null || _p.styleDirty || _p.labelPolygonPosKey !== posKey;
+    if (!isDirty) {
+      return cache[label];
+    }
+    ele.recalculateRenderedStyle();
+    posKey = getLabelPolygonPosKey(ele);
+    if (_p.labelPolygonCache == null || _p.labelPolygonPosKey !== posKey) {
+      _p.labelPolygonCache = {};
+      _p.labelPolygonPosKey = posKey;
+    }
+    var polygon = getRotatedLabelBox(ele, prefix);
+    _p.labelPolygonCache[label] = polygon;
+    return polygon;
+  };
   elesfn$b.dirtyCompoundBoundsCache = function () {
     var silent = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : false;
     var cy = this.cy();
@@ -11377,13 +11527,39 @@
   var prefixedProperty = function prefixedProperty(obj, field, prefix) {
     return getPrefixedProperty(obj, field, prefix);
   };
+  var getRotatedLabelBox = function getRotatedLabelBox(ele, prefix) {
+    if (ele.cy().headless()) {
+      return;
+    }
+    var _p = ele._private;
+    var prefixDash = prefix ? prefix + '-' : '';
+    var label = ele.pstyle(prefixDash + 'label').strValue;
+    if (!label) {
+      return null;
+    }
+    ele.boundingBox({
+      includeLabels: true
+    });
+    var bbPrefix = prefix || 'main';
+    var bb = _p.labelBounds[bbPrefix];
+    if (!bb) {
+      return null;
+    }
+    var lx = prefixedProperty(_p.rscratch, 'labelX', prefix);
+    var ly = prefixedProperty(_p.rscratch, 'labelY', prefix);
+    var theta = prefixedProperty(_p.rscratch, 'labelAngle', prefix);
+    var ox = ele.pstyle(prefixDash + 'text-margin-x').pfValue;
+    var oy = ele.pstyle(prefixDash + 'text-margin-y').pfValue;
+    return getRotatedLabelBox$1(bb, lx, ly, theta, ox, oy, 0);
+  };
   var updateBoundsFromArrow = function updateBoundsFromArrow(bounds, ele, prefix) {
     if (ele.cy().headless()) {
       return;
     }
     var _p = ele._private;
     var rstyle = _p.rstyle;
-    var halfArW = rstyle.arrowWidth / 2;
+    var arW = rstyle.arrowWidths != null && rstyle.arrowWidths[prefix] != null ? rstyle.arrowWidths[prefix] : rstyle.arrowWidth;
+    var halfArW = arW / 2;
     var arrowType = ele.pstyle(prefix + '-arrow-shape').value;
     var x;
     var y;
@@ -11514,27 +11690,9 @@
         var cos = Math.cos(theta);
         var sin = Math.sin(theta);
 
-        // rotation point (default value for center-center)
-        var xo = (lx1 + lx2) / 2;
-        var yo = (ly1 + ly2) / 2;
-        if (!isEdge) {
-          switch (labelHalign(halign.value)) {
-            case 'left':
-              xo = lx2;
-              break;
-            case 'right':
-              xo = lx1;
-              break;
-          }
-          switch (labelValign(valign.value)) {
-            case 'top':
-              yo = ly2;
-              break;
-            case 'bottom':
-              yo = ly1;
-              break;
-          }
-        }
+        // rotate about the label anchor, as the renderer and hit test do, so padding stays symmetric around the text
+        var xo = labelX + marginX;
+        var yo = labelY + marginY;
         var rotate = function rotate(x, y) {
           x = x - xo;
           y = y - yo;
@@ -11941,6 +12099,17 @@
     }
     return bb;
   };
+  var getLabelPolygonPosKey = function getLabelPolygonPosKey(ele) {
+    var angle = ele.pstyle('text-rotation').pfValue || 0;
+    if (ele.isEdge()) {
+      var p1 = ele.source().position();
+      var p2 = ele.target().position();
+      return hashIntsArray([Math.round(p1.x), Math.round(p1.y), Math.round(p2.x), Math.round(p2.y), Math.round(angle * 1000)]);
+    } else {
+      var pos = ele.position();
+      return hashIntsArray([Math.round(pos.x), Math.round(pos.y), Math.round(angle * 1000)]);
+    }
+  };
   var defBbOpts = {
     includeNodes: true,
     includeEdges: true,
@@ -11987,6 +12156,8 @@
       this.edges().forEach(isDirty);
       this.nodes().forEach(isDirty);
       if (styleEnabled) {
+        // Apply pending style changes so bounds triggers invalidate rendered dimensions.
+        this.cleanStyle();
         this.recalculateRenderedStyle(useCache);
       }
       this.updateCompoundBounds(!useCache);
@@ -12024,6 +12195,8 @@
       _p.arrowBounds.target = null;
       _p.arrowBounds['mid-source'] = null;
       _p.arrowBounds['mid-target'] = null;
+      _p.labelPolygonCache = {};
+      _p.labelPolygonPosKey = null;
     }
     this.emitAndNotify('bounds');
     return this;
@@ -12986,6 +13159,122 @@
         value: min,
         ele: minEle
       };
+    },
+    withinBox: function withinBox(box) {
+      var cy = this.cy();
+      var r = cy.renderer();
+      if (cy.styleEnabled()) {
+        this.recalculateRenderedStyle();
+      }
+      var x2 = box.x2 != null ? box.x2 : box.x1 + box.w;
+      var y2 = box.y2 != null ? box.y2 : box.y1 + box.h;
+      var bb = makeBoundingBox({
+        x1: Math.min(box.x1, x2),
+        x2: Math.max(box.x1, x2),
+        y1: Math.min(box.y1, y2),
+        y2: Math.max(box.y1, y2)
+      });
+      var allInBox = r.getAllInBox(bb.x1, bb.y1, bb.x2, bb.y2);
+      var col = this;
+      return this.spawn(allInBox.filter(function (ele) {
+        return col.has(ele);
+      }));
+    },
+    hit: function hit(pos, options) {
+      var cy = this.cy();
+      var r = cy.renderer();
+      if (cy.styleEnabled()) {
+        this.recalculateRenderedStyle();
+      }
+      return this.spawn(r.hitTestAt(pos.x, pos.y, this, options));
+    },
+    polygonIntersection: function polygonIntersection(polygon) {
+      var eles = this;
+      var cy = eles.cy();
+      if (cy.styleEnabled()) {
+        this.recalculateRenderedStyle();
+      }
+      var matches = [];
+      for (var i = 0; i < eles.length; i++) {
+        var ele = eles[i];
+        ele.boundingBox();
+        if (ele.isEdge()) {
+          var rs = ele._private.rscratch;
+          var rstyle = ele._private.rstyle;
+          var pts = rstyle.bezierPts || rstyle.linePts || rstyle.haystackPts;
+          if (rstyle.bezierPts && rs.allpts && rs.allpts.length >= 6) {
+            // Cached Bezier samples omit t = 0 and t = 1. Include each
+            // span's endpoints without changing the renderer's sample cache.
+            var spans = (rs.allpts.length - 2) / 4;
+            var samplesPerSpan = rstyle.bezierPts.length / spans;
+            pts = [{
+              x: rs.allpts[0],
+              y: rs.allpts[1]
+            }];
+            for (var k = 0; k < spans; k++) {
+              for (var j = 0; j < samplesPerSpan; j++) {
+                pts.push(rstyle.bezierPts[k * samplesPerSpan + j]);
+              }
+              pts.push({
+                x: rs.allpts[k * 4 + 4],
+                y: rs.allpts[k * 4 + 5]
+              });
+            }
+          }
+          if ((!pts || pts.length < 2) && rs.startX != null && rs.startY != null && rs.endX != null && rs.endY != null) {
+            pts = [{
+              x: rs.startX,
+              y: rs.startY
+            }, {
+              x: rs.endX,
+              y: rs.endY
+            }];
+          }
+          if (pts && pts.length > 1) {
+            var bodyMatched = false;
+            for (var _k = 0; _k < pts.length - 1 && !bodyMatched; _k++) {
+              if (segmentIntersectsPolygon(pts[_k], pts[_k + 1], polygon)) {
+                matches.push(ele);
+                bodyMatched = true;
+              }
+            }
+            if (bodyMatched) {
+              continue;
+            }
+          }
+        } else {
+          var bb = ele._private.bodyBounds;
+          if (bb) {
+            var bodyPoly = [{
+              x: bb.x1,
+              y: bb.y1
+            }, {
+              x: bb.x2,
+              y: bb.y1
+            }, {
+              x: bb.x2,
+              y: bb.y2
+            }, {
+              x: bb.x1,
+              y: bb.y2
+            }];
+            if (satPolygonIntersection(bodyPoly, polygon)) {
+              matches.push(ele);
+              continue;
+            }
+          }
+        }
+        var labels = ele.isEdge() ? ['main', 'source', 'target'] : ['main'];
+        var labelMatched = false;
+        for (var _j = 0; _j < labels.length && !labelMatched; _j++) {
+          var labelPoly = getLabelPolygon(ele, labels[_j]);
+          if (labelPoly && labelPoly.length && satPolygonIntersection(labelPoly, polygon)) {
+            matches.push(ele);
+            labelMatched = true;
+          }
+        }
+      }
+      return this.spawn(matches);
     }
   };
 
@@ -14747,7 +15036,7 @@
     var removeFromPool = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : true;
     var self = this;
     var elesToRemove = [];
-    var elesToRemoveIds = {};
+    var elesToRemoveIds = new Set$1();
     var cy = self._private.cy;
 
     // add connected edges
@@ -14766,11 +15055,11 @@
       }
     }
     function add(ele) {
-      var alreadyAdded = elesToRemoveIds[ele.id()];
+      var alreadyAdded = elesToRemoveIds.has(ele.id());
       if (removeFromPool && ele.removed() || alreadyAdded) {
         return;
       } else {
-        elesToRemoveIds[ele.id()] = true;
+        elesToRemoveIds.add(ele.id());
       }
       if (ele.isNode()) {
         elesToRemove.push(ele); // nodes are removed last
@@ -14801,7 +15090,7 @@
       pllEdge.clearTraversalCache();
     }
     var alteredParents = [];
-    alteredParents.ids = {};
+    alteredParents.ids = new Set$1();
     function removeChildRef(parent, ele) {
       ele = ele[0];
       parent = parent[0];
@@ -14811,8 +15100,8 @@
 
       ele._private.parent = null; // remove child => parent ref
 
-      if (!alteredParents.ids[pid]) {
-        alteredParents.ids[pid] = true;
+      if (!alteredParents.ids.has(pid)) {
+        alteredParents.ids.add(pid);
         alteredParents.push(parent);
       }
     }
@@ -15009,18 +15298,38 @@
     }
   };
 
-  /* global Float32Array */
+  /*! Bezier curve function generator. Copyright 2014-2026 Gaetan Renaudeau. MIT License: http://en.wikipedia.org/wiki/MIT_License
+   * https://github.com/gre/bezier-easing */
 
-  /*! Bezier curve function generator. Copyright Gaetan Renaudeau. MIT License: http://en.wikipedia.org/wiki/MIT_License */
+  // Fallback for environments without Math.cbrt
+  var cbrt = Math.cbrt || function (x) {
+    return x < 0 ? -Math.pow(-x, 1 / 3) : Math.pow(x, 1 / 3);
+  };
+
+  // Solves x(t) = ((2a * t + 3b) * t + 3c) * t = x for t, with x in (0, 1):
+  // u = 1/t is the largest real root of x*u^3 - 3c*u^2 - 3b*u - 2a = 0
+  function solveTForX(x, a, b, c) {
+    var j = 1 / Math.max(c, Math.sqrt(x)),
+      k = x * j,
+      l = k * j,
+      s = c * j,
+      q = b * l,
+      m = s * s + q,
+      h = -s * (s * s + 1.5 * q) - a * k * l,
+      D = h * h - m * m * m,
+      v;
+    if (m === 0 || D > 1e-12 * h * h) {
+      // one real root (Cardano)
+      var U = -cbrt(h < 0 ? h - Math.sqrt(D) : h + Math.sqrt(D));
+      v = U + m / U || 0;
+    } else {
+      // three real roots, take the largest
+      var r = Math.sqrt(m);
+      v = 2 * r * Math.cos(Math.acos(Math.max(-1, Math.min(1, -h / (m * r)))) / 3);
+    }
+    return Math.min(1, k / (v + s));
+  }
   function generateCubicBezier(mX1, mY1, mX2, mY2) {
-    var NEWTON_ITERATIONS = 4,
-      NEWTON_MIN_SLOPE = 0.001,
-      SUBDIVISION_PRECISION = 0.0000001,
-      SUBDIVISION_MAX_ITERATIONS = 10,
-      kSplineTableSize = 11,
-      kSampleStepSize = 1.0 / (kSplineTableSize - 1.0),
-      float32ArraySupported = typeof Float32Array !== 'undefined';
-
     /* Must contain four arguments. */
     if (arguments.length !== 4) {
       return false;
@@ -15038,93 +15347,28 @@
     mX2 = Math.min(mX2, 1);
     mX1 = Math.max(mX1, 0);
     mX2 = Math.max(mX2, 0);
-    var mSampleValues = float32ArraySupported ? new Float32Array(kSplineTableSize) : new Array(kSplineTableSize);
-    function A(aA1, aA2) {
-      return 1.0 - 3.0 * aA2 + 3.0 * aA1;
-    }
-    function B(aA1, aA2) {
-      return 3.0 * aA2 - 6.0 * aA1;
-    }
-    function C(aA1) {
-      return 3.0 * aA1;
-    }
-    function calcBezier(aT, aA1, aA2) {
-      return ((A(aA1, aA2) * aT + B(aA1, aA2)) * aT + C(aA1)) * aT;
-    }
-    function getSlope(aT, aA1, aA2) {
-      return 3.0 * A(aA1, aA2) * aT * aT + 2.0 * B(aA1, aA2) * aT + C(aA1);
-    }
-    function newtonRaphsonIterate(aX, aGuessT) {
-      for (var _i = 0; _i < NEWTON_ITERATIONS; ++_i) {
-        var currentSlope = getSlope(aGuessT, mX1, mX2);
-        if (currentSlope === 0.0) {
-          return aGuessT;
-        }
-        var currentX = calcBezier(aGuessT, mX1, mX2) - aX;
-        aGuessT -= currentX / currentSlope;
-      }
-      return aGuessT;
-    }
-    function calcSampleValues() {
-      for (var _i2 = 0; _i2 < kSplineTableSize; ++_i2) {
-        mSampleValues[_i2] = calcBezier(_i2 * kSampleStepSize, mX1, mX2);
-      }
-    }
-    function binarySubdivide(aX, aA, aB) {
-      var currentX,
-        currentT,
-        i = 0;
-      do {
-        currentT = aA + (aB - aA) / 2.0;
-        currentX = calcBezier(currentT, mX1, mX2) - aX;
-        if (currentX > 0.0) {
-          aB = currentT;
-        } else {
-          aA = currentT;
-        }
-      } while (Math.abs(currentX) > SUBDIVISION_PRECISION && ++i < SUBDIVISION_MAX_ITERATIONS);
-      return currentT;
-    }
-    function getTForX(aX) {
-      var intervalStart = 0.0,
-        currentSample = 1,
-        lastSample = kSplineTableSize - 1;
-      for (; currentSample !== lastSample && mSampleValues[currentSample] <= aX; ++currentSample) {
-        intervalStart += kSampleStepSize;
-      }
-      --currentSample;
-      var dist = (aX - mSampleValues[currentSample]) / (mSampleValues[currentSample + 1] - mSampleValues[currentSample]),
-        guessForT = intervalStart + dist * kSampleStepSize,
-        initialSlope = getSlope(guessForT, mX1, mX2);
-      if (initialSlope >= NEWTON_MIN_SLOPE) {
-        return newtonRaphsonIterate(aX, guessForT);
-      } else if (initialSlope === 0.0) {
-        return guessForT;
-      } else {
-        return binarySubdivide(aX, intervalStart, intervalStart + kSampleStepSize);
-      }
-    }
-    var _precomputed = false;
-    function precompute() {
-      _precomputed = true;
-      if (mX1 !== mY1 || mX2 !== mY2) {
-        calcSampleValues();
-      }
-    }
+
+    // x(t) = ((2a * t + 3b) * t + 3c) * t, y(t) = ((ay * t + by) * t + cy) * t
+    var isLinear = mX1 === mY1 && mX2 === mY2,
+      a = (3 * mX1 - 3 * mX2 + 1) / 2,
+      b = mX2 - 2 * mX1,
+      c = mX1,
+      ay = 3 * mY1 - 3 * mY2 + 1,
+      by = 3 * (mY2 - 2 * mY1),
+      cy = 3 * mY1;
     var f = function f(aX) {
-      if (!_precomputed) {
-        precompute();
-      }
-      if (mX1 === mY1 && mX2 === mY2) {
+      if (isLinear) {
         return aX;
       }
-      if (aX === 0) {
+      // aX outside (0, 1) saturates to 0 / 1
+      if (aX <= 0) {
         return 0;
       }
-      if (aX === 1) {
+      if (aX >= 1) {
         return 1;
       }
-      return calcBezier(getTForX(aX), mY1, mY2);
+      var t = solveTForX(aX, a, b, c);
+      return ((ay * t + by) * t + cy) * t;
     };
     f.getControlPoints = function () {
       return [{
@@ -16477,14 +16721,14 @@
             var b2 = prop.valueMax[2];
             var a1 = prop.valueMin[3] == null ? 1 : prop.valueMin[3];
             var a2 = prop.valueMax[3] == null ? 1 : prop.valueMax[3];
-            var clr = [Math.round(r1 + (r2 - r1) * percent), Math.round(g1 + (g2 - g1) * percent), Math.round(b1 + (b2 - b1) * percent), Math.round(a1 + (a2 - a1) * percent)];
+            var clr = [Math.round(r1 + (r2 - r1) * percent), Math.round(g1 + (g2 - g1) * percent), Math.round(b1 + (b2 - b1) * percent), a1 + (a2 - a1) * percent];
             flatProp = {
               // colours are simple, so just create the flat property instead of expensive string parsing
               bypass: prop.bypass,
               // we're a bypass if the mapping property is a bypass
               name: prop.name,
               value: clr,
-              strValue: 'rgb(' + clr[0] + ', ' + clr[1] + ', ' + clr[2] + ')'
+              strValue: 'rgba(' + clr[0] + ', ' + clr[1] + ', ' + clr[2] + ', ' + clr[3] + ')'
             };
           } else if (type.number) {
             var calcValue = prop.valueMin + (prop.valueMax - prop.valueMin) * percent;
@@ -16859,7 +17103,7 @@
           prop.pfValue = value;
         }
         if (isColor) {
-          prop.strValue = 'rgb(' + value.join(',') + ')';
+          prop.strValue = value[3] == null ? 'rgb(' + value[0] + ',' + value[1] + ',' + value[2] + ')' : 'rgba(' + value[0] + ',' + value[1] + ',' + value[2] + ',' + value[3] + ')';
         } else if (isMulti) {
           prop.strValue = value.join(' ');
         } else {
@@ -17234,6 +17478,20 @@
     return style;
   };
 
+  var arrowPrefixes = ['source', 'mid-source', 'target', 'mid-target'];
+
+  // per-arrow `<pos>-arrow-scale` properties default to the `inherit` enum rather than
+  // to a number, so that "never set" is distinguishable from "set to 1"
+  var getArrowScale = function getArrowScale(edge, prefix) {
+    if (prefix != null) {
+      var prefixed = edge.pstyle(prefix + '-arrow-scale');
+      if (prefixed != null && prefixed.value !== 'inherit') {
+        return prefixed.value;
+      }
+    }
+    return edge.pstyle('arrow-scale').value;
+  };
+
   var styfn$2 = {};
   (function () {
     var number$1 = number;
@@ -17325,6 +17583,13 @@
         unitless: true,
         min: 0,
         strictMin: true
+      },
+      arrowScale: {
+        number: true,
+        unitless: true,
+        min: 0,
+        strictMin: true,
+        enums: ['inherit']
       },
       size: {
         number: true,
@@ -17866,6 +18131,18 @@
       name: 'overlay-color',
       type: t.color
     }, {
+      name: 'overlay-fill',
+      type: t.fill
+    }, {
+      name: 'overlay-gradient-stop-colors',
+      type: t.colors
+    }, {
+      name: 'overlay-gradient-stop-positions',
+      type: t.percentages
+    }, {
+      name: 'overlay-gradient-direction',
+      type: t.gradientDirection
+    }, {
       name: 'overlay-opacity',
       type: t.zeroOneNumber,
       triggersBounds: diff.zeroNonZero
@@ -17884,6 +18161,18 @@
     }, {
       name: 'underlay-color',
       type: t.color
+    }, {
+      name: 'underlay-fill',
+      type: t.fill
+    }, {
+      name: 'underlay-gradient-stop-colors',
+      type: t.colors
+    }, {
+      name: 'underlay-gradient-stop-positions',
+      type: t.percentages
+    }, {
+      name: 'underlay-gradient-direction',
+      type: t.gradientDirection
     }, {
       name: 'underlay-opacity',
       type: t.zeroOneNumber,
@@ -18330,7 +18619,7 @@
 
     // edge arrows
     var edgeArrow = [];
-    var arrowPrefixes = styfn$2.arrowPrefixes = ['source', 'mid-source', 'target', 'mid-target'];
+    styfn$2.arrowPrefixes = arrowPrefixes;
     [{
       name: 'arrow-shape',
       type: t.arrowShape,
@@ -18344,6 +18633,10 @@
     }, {
       name: 'arrow-width',
       type: t.arrowWidth
+    }, {
+      name: 'arrow-scale',
+      type: t.arrowScale,
+      triggersBounds: diff.any
     }].forEach(function (prop) {
       arrowPrefixes.forEach(function (prefix) {
         var name = prefix + '-' + prop.name;
@@ -18529,11 +18822,19 @@
       'target-text-margin-y': 0,
       'overlay-opacity': 0,
       'overlay-color': '#000',
+      'overlay-fill': 'solid',
+      'overlay-gradient-stop-colors': '#999',
+      'overlay-gradient-stop-positions': '0%',
+      'overlay-gradient-direction': 'to-bottom',
       'overlay-padding': 10,
       'overlay-shape': 'round-rectangle',
       'overlay-corner-radius': 'auto',
       'underlay-opacity': 0,
       'underlay-color': '#000',
+      'underlay-fill': 'solid',
+      'underlay-gradient-stop-colors': '#999',
+      'underlay-gradient-stop-positions': '0%',
+      'underlay-gradient-direction': 'to-bottom',
       'underlay-padding': 10,
       'underlay-shape': 'round-rectangle',
       'underlay-corner-radius': 'auto',
@@ -18690,6 +18991,9 @@
     }, {
       name: 'arrow-width',
       value: 1
+    }, {
+      name: 'arrow-scale',
+      value: 'inherit'
     }].reduce(function (css, prop) {
       styfn$2.arrowPrefixes.forEach(function (prefix) {
         var name = prefix + '-' + prop.name;
@@ -19097,8 +19401,8 @@
         name: name,
         value: tuple,
         pfValue: tuple,
-        strValue: 'rgb(' + tuple[0] + ',' + tuple[1] + ',' + tuple[2] + ')',
-        // n.b. no spaces b/c of multiple support
+        strValue: tuple[3] == null // n.b. no spaces b/c of multiple support
+        ? 'rgb(' + tuple[0] + ',' + tuple[1] + ',' + tuple[2] + ')' : 'rgba(' + tuple[0] + ',' + tuple[1] + ',' + tuple[2] + ',' + tuple[3] + ')',
         bypass: propIsBypass
       };
     } else if (type.regex || type.regexes) {
@@ -20927,8 +21231,8 @@
     if (!options.avoidOverlap) {
       // then strictly constrain to bb
       var firstLvlHasMulti = levels.length > 0 && levels[0].length > 1;
-      var maxR = Math.min(bb.w, bb.h) / 2 - minDist;
-      var rStep = maxR / (levels.length + firstLvlHasMulti ? 1 : 0);
+      var maxR = Math.max(0, Math.min(bb.w, bb.h) / 2 - minDist);
+      var rStep = maxR / (levels.length + (firstLvlHasMulti ? 1 : 0));
       minDist = Math.min(minDist, rStep);
     }
 
@@ -21089,12 +21393,8 @@
     var notEdges = edges.filter(function (e) {
       var sourceId = e.source().data('id');
       var targetId = e.target().data('id');
-      var hasSource = nodes.some(function (n) {
-        return n.data('id') === sourceId;
-      });
-      var hasTarget = nodes.some(function (n) {
-        return n.data('id') === targetId;
-      });
+      var hasSource = nodes.hasElementWithId(sourceId);
+      var hasTarget = nodes.hasElementWithId(targetId);
       return !hasSource || !hasTarget;
     });
     this.options.eles = this.options.eles.not(notEdges);
@@ -22631,6 +22931,12 @@ var printLayoutInfo;
     isHeadless: function isHeadless() {
       return true;
     },
+    getAllInBox: function getAllInBox() {
+      return [];
+    },
+    hitTestAt: function hitTestAt() {
+      return [];
+    },
     png: throwImgErr,
     jpg: throwImgErr
   };
@@ -22690,8 +22996,8 @@ var printLayoutInfo;
       }
       return ret;
     };
-    var standardGap = function standardGap(edge) {
-      return edge.pstyle('width').pfValue * edge.pstyle('arrow-scale').pfValue * 2;
+    var standardGap = function standardGap(edge, prefix) {
+      return edge.pstyle('width').pfValue * getArrowScale(edge, prefix) * 2;
     };
     var defineArrowShape = function defineArrowShape(name, defn) {
       if (string(defn)) {
@@ -22710,7 +23016,7 @@ var printLayoutInfo;
           var points = transformPoints(this.points, size, angle, translation);
           renderer.arrowShapeImpl('polygon')(context, points);
         },
-        spacing: function spacing(edge) {
+        spacing: function spacing(edge, prefix) {
           return 0;
         },
         gap: standardGap
@@ -22737,8 +23043,8 @@ var printLayoutInfo;
         var ctrlPtTrans = transform(ctrlPt[0], ctrlPt[1], size, angle, translation);
         renderer.arrowShapeImpl(this.name)(context, ptsTrans, ctrlPtTrans);
       },
-      gap: function gap(edge) {
-        return standardGap(edge) * 0.8;
+      gap: function gap(edge, prefix) {
+        return standardGap(edge, prefix) * 0.8;
       }
     });
     defineArrowShape('triangle-tee', {
@@ -22769,8 +23075,8 @@ var printLayoutInfo;
         var triPts = transformPoints(this.pointsTr, size, angle, translation);
         renderer.arrowShapeImpl(this.name)(context, triPts, translation.x, translation.y, this.radius * size);
       },
-      spacing: function spacing(edge) {
-        return renderer.getArrowWidth(edge.pstyle('width').pfValue, edge.pstyle('arrow-scale').value) * this.radius;
+      spacing: function spacing(edge, prefix) {
+        return renderer.getArrowWidth(edge.pstyle('width').pfValue, getArrowScale(edge, prefix)) * this.radius;
       }
     });
     defineArrowShape('triangle-cross', {
@@ -22804,8 +23110,8 @@ var printLayoutInfo;
     });
     defineArrowShape('vee', {
       points: [-0.15, -0.3, 0, 0, 0.15, -0.3, 0, -0.15],
-      gap: function gap(edge) {
-        return standardGap(edge) * 0.525;
+      gap: function gap(edge, prefix) {
+        return standardGap(edge, prefix) * 0.525;
       }
     });
     defineArrowShape('circle', {
@@ -22818,16 +23124,16 @@ var printLayoutInfo;
       draw: function draw(context, size, angle, translation, edgeWidth) {
         renderer.arrowShapeImpl(this.name)(context, translation.x, translation.y, this.radius * size);
       },
-      spacing: function spacing(edge) {
-        return renderer.getArrowWidth(edge.pstyle('width').pfValue, edge.pstyle('arrow-scale').value) * this.radius;
+      spacing: function spacing(edge, prefix) {
+        return renderer.getArrowWidth(edge.pstyle('width').pfValue, getArrowScale(edge, prefix)) * this.radius;
       }
     });
     defineArrowShape('tee', {
       points: [-0.15, 0, -0.15, -0.1, 0.15, -0.1, 0.15, 0],
-      spacing: function spacing(edge) {
+      spacing: function spacing(edge, prefix) {
         return 1;
       },
-      gap: function gap(edge) {
+      gap: function gap(edge, prefix) {
         return 1;
       }
     });
@@ -22836,14 +23142,14 @@ var printLayoutInfo;
     });
     defineArrowShape('diamond', {
       points: [-0.15, -0.15, 0, -0.3, 0.15, -0.15, 0, 0],
-      gap: function gap(edge) {
-        return edge.pstyle('width').pfValue * edge.pstyle('arrow-scale').value;
+      gap: function gap(edge, prefix) {
+        return edge.pstyle('width').pfValue * getArrowScale(edge, prefix);
       }
     });
     defineArrowShape('chevron', {
       points: [0, 0, -0.15, -0.15, -0.1, -0.2, 0, -0.1, 0.1, -0.2, 0.15, -0.15],
-      gap: function gap(edge) {
-        return 0.95 * edge.pstyle('width').pfValue * edge.pstyle('arrow-scale').value;
+      gap: function gap(edge, prefix) {
+        return 0.95 * edge.pstyle('width').pfValue * getArrowScale(edge, prefix);
       }
     });
   };
@@ -22900,6 +23206,185 @@ var printLayoutInfo;
   BRp$e.invalidateContainerClientCoordsCache = function () {
     this.containerBB = null;
   };
+
+  // Returns the label's hit/selection polygon for ele, or null if unavailable.
+  BRp$e.getLabelHitPolygon = function (ele, prefix, th) {
+    var _p = ele._private;
+    var prefixDash = prefix ? prefix + '-' : '';
+    ele.boundingBox();
+    var bb = _p.labelBounds[prefix || 'main'];
+    if (!bb) {
+      return null;
+    }
+    var lx = getPrefixedProperty(_p.rscratch, 'labelX', prefix);
+    var ly = getPrefixedProperty(_p.rscratch, 'labelY', prefix);
+    var theta = getPrefixedProperty(_p.rscratch, 'labelAngle', prefix);
+    var ox = ele.pstyle(prefixDash + 'text-margin-x').pfValue;
+    var oy = ele.pstyle(prefixDash + 'text-margin-y').pfValue;
+    return getRotatedLabelBox$1(bb, lx, ly, theta, ox, oy, th);
+  };
+
+  // Returns true if (x, y) is inside the label of ele.
+  BRp$e.checkLabelHitAt = function (ele, x, y, prefix, th) {
+    var prefixDash = prefix ? prefix + '-' : '';
+    var text = ele.pstyle(prefixDash + 'label').value;
+    var eventsEnabled = ele.pstyle('text-events').strValue === 'yes';
+    if (!eventsEnabled || !text) {
+      return false;
+    }
+    var polygon = this.getLabelHitPolygon(ele, prefix, th);
+    if (!polygon) {
+      return false;
+    }
+    var points = [];
+    for (var i = 0; i < polygon.length; i++) {
+      points.push(polygon[i].x, polygon[i].y);
+    }
+    return pointInsidePolygonPoints(x, y, points);
+  };
+
+  // Returns true if (x, y) hits the body of node, using its shape's hit test.
+  BRp$e.checkNodeHitAt = function (node, x, y, threshold) {
+    var r = this;
+    var width = node.outerWidth() + 2 * threshold;
+    var height = node.outerHeight() + 2 * threshold;
+    var pos = node.position();
+    if (pos.x - width / 2 <= x && x <= pos.x + width / 2 && pos.y - height / 2 <= y && y <= pos.y + height / 2) {
+      var cornerRadius = node.pstyle('corner-radius').value === 'auto' ? 'auto' : node.pstyle('corner-radius').pfValue;
+      var shape = r.nodeShapes[r.getNodeShape(node)];
+      return shape.checkPoint(x, y, 0, width, height, pos.x, pos.y, cornerRadius, node._private.rscratch);
+    }
+    return false;
+  };
+
+  // Returns { sqDist } if (x, y) hits the line/curve or arrows of edge, else null.
+  BRp$e.checkEdgeHitAt = function (edge, x, y, threshold) {
+    var r = this;
+    var _p = edge._private;
+    var rs = _p.rscratch;
+    var styleWidth = edge.pstyle('width').pfValue;
+    var width = styleWidth / 2 + threshold; // more like a distance radius from centre
+    var widthSq = width * width;
+    var width2 = width * 2;
+    var sqDist;
+    if (rs.edgeType === 'segments' || rs.edgeType === 'straight' || rs.edgeType === 'haystack') {
+      var linePts = rs.allpts;
+      for (var i = 0; i + 3 < linePts.length; i += 2) {
+        if (inLineVicinity(x, y, linePts[i], linePts[i + 1], linePts[i + 2], linePts[i + 3], width2) && widthSq > (sqDist = sqdistToFiniteLine(x, y, linePts[i], linePts[i + 1], linePts[i + 2], linePts[i + 3]))) {
+          return {
+            sqDist: sqDist
+          };
+        }
+      }
+    } else if (rs.edgeType === 'bezier' || rs.edgeType === 'multibezier' || rs.edgeType === 'self' || rs.edgeType === 'compound') {
+      var bezierPts = rs.allpts;
+      for (var k = 0; k + 5 < bezierPts.length; k += 4) {
+        if (inBezierVicinity(x, y, bezierPts[k], bezierPts[k + 1], bezierPts[k + 2], bezierPts[k + 3], bezierPts[k + 4], bezierPts[k + 5], width2) && widthSq > (sqDist = sqdistToQuadraticBezier(x, y, bezierPts[k], bezierPts[k + 1], bezierPts[k + 2], bezierPts[k + 3], bezierPts[k + 4], bezierPts[k + 5]))) {
+          return {
+            sqDist: sqDist
+          };
+        }
+      }
+    }
+
+    // if we're close to the edge but didn't hit it, maybe we hit its arrows
+
+    var arrows = [{
+      name: 'source',
+      x: rs.arrowStartX,
+      y: rs.arrowStartY,
+      angle: rs.srcArrowAngle
+    }, {
+      name: 'target',
+      x: rs.arrowEndX,
+      y: rs.arrowEndY,
+      angle: rs.tgtArrowAngle
+    }, {
+      name: 'mid-source',
+      x: rs.midX,
+      y: rs.midY,
+      angle: rs.midsrcArrowAngle
+    }, {
+      name: 'mid-target',
+      x: rs.midX,
+      y: rs.midY,
+      angle: rs.midtgtArrowAngle
+    }];
+    for (var j = 0; j < arrows.length; j++) {
+      var ar = arrows[j];
+      var shape = r.arrowShapes[edge.pstyle(ar.name + '-arrow-shape').value];
+      var edgeWidth = styleWidth;
+      var arSize = r.getArrowWidth(styleWidth, getArrowScale(edge, ar.name));
+      if (shape.roughCollide(x, y, arSize, ar.angle, {
+        x: ar.x,
+        y: ar.y
+      }, edgeWidth, threshold) && shape.collide(x, y, arSize, ar.angle, {
+        x: ar.x,
+        y: ar.y
+      }, edgeWidth, threshold)) {
+        return {
+          sqDist: null
+        };
+      }
+    }
+    return null;
+  };
+
+  // Returns all interactive elements from eles that are hit by (x, y), sorted topmost first.
+  // options: { includeBody, includeMainLabels, includeSourceLabels, includeTargetLabels, isTouch }
+  BRp$e.hitTestAt = function (x, y, eles, options) {
+    var r = this;
+    var zoom = r.cy.zoom();
+    var opts = options || {};
+    var isTouch = opts.isTouch;
+    var includeBody = opts.includeBody !== false;
+    var includeMainLabels = opts.includeMainLabels !== false;
+    var includeSourceLabels = opts.includeSourceLabels !== false;
+    var includeTargetLabels = opts.includeTargetLabels !== false;
+    var nodeThreshold = (isTouch ? 8 : 2) / zoom;
+    var labelThreshold = (isTouch ? 8 : 2) / zoom;
+    var edgeThreshold = (isTouch ? 24 : 8) / zoom;
+    var eleIds = new Set();
+    for (var i = 0; i < eles.length; i++) {
+      eleIds.add(eles[i]._private.data.id);
+    }
+    var zSorted = r.getCachedZSortedEles().interactive;
+    var matches = [];
+    for (var j = zSorted.length - 1; j >= 0; j--) {
+      // reverse = topmost first
+      var ele = zSorted[j];
+      if (!eleIds.has(ele._private.data.id)) {
+        continue;
+      }
+      var hit = false;
+      if (ele.isNode()) {
+        if (includeBody) {
+          hit = r.checkNodeHitAt(ele, x, y, nodeThreshold);
+        }
+        if (!hit && includeMainLabels) {
+          hit = r.checkLabelHitAt(ele, x, y, null, labelThreshold);
+        }
+      } else {
+        // edge
+        if (includeBody) {
+          hit = r.checkEdgeHitAt(ele, x, y, edgeThreshold) != null;
+        }
+        if (!hit && includeMainLabels) {
+          hit = r.checkLabelHitAt(ele, x, y, null, labelThreshold);
+        }
+        if (!hit && includeSourceLabels) {
+          hit = r.checkLabelHitAt(ele, x, y, 'source', labelThreshold);
+        }
+        if (!hit && includeTargetLabels) {
+          hit = r.checkLabelHitAt(ele, x, y, 'target', labelThreshold);
+        }
+      }
+      if (hit) {
+        matches.push(ele);
+      }
+    }
+    return matches;
+  };
   BRp$e.findNearestElement = function (x, y, interactiveElementsOnly, isTouch) {
     return this.findNearestElements(x, y, interactiveElementsOnly, isTouch)[0];
   };
@@ -22950,28 +23435,15 @@ var printLayoutInfo;
       }
     }
     function checkNode(node) {
-      var width = node.outerWidth() + 2 * nodeThreshold;
-      var height = node.outerHeight() + 2 * nodeThreshold;
-      var hw = width / 2;
-      var hh = height / 2;
-      var pos = node.position();
-      var cornerRadius = node.pstyle('corner-radius').value === 'auto' ? 'auto' : node.pstyle('corner-radius').pfValue;
-      var rs = node._private.rscratch;
-      if (pos.x - hw <= x && x <= pos.x + hw // bb check x
-      && pos.y - hh <= y && y <= pos.y + hh // bb check y
-      ) {
-        var shape = r.nodeShapes[self.getNodeShape(node)];
-        if (shape.checkPoint(x, y, 0, width, height, pos.x, pos.y, cornerRadius, rs)) {
-          addEle(node, 0);
-          return true;
-        }
+      if (r.checkNodeHitAt(node, x, y, nodeThreshold)) {
+        addEle(node, 0);
+        return true;
       }
     }
     function checkEdge(edge) {
       var _p = edge._private;
       var rs = _p.rscratch;
       var styleWidth = edge.pstyle('width').pfValue;
-      var scale = edge.pstyle('arrow-scale').value;
       var width = styleWidth / 2 + edgeThreshold; // more like a distance radius from centre
       var widthSq = width * width;
       var width2 = width * 2;
@@ -23000,7 +23472,6 @@ var printLayoutInfo;
 
       var src = src || _p.source;
       var tgt = tgt || _p.target;
-      var arSize = self.getArrowWidth(styleWidth, scale);
       var arrows = [{
         name: 'source',
         x: rs.arrowStartX,
@@ -23026,6 +23497,7 @@ var printLayoutInfo;
         var ar = arrows[i];
         var shape = r.arrowShapes[edge.pstyle(ar.name + '-arrow-shape').value];
         var edgeWidth = edge.pstyle('width').pfValue;
+        var arSize = self.getArrowWidth(styleWidth, getArrowScale(edge, ar.name));
         if (shape.roughCollide(x, y, arSize, ar.angle, {
           x: ar.x,
           y: ar.y
@@ -23044,62 +23516,10 @@ var printLayoutInfo;
         checkNode(tgt);
       }
     }
-    function preprop(obj, name, pre) {
-      return getPrefixedProperty(obj, name, pre);
-    }
     function checkLabel(ele, prefix) {
-      var _p = ele._private;
-      var th = labelThreshold;
-      var prefixDash;
-      if (prefix) {
-        prefixDash = prefix + '-';
-      } else {
-        prefixDash = '';
-      }
-      ele.boundingBox();
-      var bb = _p.labelBounds[prefix || 'main'];
-      var text = ele.pstyle(prefixDash + 'label').value;
-      var eventsEnabled = ele.pstyle('text-events').strValue === 'yes';
-      if (!eventsEnabled || !text) {
-        return;
-      }
-      var lx = preprop(_p.rscratch, 'labelX', prefix);
-      var ly = preprop(_p.rscratch, 'labelY', prefix);
-      var theta = preprop(_p.rscratch, 'labelAngle', prefix);
-      var ox = ele.pstyle(prefixDash + 'text-margin-x').pfValue;
-      var oy = ele.pstyle(prefixDash + 'text-margin-y').pfValue;
-      var lx1 = bb.x1 - th - ox; // (-ox, -oy) as bb already includes margin
-      var lx2 = bb.x2 + th - ox; // and rotation is about (lx, ly)
-      var ly1 = bb.y1 - th - oy;
-      var ly2 = bb.y2 + th - oy;
-      if (theta) {
-        var cos = Math.cos(theta);
-        var sin = Math.sin(theta);
-        var rotate = function rotate(x, y) {
-          x = x - lx;
-          y = y - ly;
-          return {
-            x: x * cos - y * sin + lx,
-            y: x * sin + y * cos + ly
-          };
-        };
-        var px1y1 = rotate(lx1, ly1);
-        var px1y2 = rotate(lx1, ly2);
-        var px2y1 = rotate(lx2, ly1);
-        var px2y2 = rotate(lx2, ly2);
-        var points = [
-        // with the margin added after the rotation is applied
-        px1y1.x + ox, px1y1.y + oy, px2y1.x + ox, px2y1.y + oy, px2y2.x + ox, px2y2.y + oy, px1y2.x + ox, px1y2.y + oy];
-        if (pointInsidePolygonPoints(x, y, points)) {
-          addEle(ele);
-          return true;
-        }
-      } else {
-        // do a cheaper bb check
-        if (inBoundingBox(bb, x, y)) {
-          addEle(ele);
-          return true;
-        }
+      if (self.checkLabelHitAt(ele, x, y, prefix, labelThreshold)) {
+        addEle(ele);
+        return true;
       }
     }
     for (var i = eles.length - 1; i >= 0; i--) {
@@ -23117,6 +23537,7 @@ var printLayoutInfo;
 
   // 'Give me everything from this box'
   BRp$e.getAllInBox = function (x1, y1, x2, y2) {
+    var r = this;
     var eles = this.getCachedZSortedEles().interactive;
     var zoom = this.cy.zoom();
     var labelThreshold = 2 / zoom;
@@ -23149,59 +23570,8 @@ var printLayoutInfo;
       y: boxBb.y2
     }];
     var boxEdges = [[selectionBox[0], selectionBox[1]], [selectionBox[1], selectionBox[2]], [selectionBox[2], selectionBox[3]], [selectionBox[3], selectionBox[0]]];
-    function preprop(obj, name, pre) {
-      return getPrefixedProperty(obj, name, pre);
-    }
     function getRotatedLabelBox(ele, prefix) {
-      var _p = ele._private;
-      var th = labelThreshold;
-      var prefixDash = '';
-      ele.boundingBox();
-      var bb = _p.labelBounds['main'];
-
-      // If the bounding box is not available, return null.
-      // This indicates that the label box cannot be calculated, which is consistent
-      // with the expected behavior of this function. Returning null allows the caller
-      // to handle the absence of a bounding box explicitly.
-      if (!bb) {
-        return null;
-      }
-      var lx = preprop(_p.rscratch, 'labelX', prefix);
-      var ly = preprop(_p.rscratch, 'labelY', prefix);
-      var theta = preprop(_p.rscratch, 'labelAngle', prefix);
-      var ox = ele.pstyle(prefixDash + 'text-margin-x').pfValue;
-      var oy = ele.pstyle(prefixDash + 'text-margin-y').pfValue;
-      var lx1 = bb.x1 - th - ox;
-      var lx2 = bb.x2 + th - ox;
-      var ly1 = bb.y1 - th - oy;
-      var ly2 = bb.y2 + th - oy;
-      if (theta) {
-        var cos = Math.cos(theta);
-        var sin = Math.sin(theta);
-        var rotate = function rotate(x, y) {
-          x = x - lx;
-          y = y - ly;
-          return {
-            x: x * cos - y * sin + lx,
-            y: x * sin + y * cos + ly
-          };
-        };
-        return [rotate(lx1, ly1), rotate(lx2, ly1), rotate(lx2, ly2), rotate(lx1, ly2)];
-      } else {
-        return [{
-          x: lx1,
-          y: ly1
-        }, {
-          x: lx2,
-          y: ly1
-        }, {
-          x: lx2,
-          y: ly2
-        }, {
-          x: lx1,
-          y: ly2
-        }];
-      }
+      return r.getLabelHitPolygon(ele, prefix, labelThreshold);
     }
     function doLinesIntersect(p1, p2, q1, q2) {
       function ccw(a, b, c) {
@@ -23969,6 +24339,18 @@ var printLayoutInfo;
     };
     var dx = subDWH(pdx, dw);
     var dy = subDWH(pdy, dh);
+
+    // the middle of the gap between the facing sides of the nodes on one axis,
+    // or the middle between the centres if the nodes overlap on that axis
+    var midBetween = function midBetween(c1, c2, size1, size2) {
+      if (!dIncludesNodeBody) {
+        return (c1 + c2) / 2;
+      }
+      var sgn = signum(c2 - c1);
+      var side1 = c1 + sgn * size1 / 2;
+      var side2 = c2 - sgn * size2 / 2;
+      return sgn * (side2 - side1) >= 0 ? (side1 + side2) / 2 : (c1 + c2) / 2;
+    };
     var isExplicitDir = false;
     if (rawTaxiDir === AUTO) {
       taxiDir = Math.abs(dx) > Math.abs(dy) ? HORIZONTAL : VERTICAL;
@@ -24012,13 +24394,13 @@ var printLayoutInfo;
         var lShapeInsideTgt = Math.abs(pdx) <= tgtW / 2;
         if (lShapeInsideSrc) {
           // horizontal Z-shape (direction not respected)
-          var x = (posPts.x1 + posPts.x2) / 2;
+          var x = midBetween(posPts.x1, posPts.x2, srcW, tgtW);
           var y1 = posPts.y1,
             y2 = posPts.y2;
           rs.segpts = [x, y1, x, y2];
         } else if (lShapeInsideTgt) {
           // vertical Z-shape (distance not respected)
-          var y = (posPts.y1 + posPts.y2) / 2;
+          var y = midBetween(posPts.y1, posPts.y2, srcH, tgtH);
           var x1 = posPts.x1,
             x2 = posPts.x2;
           rs.segpts = [x1, y, x2, y];
@@ -24032,13 +24414,13 @@ var printLayoutInfo;
         var _lShapeInsideTgt = Math.abs(pdy) <= tgtH / 2;
         if (_lShapeInsideSrc) {
           // vertical Z-shape (direction not respected)
-          var _y = (posPts.y1 + posPts.y2) / 2;
+          var _y = midBetween(posPts.y1, posPts.y2, srcH, tgtH);
           var _x = posPts.x1,
             _x2 = posPts.x2;
           rs.segpts = [_x, _y, _x2, _y];
         } else if (_lShapeInsideTgt) {
           // horizontal Z-shape (turn distance not respected)
-          var _x3 = (posPts.x1 + posPts.x2) / 2;
+          var _x3 = midBetween(posPts.x1, posPts.x2, srcW, tgtW);
           var _y2 = posPts.y1,
             _y3 = posPts.y2;
           rs.segpts = [_x3, _y2, _x3, _y3];
@@ -24091,8 +24473,10 @@ var printLayoutInfo;
       var badEnd = !number$1(rs.endX) || !number$1(rs.endY);
       var badAEnd = !number$1(rs.arrowEndX) || !number$1(rs.arrowEndY);
       var minCpADistFactor = 3;
-      var arrowW = this.getArrowWidth(edge.pstyle('width').pfValue, edge.pstyle('arrow-scale').value) * this.arrowShapeWidth;
-      var minCpADist = minCpADistFactor * arrowW;
+      var edgeWidth = edge.pstyle('width').pfValue;
+      // each end only needs to keep clear of its own arrow, so mid arrows don't factor in
+      var minCpASrcDist = minCpADistFactor * this.getArrowWidth(edgeWidth, getArrowScale(edge, 'source')) * this.arrowShapeWidth;
+      var minCpATgtDist = minCpADistFactor * this.getArrowWidth(edgeWidth, getArrowScale(edge, 'target')) * this.arrowShapeWidth;
       var startACpDist = dist({
         x: rs.ctrlpts[0],
         y: rs.ctrlpts[1]
@@ -24100,15 +24484,7 @@ var printLayoutInfo;
         x: rs.startX,
         y: rs.startY
       });
-      var closeStartACp = startACpDist < minCpADist;
-      var endACpDist = dist({
-        x: rs.ctrlpts[0],
-        y: rs.ctrlpts[1]
-      }, {
-        x: rs.endX,
-        y: rs.endY
-      });
-      var closeEndACp = endACpDist < minCpADist;
+      var closeStartACp = startACpDist < minCpASrcDist;
       var overlapping = false;
       if (badStart || badAStart || closeStartACp) {
         overlapping = true;
@@ -24134,13 +24510,23 @@ var printLayoutInfo;
         };
         var srcCtrlPtIntn = srcShape.intersectLine(srcPos.x, srcPos.y, srcW, srcH, cpProj.x, cpProj.y, 0, srcCornerRadius, srcRs);
         if (closeStartACp) {
-          rs.ctrlpts[0] = rs.ctrlpts[0] + cpM.x * (minCpADist - startACpDist);
-          rs.ctrlpts[1] = rs.ctrlpts[1] + cpM.y * (minCpADist - startACpDist);
+          rs.ctrlpts[0] = rs.ctrlpts[0] + cpM.x * (minCpASrcDist - startACpDist);
+          rs.ctrlpts[1] = rs.ctrlpts[1] + cpM.y * (minCpASrcDist - startACpDist);
         } else {
-          rs.ctrlpts[0] = srcCtrlPtIntn[0] + cpM.x * minCpADist;
-          rs.ctrlpts[1] = srcCtrlPtIntn[1] + cpM.y * minCpADist;
+          rs.ctrlpts[0] = srcCtrlPtIntn[0] + cpM.x * minCpASrcDist;
+          rs.ctrlpts[1] = srcCtrlPtIntn[1] + cpM.y * minCpASrcDist;
         }
       }
+
+      // measured after the source correction, which can push the control point towards the target
+      var endACpDist = dist({
+        x: rs.ctrlpts[0],
+        y: rs.ctrlpts[1]
+      }, {
+        x: rs.endX,
+        y: rs.endY
+      });
+      var closeEndACp = endACpDist < minCpATgtDist;
       if (badEnd || badAEnd || closeEndACp) {
         overlapping = true;
 
@@ -24165,11 +24551,11 @@ var printLayoutInfo;
         };
         var tgtCtrlPtIntn = tgtShape.intersectLine(tgtPos.x, tgtPos.y, tgtW, tgtH, _cpProj.x, _cpProj.y, 0, tgtCornerRadius, tgtRs);
         if (closeEndACp) {
-          rs.ctrlpts[0] = rs.ctrlpts[0] + _cpM.x * (minCpADist - endACpDist);
-          rs.ctrlpts[1] = rs.ctrlpts[1] + _cpM.y * (minCpADist - endACpDist);
+          rs.ctrlpts[0] = rs.ctrlpts[0] + _cpM.x * (minCpATgtDist - endACpDist);
+          rs.ctrlpts[1] = rs.ctrlpts[1] + _cpM.y * (minCpATgtDist - endACpDist);
         } else {
-          rs.ctrlpts[0] = tgtCtrlPtIntn[0] + _cpM.x * minCpADist;
-          rs.ctrlpts[1] = tgtCtrlPtIntn[1] + _cpM.y * minCpADist;
+          rs.ctrlpts[0] = tgtCtrlPtIntn[0] + _cpM.x * minCpATgtDist;
+          rs.ctrlpts[1] = tgtCtrlPtIntn[1] + _cpM.y * minCpATgtDist;
         }
       }
       if (overlapping) {
@@ -24706,8 +25092,8 @@ var printLayoutInfo;
         }
       }
     }
-    var arrowEnd = shortenIntersection(intersect, p1, r.arrowShapes[tgtArShape].spacing(edge) + tgtDist);
-    var edgeEnd = shortenIntersection(intersect, p1, r.arrowShapes[tgtArShape].gap(edge) + tgtDist);
+    var arrowEnd = shortenIntersection(intersect, p1, r.arrowShapes[tgtArShape].spacing(edge, 'target') + tgtDist);
+    var edgeEnd = shortenIntersection(intersect, p1, r.arrowShapes[tgtArShape].gap(edge, 'target') + tgtDist);
     rs.endX = edgeEnd[0];
     rs.endY = edgeEnd[1];
     rs.arrowEndX = arrowEnd[0];
@@ -24769,8 +25155,8 @@ var printLayoutInfo;
         }
       }
     }
-    var arrowStart = shortenIntersection(intersect, p2, r.arrowShapes[srcArShape].spacing(edge) + srcDist);
-    var edgeStart = shortenIntersection(intersect, p2, r.arrowShapes[srcArShape].gap(edge) + srcDist);
+    var arrowStart = shortenIntersection(intersect, p2, r.arrowShapes[srcArShape].spacing(edge, 'source') + srcDist);
+    var edgeStart = shortenIntersection(intersect, p2, r.arrowShapes[srcArShape].gap(edge, 'source') + srcDist);
     rs.startX = edgeStart[0];
     rs.startY = edgeStart[1];
     rs.arrowStartX = arrowStart[0];
@@ -24863,7 +25249,20 @@ var printLayoutInfo;
         y: hpts[3]
       }];
     }
-    _p.rstyle.arrowWidth = this.getArrowWidth(edge.pstyle('width').pfValue, edge.pstyle('arrow-scale').value) * this.arrowShapeWidth;
+    var edgeWidth = edge.pstyle('width').pfValue;
+    var arrowWidths = _p.rstyle.arrowWidths = _p.rstyle.arrowWidths || {};
+    var maxScale = 0;
+    for (var _i = 0; _i < arrowPrefixes.length; _i++) {
+      var prefix = arrowPrefixes[_i];
+      var scale = getArrowScale(edge, prefix);
+      arrowWidths[prefix] = this.getArrowWidth(edgeWidth, scale) * this.arrowShapeWidth;
+      if (scale > maxScale) {
+        maxScale = scale;
+      }
+    }
+
+    // kept for callers that want one width covering every arrow on the edge
+    _p.rstyle.arrowWidth = this.getArrowWidth(edgeWidth, maxScale) * this.arrowShapeWidth;
   };
   BRp$a.recalculateEdgeProjections = function (edges) {
     this.findEdgeControlPoints(edges);
@@ -25465,8 +25864,11 @@ var printLayoutInfo;
             fn(willDraw, elesToUpdate);
           }
         }
-        r.recalculateRenderedStyle(elesToUpdate);
+
+        // Bounds changes during recalculation can enqueue work for the next flush.
+        var toUpdate = elesToUpdate;
         elesToUpdate = cy.collection();
+        r.recalculateRenderedStyle(toUpdate);
       }
     };
     r.flushRenderedStyleQueue = function () {
@@ -26556,6 +26958,11 @@ var printLayoutInfo;
     var wheelDeltaN = 4; // how many events to log
     var inaccurateScrollDevice;
     var inaccurateScrollFactor = 100000; // base of inaccurate wheel deltas (e.g. base 5 could yield wheels of 10, 25, 50, etc.)
+    var sampledScrollFactor; // value of inaccurateScrollFactor right after sampling
+    var wheelFactorMaxReduction = 4; // a new factor below this reduction of sampledScrollFactor is replaced by the notch itself
+    var wheelNotchMaxReduction = 8; // relative cutoff for small precise deltas
+    var wheelSmallDeltaMax = 15; // cap the cutoff so a heavily coalesced sample can't exclude ordinary mouse notches
+    var unconfirmedMagnitude = null; // delta magnitude that didn't fit inaccurateScrollFactor, notches of the factor since then aside
 
     var allAreSameMagnitude = function allAreSameMagnitude(list) {
       var firstMag = Math.abs(list[0]);
@@ -26599,6 +27006,7 @@ var printLayoutInfo;
             if (factor > 1) {
               inaccurateScrollDevice = true;
               inaccurateScrollFactor = factor;
+              sampledScrollFactor = factor;
             }
           }
           // console.log('Sampled wheel deltas:', wds);
@@ -26610,10 +27018,37 @@ var printLayoutInfo;
           clamp = true;
           // console.log('Clamping initial wheel events until we get a good sample');
         }
-      } else if (inaccurateScrollDevice) {
-        // keep updating
-        inaccurateScrollFactor = Math.min(Math.abs(delta), inaccurateScrollFactor);
-        // console.log('Keep updating inaccurateScrollFactor beyond sample in case we did not get the smallest possible val:', inaccurateScrollFactor);
+      }
+
+      // only multiples of the factor are wheel notches: the same page can also get
+      // precise deltas (e.g. from a trackpad), which must not affect the factor
+      var isWheelNotch = false;
+      if (inaccurateScrollDevice) {
+        var magnitude = Math.abs(delta);
+        isWheelNotch = isIntegerMultiple(magnitude, inaccurateScrollFactor);
+        if (isWheelNotch) ; else if (magnitude < Math.min(sampledScrollFactor / wheelNotchMaxReduction, wheelSmallDeltaMax)) {
+          unconfirmedMagnitude = null;
+        } else if (!integer(magnitude) && isIntegerMultiple(inaccurateScrollFactor, magnitude)) {
+          // Fractional mouse notches can divide a coalesced sample exactly, e.g.
+          // at non-default page zoom. Recover immediately instead of zooming by
+          // the raw pixel delta while waiting for an identical notch.
+          inaccurateScrollFactor = magnitude;
+          unconfirmedMagnitude = null;
+          isWheelNotch = true;
+        } else if (magnitude === unconfirmedMagnitude) {
+          // the same magnitude twice in a row is a notch that the factor doesn't fit,
+          // e.g. after an unlucky sample (only coalesced notches) or from another mouse
+          var commonFactor = gcdMultipleZeroIfNonInt([inaccurateScrollFactor, magnitude]);
+          inaccurateScrollFactor = commonFactor * wheelFactorMaxReduction >= sampledScrollFactor ? commonFactor : magnitude;
+          unconfirmedMagnitude = null;
+          isWheelNotch = true;
+          // console.log('Updated inaccurateScrollFactor beyond sample:', inaccurateScrollFactor);
+        } else {
+          // Might be a notch, but could also be a precise delta. Bound large
+          // fractional deltas too: they may be coalesced mouse notches.
+          unconfirmedMagnitude = magnitude;
+          clamp = integer(magnitude) || magnitude > inaccurateScrollFactor;
+        }
       }
       if (r.scrollingPage) {
         return;
@@ -26643,7 +27078,7 @@ var printLayoutInfo;
           delta = signum(delta) * 5;
         }
         diff = delta / -250;
-        if (inaccurateScrollDevice) {
+        if (isWheelNotch) {
           diff /= inaccurateScrollFactor;
           diff *= 3;
         }
@@ -28092,6 +28527,8 @@ var printLayoutInfo;
         return;
       }
       if (cy.batching()) ; else if (r.requestedFrame && !r.skipFrame) {
+        r.requestedFrame = false; // preserve redraw requests made by callbacks or rendering
+
         beforeRenderCallbacks(r, true, requestTime);
         var startTime = performanceNow();
         r.render(r.renderOptions);
@@ -28112,7 +28549,6 @@ var printLayoutInfo;
 
         // use a weighted average with a bias from the previous average so we don't spike so easily
         r.averageRedrawTime = r.averageRedrawTime / 2 + duration / 2;
-        r.requestedFrame = false;
       } else {
         beforeRenderCallbacks(r, false, requestTime);
       }
@@ -29858,7 +30294,7 @@ var printLayoutInfo;
       context.lineWidth = edgeWidth + lineOutlineWidth;
       context.lineCap = lineCap;
       if (lineOutlineWidth > 0) {
-        r.colorStrokeStyle(context, lineOutlineColor[0], lineOutlineColor[1], lineOutlineColor[2], strokeOpacity);
+        r.colorStrokeStyle(context, lineOutlineColor, strokeOpacity);
       } else {
         // do not draw any lineOutline
         context.lineCap = 'butt'; // reset for other drawing functions
@@ -29918,6 +30354,7 @@ var printLayoutInfo;
       throw new Error('Invalid state');
     }
     return function (context, edge) {
+      var _edge$pstyle;
       if (!edge.visible()) {
         return;
       }
@@ -29930,14 +30367,26 @@ var printLayoutInfo;
       var rs = edge._private.rscratch;
       var padding = edge.pstyle("".concat(overlayOrUnderlay, "-padding")).pfValue;
       var width = 2 * padding;
-      var color = edge.pstyle("".concat(overlayOrUnderlay, "-color")).value;
       context.lineWidth = width;
       if (rs.edgeType === 'self' && !usePaths) {
         context.lineCap = 'butt';
       } else {
         context.lineCap = 'round';
       }
-      r.colorStrokeStyle(context, color[0], color[1], color[2], opacity);
+      var fillStyle = (_edge$pstyle = edge.pstyle("".concat(overlayOrUnderlay, "-fill"))) === null || _edge$pstyle === void 0 ? void 0 : _edge$pstyle.value;
+      if (fillStyle === 'linear-gradient' || fillStyle === 'radial-gradient') {
+        var gradient = r.createGradientStyleFor(context, overlayOrUnderlay, edge, fillStyle, opacity);
+        if (gradient) {
+          context.strokeStyle = gradient;
+        } else {
+          // fallback to single‑color if gradient config is invalid
+          var color = edge.pstyle("".concat(overlayOrUnderlay, "-color")).value;
+          r.colorStrokeStyle(context, color, opacity);
+        }
+      } else {
+        var _color = edge.pstyle("".concat(overlayOrUnderlay, "-color")).value;
+        r.colorStrokeStyle(context, _color, opacity);
+      }
       r.drawEdgePath(edge, context, rs.allpts, 'solid');
     };
   };
@@ -30086,18 +30535,18 @@ var printLayoutInfo;
     if (opacity !== 1 || arrowFill === 'hollow') {
       // then extra clear is needed
       context.globalCompositeOperation = 'destination-out';
-      self.colorFillStyle(context, 255, 255, 255, 1);
-      self.colorStrokeStyle(context, 255, 255, 255, 1);
-      self.drawArrowShape(edge, context, arrowClearFill, edgeWidth, arrowShape, arrowWidth, x, y, angle);
+      self.colorFillStyle(context, [255, 255, 255], 1);
+      self.colorStrokeStyle(context, [255, 255, 255], 1);
+      self.drawArrowShape(edge, context, arrowClearFill, edgeWidth, arrowShape, arrowWidth, x, y, angle, prefix);
       context.globalCompositeOperation = gco;
     } // otherwise, the opaque arrow clears it for free :)
 
     var color = edge.pstyle(prefix + '-arrow-color').value;
-    self.colorFillStyle(context, color[0], color[1], color[2], opacity);
-    self.colorStrokeStyle(context, color[0], color[1], color[2], opacity);
-    self.drawArrowShape(edge, context, arrowFill, edgeWidth, arrowShape, arrowWidth, x, y, angle);
+    self.colorFillStyle(context, color, opacity);
+    self.colorStrokeStyle(context, color, opacity);
+    self.drawArrowShape(edge, context, arrowFill, edgeWidth, arrowShape, arrowWidth, x, y, angle, prefix);
   };
-  CRp$9.drawArrowShape = function (edge, context, fill, edgeWidth, shape, shapeWidth, x, y, angle) {
+  CRp$9.drawArrowShape = function (edge, context, fill, edgeWidth, shape, shapeWidth, x, y, angle, prefix) {
     var r = this;
     var usePaths = this.usePaths() && shape !== 'triangle-cross';
     var pathCacheHit = false;
@@ -30107,9 +30556,9 @@ var printLayoutInfo;
       x: x,
       y: y
     };
-    var scale = edge.pstyle('arrow-scale').value;
-    var size = this.getArrowWidth(edgeWidth, scale);
     var shapeImpl = r.arrowShapes[shape];
+    var scale = getArrowScale(edge, prefix);
+    var size = this.getArrowWidth(edgeWidth, scale);
     if (usePaths) {
       var cache = r.arrowPathCache = r.arrowPathCache || [];
       var key = hashString(shape);
@@ -30414,8 +30863,8 @@ var printLayoutInfo;
     context.font = labelStyle + ' ' + labelWeight + ' ' + labelSize + ' ' + labelFamily;
     context.lineJoin = 'round'; // so text outlines aren't jagged
 
-    this.colorFillStyle(context, color[0], color[1], color[2], opacity);
-    this.colorStrokeStyle(context, outlineColor[0], outlineColor[1], outlineColor[2], outlineOpacity);
+    this.colorFillStyle(context, color, opacity);
+    this.colorStrokeStyle(context, outlineColor, outlineOpacity);
   };
   function circle(ctx, x, y, width, height) {
     var diameter = Math.min(width, height);
@@ -30548,10 +30997,10 @@ var printLayoutInfo;
         var bgW = textW + 2 * backgroundPadding;
         var bgH = textH + 2 * backgroundPadding;
         if (doFill) {
-          context.fillStyle = "rgba(".concat(textBackgroundColor[0], ",").concat(textBackgroundColor[1], ",").concat(textBackgroundColor[2], ",").concat(backgroundOpacity * parentOpacity, ")");
+          this.colorFillStyle(context, textBackgroundColor, backgroundOpacity * parentOpacity);
         }
         if (doStroke) {
-          context.strokeStyle = "rgba(".concat(textBorderColor[0], ",").concat(textBorderColor[1], ",").concat(textBorderColor[2], ",").concat(borderOpacity * parentOpacity, ")");
+          this.colorStrokeStyle(context, textBorderColor, borderOpacity * parentOpacity);
           context.lineWidth = textBorderWidth;
           if (context.setLineDash) {
             switch (textBorderStyle) {
@@ -30748,11 +31197,11 @@ var printLayoutInfo;
     };
     var setupBorderColor = function setupBorderColor() {
       var bdrOpy = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : borderOpacity;
-      r.colorStrokeStyle(context, borderColor[0], borderColor[1], borderColor[2], bdrOpy);
+      r.colorStrokeStyle(context, borderColor, bdrOpy);
     };
     var setupOutlineColor = function setupOutlineColor() {
       var otlnOpy = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : outlineOpacity;
-      r.colorStrokeStyle(context, outlineColor[0], outlineColor[1], outlineColor[2], otlnOpy);
+      r.colorStrokeStyle(context, outlineColor, otlnOpy);
     };
 
     //
@@ -30808,6 +31257,9 @@ var printLayoutInfo;
       var prevBging = _p.backgrounding;
       var totalCompleted = 0;
       for (var _i = 0; _i < image.length; _i++) {
+        if (!urlDefined[_i]) {
+          continue;
+        }
         var bgContainment = node.cy().style().getIndexedStyle(node, 'background-image-containment', 'value', _i);
         if (inside && bgContainment === 'over' || !inside && bgContainment === 'inside') {
           totalCompleted++;
@@ -30865,7 +31317,7 @@ var printLayoutInfo;
       var opacity = (darkness > 0 ? darkness : -darkness) * darkenOpacity;
       var c = darkness > 0 ? 0 : 255;
       if (darkness !== 0) {
-        r.colorFillStyle(context, c, c, c, opacity);
+        r.colorFillStyle(context, [c, c, c], opacity);
         if (usePaths) {
           context.fill(path);
         } else {
@@ -31149,17 +31601,30 @@ var printLayoutInfo;
       }
       var padding = node.pstyle("".concat(overlayOrUnderlay, "-padding")).pfValue;
       var opacity = node.pstyle("".concat(overlayOrUnderlay, "-opacity")).value;
-      var color = node.pstyle("".concat(overlayOrUnderlay, "-color")).value;
       var shape = node.pstyle("".concat(overlayOrUnderlay, "-shape")).value;
       var radius = node.pstyle("".concat(overlayOrUnderlay, "-corner-radius")).value;
       if (opacity > 0) {
+        var _node$pstyle;
         pos = pos || node.position();
         if (nodeWidth == null || nodeHeight == null) {
           var _padding = node.padding();
           nodeWidth = node.width() + 2 * _padding;
           nodeHeight = node.height() + 2 * _padding;
         }
-        r.colorFillStyle(context, color[0], color[1], color[2], opacity);
+        var fillStyle = (_node$pstyle = node.pstyle("".concat(overlayOrUnderlay, "-fill"))) === null || _node$pstyle === void 0 ? void 0 : _node$pstyle.value;
+        if (fillStyle === 'linear-gradient' || fillStyle === 'radial-gradient') {
+          var gradient = r.createGradientStyleFor(context, overlayOrUnderlay, node, fillStyle, opacity);
+          if (gradient) {
+            context.fillStyle = gradient;
+          } else {
+            // fallback to single-color if gradient config is invalid
+            var color = node.pstyle("".concat(overlayOrUnderlay, "-color")).value;
+            r.colorFillStyle(context, color, opacity);
+          }
+        } else {
+          var _color = node.pstyle("".concat(overlayOrUnderlay, "-color")).value;
+          r.colorFillStyle(context, _color, opacity);
+        }
         r.nodeShapes[shape].draw(context, pos.x, pos.y, nodeWidth + padding * 2, nodeHeight + padding * 2, radius);
         context.fill();
       }
@@ -31247,7 +31712,7 @@ var printLayoutInfo;
         context.arc(x, y, holeRadius, angleEnd, angleStart, true); // true for anticlockwise
         context.closePath();
       }
-      this.colorFillStyle(context, color[0], color[1], color[2], opacity);
+      this.colorFillStyle(context, color, opacity);
       context.fill();
       lastPercent += percent;
     }
@@ -31314,7 +31779,7 @@ var printLayoutInfo;
       context.beginPath();
       context.rect(x, y + stripeH * lastPercent, stripeW, stripeH * percent);
       context.closePath();
-      this.colorFillStyle(context, color[0], color[1], color[2], opacity);
+      this.colorFillStyle(context, color, opacity);
       context.fill();
       lastPercent += percent;
     }
@@ -31326,6 +31791,12 @@ var printLayoutInfo;
 
   // var isFirefox = typeof InstallTrigger !== 'undefined';
 
+  var colorAlpha = function colorAlpha(color) {
+    return color[3] == null ? 1 : color[3];
+  };
+  var effectiveAlpha = function effectiveAlpha(color, opacity) {
+    return colorAlpha(color) * opacity;
+  };
   CRp$5.getPixelRatio = function () {
     var context = this.data.contexts[0];
     if (this.forcedPixelRatio != null) {
@@ -31368,7 +31839,7 @@ var printLayoutInfo;
         var d2 = dist(end, mid);
         gradientStyle = context.createRadialGradient(mid.x, mid.y, 0, mid.x, mid.y, Math.max(d1, d2));
       } else {
-        var pos = usePaths ? {
+        var pos = usePaths && shapeStyleName === 'background' ? {
             x: 0,
             y: 0
           } : ele.position(),
@@ -31382,7 +31853,7 @@ var printLayoutInfo;
           _end = ele.targetEndpoint();
         gradientStyle = context.createLinearGradient(_start.x, _start.y, _end.x, _end.y);
       } else {
-        var _pos = usePaths ? {
+        var _pos = usePaths && shapeStyleName === 'background' ? {
             x: 0,
             y: 0
           } : ele.position(),
@@ -31390,7 +31861,7 @@ var printLayoutInfo;
           _height = ele.paddedHeight(),
           halfWidth = _width / 2,
           halfHeight = _height / 2;
-        var direction = ele.pstyle('background-gradient-direction').value;
+        var direction = ele.pstyle(shapeStyleName + '-gradient-direction').value;
         switch (direction) {
           case 'to-bottom':
             gradientStyle = context.createLinearGradient(_pos.x, _pos.y - halfHeight, _pos.x, _pos.y + halfHeight);
@@ -31428,7 +31899,8 @@ var printLayoutInfo;
     var hasPositions = positions.length === colors.length;
     var length = colors.length;
     for (var i = 0; i < length; i++) {
-      gradientStyle.addColorStop(hasPositions ? positions[i] : i / (length - 1), 'rgba(' + colors[i][0] + ',' + colors[i][1] + ',' + colors[i][2] + ',' + opacity + ')');
+      var stopAlpha = effectiveAlpha(colors[i], opacity);
+      gradientStyle.addColorStop(hasPositions ? positions[i] : i / (length - 1), 'rgba(' + colors[i][0] + ',' + colors[i][1] + ',' + colors[i][2] + ',' + stopAlpha + ')');
     }
     return gradientStyle;
   };
@@ -31437,8 +31909,8 @@ var printLayoutInfo;
     if (!gradientStyle) return null; // error
     context.fillStyle = gradientStyle;
   };
-  CRp$5.colorFillStyle = function (context, r, g, b, a) {
-    context.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+  CRp$5.colorFillStyle = function (context, color, opacity) {
+    context.fillStyle = 'rgba(' + color[0] + ',' + color[1] + ',' + color[2] + ',' + effectiveAlpha(color, opacity) + ')';
     // turn off for now, seems context does its own caching
 
     // var cache = this.paintCache(context);
@@ -31455,7 +31927,7 @@ var printLayoutInfo;
       this.gradientFillStyle(context, ele, backgroundFill, opacity);
     } else {
       var backgroundColor = ele.pstyle('background-color').value;
-      this.colorFillStyle(context, backgroundColor[0], backgroundColor[1], backgroundColor[2], opacity);
+      this.colorFillStyle(context, backgroundColor, opacity);
     }
   };
   CRp$5.gradientStrokeStyle = function (context, ele, fill, opacity) {
@@ -31463,8 +31935,8 @@ var printLayoutInfo;
     if (!gradientStyle) return null; // error
     context.strokeStyle = gradientStyle;
   };
-  CRp$5.colorStrokeStyle = function (context, r, g, b, a) {
-    context.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+  CRp$5.colorStrokeStyle = function (context, color, opacity) {
+    context.strokeStyle = 'rgba(' + color[0] + ',' + color[1] + ',' + color[2] + ',' + effectiveAlpha(color, opacity) + ')';
     // turn off for now, seems context does its own caching
 
     // var cache = this.paintCache(context);
@@ -31481,7 +31953,7 @@ var printLayoutInfo;
       this.gradientStrokeStyle(context, ele, lineFill, opacity);
     } else {
       var lineColor = ele.pstyle('line-color').value;
-      this.colorStrokeStyle(context, lineColor[0], lineColor[1], lineColor[2], opacity);
+      this.colorStrokeStyle(context, lineColor, opacity);
     }
   };
 
@@ -31644,7 +32116,7 @@ var printLayoutInfo;
     function mbclear(context, x, y, w, h) {
       var gco = context.globalCompositeOperation;
       context.globalCompositeOperation = 'destination-out';
-      r.colorFillStyle(context, 255, 255, 255, r.motionBlurTransparency);
+      r.colorFillStyle(context, [255, 255, 255], r.motionBlurTransparency);
       context.fillRect(x, y, w, h);
       context.globalCompositeOperation = gco;
     }
@@ -31722,7 +32194,7 @@ var printLayoutInfo;
       }
       var outsideBgColor = style.core('outside-texture-bg-color').value;
       var outsideBgOpacity = style.core('outside-texture-bg-opacity').value;
-      r.colorFillStyle(context, outsideBgColor[0], outsideBgColor[1], outsideBgColor[2], outsideBgOpacity);
+      r.colorFillStyle(context, outsideBgColor, outsideBgOpacity);
       context.fillRect(0, 0, vp.width, vp.height);
       var zoom = cy.zoom();
       setContextTransform(context, false);
@@ -32006,7 +32478,7 @@ var printLayoutInfo;
     var r = color[0] / 255;
     var g = color[1] / 255;
     var b = color[2] / 255;
-    var a = opacity;
+    var a = (color[3] == null ? 1 : color[3]) * opacity;
     var arr = outArray || new Array(4);
     arr[0] = r * a;
     arr[1] = g * a;
@@ -32710,7 +33182,12 @@ var printLayoutInfo;
             texRows = this.texRows,
             createTextureCanvas = this.createTextureCanvas;
           var texHeight = Math.floor(texSize / texRows);
-          this.scratch = createTextureCanvas(r, texSize, texHeight, 'scratch');
+          // Not the shared 'scratch' canvas: every Atlas in this collection draws wrapped
+          // textures through that one and clears it first (Atlas.draw -> drawWrapped), and
+          // _copyTextureToNewAtlas reads the source parts from this canvas while the target
+          // Atlas may be drawing a wrapped texture at the same time. Sharing left every
+          // wrapped-to-wrapped copy blank during garbage collection.
+          this.scratch = createTextureCanvas(r, texSize, texHeight);
         }
         return this.scratch;
       }
@@ -33064,10 +33541,10 @@ var printLayoutInfo;
             context.beginPath();
             context.rect(0, 0, bb.w, bb.h);
             context.clip();
-            opts.drawElement(context, ele, bb, true, true);
+            opts.drawElement(context, ele, bb, true, false); // opacity 1: the shader applies the live opacity
             context.restore();
           } else {
-            opts.drawElement(context, ele, bb, true, true);
+            opts.drawElement(context, ele, bb, true, false); // opacity 1: the shader applies the live opacity
           }
           drawn = true;
         });
@@ -33385,13 +33862,13 @@ var printLayoutInfo;
       key: "_createShaderProgram",
       value: function _createShaderProgram(renderTarget) {
         var gl = this.gl;
-        var vertexShaderSource = "#version 300 es\n      precision highp float;\n\n      uniform mat3 uPanZoomMatrix;\n      uniform int  uAtlasSize;\n      \n      // instanced\n      in vec2 aPosition; // a vertex from the unit square\n      \n      in mat3 aTransform; // used to transform verticies, eg into a bounding box\n      in int aVertType; // the type of thing we are rendering\n\n      // the z-index that is output when using picking mode\n      in vec4 aIndex;\n      \n      // For textures\n      in int aAtlasId; // which shader unit/atlas to use\n      in vec4 aTex; // x/y/w/h of texture in atlas\n\n      // for edges\n      in vec4 aPointAPointB;\n      in vec4 aPointCPointD;\n      in vec2 aLineWidth; // also used for node border width\n\n      // simple shapes\n      in vec4 aCornerRadius; // for round-rectangle [top-right, bottom-right, top-left, bottom-left]\n      in vec4 aColor; // also used for edges\n      in vec4 aBorderColor; // aLineWidth is used for border width\n\n      // output values passed to the fragment shader\n      out vec2 vTexCoord;\n      out vec4 vColor;\n      out vec2 vPosition;\n      // flat values are not interpolated\n      flat out int vAtlasId; \n      flat out int vVertType;\n      flat out vec2 vTopRight;\n      flat out vec2 vBotLeft;\n      flat out vec4 vCornerRadius;\n      flat out vec4 vBorderColor;\n      flat out vec2 vBorderWidth;\n      flat out vec4 vIndex;\n      \n      void main(void) {\n        int vid = gl_VertexID;\n        vec2 position = aPosition; // TODO make this a vec3, simplifies some code below\n\n        if(aVertType == ".concat(TEXTURE, ") {\n          float texX = aTex.x; // texture coordinates\n          float texY = aTex.y;\n          float texW = aTex.z;\n          float texH = aTex.w;\n\n          if(vid == 1 || vid == 2 || vid == 4) {\n            texX += texW;\n          }\n          if(vid == 2 || vid == 4 || vid == 5) {\n            texY += texH;\n          }\n\n          float d = float(uAtlasSize);\n          vTexCoord = vec2(texX / d, texY / d); // tex coords must be between 0 and 1\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n        }\n        else if(aVertType == ").concat(RECTANGLE, " || aVertType == ").concat(ELLIPSE, " \n             || aVertType == ").concat(ROUND_RECTANGLE, " || aVertType == ").concat(BOTTOM_ROUND_RECTANGLE, ") { // simple shapes\n\n          // the bounding box is needed by the fragment shader\n          vBotLeft  = (aTransform * vec3(0, 0, 1)).xy; // flat\n          vTopRight = (aTransform * vec3(1, 1, 1)).xy; // flat\n          vPosition = (aTransform * vec3(position, 1)).xy; // will be interpolated\n\n          // calculations are done in the fragment shader, just pass these along\n          vColor = aColor;\n          vCornerRadius = aCornerRadius;\n          vBorderColor = aBorderColor;\n          vBorderWidth = aLineWidth;\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n        }\n        else if(aVertType == ").concat(EDGE_STRAIGHT, ") {\n          vec2 source = aPointAPointB.xy;\n          vec2 target = aPointAPointB.zw;\n\n          // adjust the geometry so that the line is centered on the edge\n          position.y = position.y - 0.5;\n\n          // stretch the unit square into a long skinny rectangle\n          vec2 xBasis = target - source;\n          vec2 yBasis = normalize(vec2(-xBasis.y, xBasis.x));\n          vec2 point = source + xBasis * position.x + yBasis * aLineWidth[0] * position.y;\n\n          gl_Position = vec4(uPanZoomMatrix * vec3(point, 1.0), 1.0);\n          vColor = aColor;\n        } \n        else if(aVertType == ").concat(EDGE_CURVE_SEGMENT, ") {\n          vec2 pointA = aPointAPointB.xy;\n          vec2 pointB = aPointAPointB.zw;\n          vec2 pointC = aPointCPointD.xy;\n          vec2 pointD = aPointCPointD.zw;\n\n          // adjust the geometry so that the line is centered on the edge\n          position.y = position.y - 0.5;\n\n          vec2 p0, p1, p2, pos;\n          if(position.x == 0.0) { // The left side of the unit square\n            p0 = pointA;\n            p1 = pointB;\n            p2 = pointC;\n            pos = position;\n          } else { // The right side of the unit square, use same approach but flip the geometry upside down\n            p0 = pointD;\n            p1 = pointC;\n            p2 = pointB;\n            pos = vec2(0.0, -position.y);\n          }\n\n          vec2 p01 = p1 - p0;\n          vec2 p12 = p2 - p1;\n          vec2 p21 = p1 - p2;\n\n          // Find the normal vector.\n          vec2 tangent = normalize(normalize(p12) + normalize(p01));\n          vec2 normal = vec2(-tangent.y, tangent.x);\n\n          // Find the vector perpendicular to p0 -> p1.\n          vec2 p01Norm = normalize(vec2(-p01.y, p01.x));\n\n          // Determine the bend direction.\n          float sigma = sign(dot(p01 + p21, normal));\n          float width = aLineWidth[0];\n\n          if(sign(pos.y) == -sigma) {\n            // This is an intersecting vertex. Adjust the position so that there's no overlap.\n            vec2 point = 0.5 * width * normal * -sigma / dot(normal, p01Norm);\n            gl_Position = vec4(uPanZoomMatrix * vec3(p1 + point, 1.0), 1.0);\n          } else {\n            // This is a non-intersecting vertex. Treat it like a mitre join.\n            vec2 point = 0.5 * width * normal * sigma * dot(normal, p01Norm);\n            gl_Position = vec4(uPanZoomMatrix * vec3(p1 + point, 1.0), 1.0);\n          }\n\n          vColor = aColor;\n        } \n        else if(aVertType == ").concat(EDGE_ARROW, " && vid < 3) {\n          // massage the first triangle into an edge arrow\n          if(vid == 0)\n            position = vec2(-0.15, -0.3);\n          if(vid == 1)\n            position = vec2(  0.0,  0.0);\n          if(vid == 2)\n            position = vec2( 0.15, -0.3);\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n          vColor = aColor;\n        }\n        else {\n          gl_Position = vec4(2.0, 0.0, 0.0, 1.0); // discard vertex by putting it outside webgl clip space\n        }\n\n        vAtlasId = aAtlasId;\n        vVertType = aVertType;\n        vIndex = aIndex;\n      }\n    ");
+        var vertexShaderSource = "#version 300 es\n      precision highp float;\n\n      uniform mat3 uPanZoomMatrix;\n      uniform int  uAtlasSize;\n      \n      // instanced\n      in vec2 aPosition; // a vertex from the unit square\n      \n      in mat3 aTransform; // used to transform verticies, eg into a bounding box\n      in int aVertType; // the type of thing we are rendering\n\n      // the z-index that is output when using picking mode\n      in vec4 aIndex;\n      \n      // For textures\n      in int aAtlasId; // which shader unit/atlas to use\n      in vec4 aTex; // x/y/w/h of texture in atlas\n\n      // for edges\n      in vec4 aPointAPointB;\n      in vec4 aPointCPointD;\n      in vec2 aLineWidth; // also used for node border width\n\n      // simple shapes\n      in vec4 aCornerRadius; // for round-rectangle [top-right, bottom-right, top-left, bottom-left]\n      in vec4 aColor; // also used for edges\n      in vec4 aBorderColor; // aLineWidth is used for border width\n\n      // output values passed to the fragment shader\n      out vec2 vTexCoord;\n      out vec4 vColor;\n      out vec2 vPosition;\n      // flat values are not interpolated\n      flat out int vAtlasId; \n      flat out int vVertType;\n      flat out vec2 vTopRight;\n      flat out vec2 vBotLeft;\n      flat out vec4 vCornerRadius;\n      flat out vec4 vBorderColor;\n      flat out vec2 vBorderWidth;\n      flat out vec4 vIndex;\n      \n      void main(void) {\n        int vid = gl_VertexID;\n        vec2 position = aPosition; // TODO make this a vec3, simplifies some code below\n\n        if(aVertType == ".concat(TEXTURE, ") {\n          float texX = aTex.x; // texture coordinates\n          float texY = aTex.y;\n          float texW = aTex.z;\n          float texH = aTex.w;\n\n          if(vid == 1 || vid == 2 || vid == 4) {\n            texX += texW;\n          }\n          if(vid == 2 || vid == 4 || vid == 5) {\n            texY += texH;\n          }\n\n          float d = float(uAtlasSize);\n          vTexCoord = vec2(texX / d, texY / d); // tex coords must be between 0 and 1\n\n          vColor = aColor; // alpha carries the element's live opacity (textures are drawn at opacity 1)\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n        }\n        else if(aVertType == ").concat(RECTANGLE, " || aVertType == ").concat(ELLIPSE, " \n             || aVertType == ").concat(ROUND_RECTANGLE, " || aVertType == ").concat(BOTTOM_ROUND_RECTANGLE, ") { // simple shapes\n\n          // the bounding box is needed by the fragment shader\n          vBotLeft  = (aTransform * vec3(0, 0, 1)).xy; // flat\n          vTopRight = (aTransform * vec3(1, 1, 1)).xy; // flat\n          vPosition = (aTransform * vec3(position, 1)).xy; // will be interpolated\n\n          // calculations are done in the fragment shader, just pass these along\n          vColor = aColor;\n          vCornerRadius = aCornerRadius;\n          vBorderColor = aBorderColor;\n          vBorderWidth = aLineWidth;\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n        }\n        else if(aVertType == ").concat(EDGE_STRAIGHT, ") {\n          vec2 source = aPointAPointB.xy;\n          vec2 target = aPointAPointB.zw;\n\n          // adjust the geometry so that the line is centered on the edge\n          position.y = position.y - 0.5;\n\n          // stretch the unit square into a long skinny rectangle\n          vec2 xBasis = target - source;\n          vec2 yBasis = normalize(vec2(-xBasis.y, xBasis.x));\n          vec2 point = source + xBasis * position.x + yBasis * aLineWidth[0] * position.y;\n\n          gl_Position = vec4(uPanZoomMatrix * vec3(point, 1.0), 1.0);\n          vColor = aColor;\n        } \n        else if(aVertType == ").concat(EDGE_CURVE_SEGMENT, ") {\n          vec2 pointA = aPointAPointB.xy;\n          vec2 pointB = aPointAPointB.zw;\n          vec2 pointC = aPointCPointD.xy;\n          vec2 pointD = aPointCPointD.zw;\n\n          // adjust the geometry so that the line is centered on the edge\n          position.y = position.y - 0.5;\n\n          vec2 p0, p1, p2, pos;\n          if(position.x == 0.0) { // The left side of the unit square\n            p0 = pointA;\n            p1 = pointB;\n            p2 = pointC;\n            pos = position;\n          } else { // The right side of the unit square, use same approach but flip the geometry upside down\n            p0 = pointD;\n            p1 = pointC;\n            p2 = pointB;\n            pos = vec2(0.0, -position.y);\n          }\n\n          vec2 p01 = p1 - p0;\n          vec2 p12 = p2 - p1;\n          vec2 p21 = p1 - p2;\n\n          // Find the normal vector.\n          vec2 tangent = normalize(normalize(p12) + normalize(p01));\n          vec2 normal = vec2(-tangent.y, tangent.x);\n\n          // Find the vector perpendicular to p0 -> p1.\n          vec2 p01Norm = normalize(vec2(-p01.y, p01.x));\n\n          // Determine the bend direction.\n          float sigma = sign(dot(p01 + p21, normal));\n          float width = aLineWidth[0];\n\n          if(sign(pos.y) == -sigma) {\n            // This is an intersecting vertex. Adjust the position so that there's no overlap.\n            vec2 point = 0.5 * width * normal * -sigma / dot(normal, p01Norm);\n            gl_Position = vec4(uPanZoomMatrix * vec3(p1 + point, 1.0), 1.0);\n          } else {\n            // This is a non-intersecting vertex. Treat it like a mitre join.\n            vec2 point = 0.5 * width * normal * sigma * dot(normal, p01Norm);\n            gl_Position = vec4(uPanZoomMatrix * vec3(p1 + point, 1.0), 1.0);\n          }\n\n          vColor = aColor;\n        } \n        else if(aVertType == ").concat(EDGE_ARROW, " && vid < 3) {\n          // massage the first triangle into an edge arrow\n          if(vid == 0)\n            position = vec2(-0.15, -0.3);\n          if(vid == 1)\n            position = vec2(  0.0,  0.0);\n          if(vid == 2)\n            position = vec2( 0.15, -0.3);\n\n          gl_Position = vec4(uPanZoomMatrix * aTransform * vec3(position, 1.0), 1.0);\n          vColor = aColor;\n        }\n        else {\n          gl_Position = vec4(2.0, 0.0, 0.0, 1.0); // discard vertex by putting it outside webgl clip space\n        }\n\n        vAtlasId = aAtlasId;\n        vVertType = aVertType;\n        vIndex = aIndex;\n      }\n    ");
         var idxs = this.batchManager.getIndexArray();
         var fragmentShaderSource = "#version 300 es\n      precision highp float;\n\n      // declare texture unit for each texture atlas in the batch\n      ".concat(idxs.map(function (i) {
           return "uniform sampler2D uTexture".concat(i, ";");
         }).join('\n\t'), "\n\n      uniform vec4 uBGColor;\n      uniform float uZoom;\n\n      in vec2 vTexCoord;\n      in vec4 vColor;\n      in vec2 vPosition; // model coordinates\n\n      flat in int vAtlasId;\n      flat in vec4 vIndex;\n      flat in int vVertType;\n      flat in vec2 vTopRight;\n      flat in vec2 vBotLeft;\n      flat in vec4 vCornerRadius;\n      flat in vec4 vBorderColor;\n      flat in vec2 vBorderWidth;\n\n      out vec4 outColor;\n\n      ").concat(circleSD, "\n      ").concat(rectangleSD, "\n      ").concat(roundRectangleSD, "\n      ").concat(ellipseSD, "\n\n      vec4 blend(vec4 top, vec4 bot) { // blend colors with premultiplied alpha\n        return vec4( \n          top.rgb + (bot.rgb * (1.0 - top.a)),\n          top.a   + (bot.a   * (1.0 - top.a)) \n        );\n      }\n\n      vec4 distInterp(vec4 cA, vec4 cB, float d) { // interpolate color using Signed Distance\n        // scale to the zoom level so that borders don't look blurry when zoomed in\n        // note 1.5 is an aribitrary value chosen because it looks good\n        return mix(cA, cB, 1.0 - smoothstep(0.0, 1.5 / uZoom, abs(d))); \n      }\n\n      void main(void) {\n        if(vVertType == ").concat(TEXTURE, ") {\n          // look up the texel from the texture unit\n          ").concat(idxs.map(function (i) {
           return "if(vAtlasId == ".concat(i, ") outColor = texture(uTexture").concat(i, ", vTexCoord);");
-        }).join('\n\telse '), "\n        } \n        else if(vVertType == ").concat(EDGE_ARROW, ") {\n          // mimics how canvas renderer uses context.globalCompositeOperation = 'destination-out';\n          outColor = blend(vColor, uBGColor);\n          outColor.a = 1.0; // make opaque, masks out line under arrow\n        }\n        else if(vVertType == ").concat(RECTANGLE, " && vBorderWidth == vec2(0.0)) { // simple rectangle with no border\n          outColor = vColor; // unit square is already transformed to the rectangle, nothing else needs to be done\n        }\n        else if(vVertType == ").concat(RECTANGLE, " || vVertType == ").concat(ELLIPSE, " \n          || vVertType == ").concat(ROUND_RECTANGLE, " || vVertType == ").concat(BOTTOM_ROUND_RECTANGLE, ") { // use SDF\n\n          float outerBorder = vBorderWidth[0];\n          float innerBorder = vBorderWidth[1];\n          float borderPadding = outerBorder * 2.0;\n          float w = vTopRight.x - vBotLeft.x - borderPadding;\n          float h = vTopRight.y - vBotLeft.y - borderPadding;\n          vec2 b = vec2(w/2.0, h/2.0); // half width, half height\n          vec2 p = vPosition - vec2(vTopRight.x - b[0] - outerBorder, vTopRight.y - b[1] - outerBorder); // translate to center\n\n          float d; // signed distance\n          if(vVertType == ").concat(RECTANGLE, ") {\n            d = rectangleSD(p, b);\n          } else if(vVertType == ").concat(ELLIPSE, " && w == h) {\n            d = circleSD(p, b.x); // faster than ellipse\n          } else if(vVertType == ").concat(ELLIPSE, ") {\n            d = ellipseSD(p, b);\n          } else {\n            d = roundRectangleSD(p, b, vCornerRadius.wzyx);\n          }\n\n          // use the distance to interpolate a color to smooth the edges of the shape, doesn't need multisampling\n          // we must smooth colors inwards, because we can't change pixels outside the shape's bounding box\n          if(d > 0.0) {\n            if(d > outerBorder) {\n              discard;\n            } else {\n              outColor = distInterp(vBorderColor, vec4(0), d - outerBorder);\n            }\n          } else {\n            if(d > innerBorder) {\n              vec4 outerColor = outerBorder == 0.0 ? vec4(0) : vBorderColor;\n              vec4 innerBorderColor = blend(vBorderColor, vColor);\n              outColor = distInterp(innerBorderColor, outerColor, d);\n            } \n            else {\n              vec4 outerColor;\n              if(innerBorder == 0.0 && outerBorder == 0.0) {\n                outerColor = vec4(0);\n              } else if(innerBorder == 0.0) {\n                outerColor = vBorderColor;\n              } else {\n                outerColor = blend(vBorderColor, vColor);\n              }\n              outColor = distInterp(vColor, outerColor, d - innerBorder);\n            }\n          }\n        }\n        else {\n          outColor = vColor;\n        }\n\n        ").concat(renderTarget.picking ? "if(outColor.a == 0.0) discard;\n             else outColor = vIndex;" : '', "\n      }\n    ");
+        }).join('\n\telse '), "\n          outColor *= vColor.a; // apply the element's live opacity (premultiplied alpha, so scale every channel)\n        }\n        else if(vVertType == ").concat(EDGE_ARROW, ") {\n          // mimics how canvas renderer uses context.globalCompositeOperation = 'destination-out';\n          outColor = blend(vColor, uBGColor);\n          outColor.a = 1.0; // make opaque, masks out line under arrow\n        }\n        else if(vVertType == ").concat(RECTANGLE, " && vBorderWidth == vec2(0.0)) { // simple rectangle with no border\n          outColor = vColor; // unit square is already transformed to the rectangle, nothing else needs to be done\n        }\n        else if(vVertType == ").concat(RECTANGLE, " || vVertType == ").concat(ELLIPSE, " \n          || vVertType == ").concat(ROUND_RECTANGLE, " || vVertType == ").concat(BOTTOM_ROUND_RECTANGLE, ") { // use SDF\n\n          float outerBorder = vBorderWidth[0];\n          float innerBorder = vBorderWidth[1];\n          float borderPadding = outerBorder * 2.0;\n          float w = vTopRight.x - vBotLeft.x - borderPadding;\n          float h = vTopRight.y - vBotLeft.y - borderPadding;\n          vec2 b = vec2(w/2.0, h/2.0); // half width, half height\n          vec2 p = vPosition - vec2(vTopRight.x - b[0] - outerBorder, vTopRight.y - b[1] - outerBorder); // translate to center\n\n          float d; // signed distance\n          if(vVertType == ").concat(RECTANGLE, ") {\n            d = rectangleSD(p, b);\n          } else if(vVertType == ").concat(ELLIPSE, " && w == h) {\n            d = circleSD(p, b.x); // faster than ellipse\n          } else if(vVertType == ").concat(ELLIPSE, ") {\n            d = ellipseSD(p, b);\n          } else {\n            d = roundRectangleSD(p, b, vCornerRadius.wzyx);\n          }\n\n          // use the distance to interpolate a color to smooth the edges of the shape, doesn't need multisampling\n          // we must smooth colors inwards, because we can't change pixels outside the shape's bounding box\n          if(d > 0.0) {\n            if(d > outerBorder) {\n              discard;\n            } else {\n              outColor = distInterp(vBorderColor, vec4(0), d - outerBorder);\n            }\n          } else {\n            if(d > innerBorder) {\n              vec4 outerColor = outerBorder == 0.0 ? vec4(0) : vBorderColor;\n              vec4 innerBorderColor = blend(vBorderColor, vColor);\n              outColor = distInterp(innerBorderColor, outerColor, d);\n            } \n            else {\n              vec4 outerColor;\n              if(innerBorder == 0.0 && outerBorder == 0.0) {\n                outerColor = vec4(0);\n              } else if(innerBorder == 0.0) {\n                outerColor = vBorderColor;\n              } else {\n                outerColor = blend(vBorderColor, vColor);\n              }\n              outColor = distInterp(vColor, outerColor, d - innerBorder);\n            }\n          }\n        }\n        else {\n          outColor = vColor;\n        }\n\n        ").concat(renderTarget.picking ? "if(outColor.a == 0.0) discard;\n             else outColor = vIndex;" : '', "\n      }\n    ");
         var program = createProgram(gl, vertexShaderSource, fragmentShaderSource);
 
         // instance geometry
@@ -33527,6 +34004,17 @@ var printLayoutInfo;
         // Get the atlas and the texture coordinates, will draw the texture if it hasn't been drawn yet
         // May be more than one texture if for example the label has multiple lines
         var atlasInfoArray = atlasManager.getAtlasInfo(ele, type);
+
+        // Textures are drawn into the atlas at opacity 1 (the style key does not include opacity),
+        // so the element's live opacity is applied per instance in the shader. Labels also carry
+        // text-opacity, which the atlas draw left out for the same reason.
+        var opacity = 1;
+        if (!this.renderTarget.picking) {
+          opacity = ele.effectiveOpacity();
+          if (type !== 'node-body') {
+            opacity *= ele.pstyle('text-opacity').value;
+          }
+        }
         var _iterator = _createForOfIteratorHelper(atlasInfoArray),
           _step;
         try {
@@ -33560,6 +34048,11 @@ var printLayoutInfo;
                 texView[1] = tex.y;
                 texView[2] = tex.w;
                 texView[3] = tex.h;
+                var colorView = this.colorBuffer.getView(instance);
+                colorView[0] = opacity;
+                colorView[1] = opacity;
+                colorView[2] = opacity;
+                colorView[3] = opacity;
                 var matrixView = this.transformBuffer.getMatrixView(instance);
                 this.setTransformMatrix(ele, matrixView, opts, atlasInfo, first);
                 this.instanceCount++;
@@ -33849,7 +34342,7 @@ var printLayoutInfo;
         var lineOpacity = edge.pstyle('line-opacity').value;
         var opacity = baseOpacity * lineOpacity;
         var lineWidth = edge.pstyle('width').pfValue;
-        var scale$1 = edge.pstyle('arrow-scale').value;
+        var scale$1 = getArrowScale(edge, prefix);
         var size = this.r.getArrowWidth(lineWidth, scale$1);
         var instance = this.instanceCount;
         var transform = this.transformBuffer.getMatrixView(instance);
@@ -34621,7 +35114,11 @@ var printLayoutInfo;
   }
 
   /**
-   * Render one frame.
+   * Render one frame to the screen or to an offscreen picking framebuffer.
+   *
+   * @param {object} r The renderer instance.
+   * @param {object} [options] Render options.
+   * @param {object} renderTarget The render target (RENDER_TARGET.SCREEN or RENDER_TARGET.PICKING).
    */
   function renderWebgl(r, options, renderTarget) {
     var start;
@@ -34669,8 +35166,13 @@ var printLayoutInfo;
         drawAxes(r);
         drawAtlases(r);
       }
-      r.data.canvasNeedsRedraw[r.NODE] = false;
-      r.data.canvasNeedsRedraw[r.DRAG] = false;
+
+      // Only clear screen canvas redraw flags when rendering to the screen.
+      // Offscreen picking passes should not clear screen redraw flags (#3536).
+      if (renderTarget.screen) {
+        r.data.canvasNeedsRedraw[r.NODE] = false;
+        r.data.canvasNeedsRedraw[r.DRAG] = false;
+      }
     }
     if (r.webglDebug) {
       // eslint-disable-next-line no-undef
@@ -34862,7 +35364,9 @@ var printLayoutInfo;
     var ctrRect = this.findContainerClientCoords();
     var width = options.full ? Math.ceil(bb.w) : ctrRect[2];
     var height = options.full ? Math.ceil(bb.h) : ctrRect[3];
-    var specdMaxDims = number$1(options.maxWidth) || number$1(options.maxHeight);
+    var hasMaxWidth = number$1(options.maxWidth);
+    var hasMaxHeight = number$1(options.maxHeight);
+    var specdMaxDims = hasMaxWidth || hasMaxHeight;
     var pxRatio = this.getPixelRatio();
     var scale = 1;
     if (options.scale !== undefined) {
@@ -34870,22 +35374,27 @@ var printLayoutInfo;
       height *= options.scale;
       scale = options.scale;
     } else if (specdMaxDims) {
-      var maxScaleW = Infinity;
-      var maxScaleH = Infinity;
-      if (number$1(options.maxWidth)) {
-        maxScaleW = scale * options.maxWidth / width;
+      // Only extents with a positive size can determine the scale of a full export.
+      var scaleToWidth = hasMaxWidth && (!options.full || width > 0);
+      var scaleToHeight = hasMaxHeight && (!options.full || height > 0);
+      if (scaleToWidth || scaleToHeight) {
+        var maxScaleW = scaleToWidth ? options.maxWidth / width : Infinity;
+        var maxScaleH = scaleToHeight ? options.maxHeight / height : Infinity;
+        scale = Math.min(maxScaleW, maxScaleH);
+        width *= scale;
+        height *= scale;
       }
-      if (number$1(options.maxHeight)) {
-        maxScaleH = scale * options.maxHeight / height;
-      }
-      scale = Math.min(maxScaleW, maxScaleH);
-      width *= scale;
-      height *= scale;
     }
     if (!specdMaxDims) {
       width *= pxRatio;
       height *= pxRatio;
       scale *= pxRatio;
+    }
+
+    // Empty bounds and fractional pixels would otherwise produce a zero-size canvas.
+    if (options.full && scale > 0 && Number.isFinite(scale)) {
+      width = Math.max(1, width);
+      height = Math.max(1, height);
     }
     var buffCanvas = document.createElement('canvas'); // eslint-disable-line no-undef
 
@@ -34895,7 +35404,7 @@ var printLayoutInfo;
     buffCanvas.style.height = height + 'px';
     var buffCxt = buffCanvas.getContext('2d');
 
-    // Rasterize the layers, but only if container has nonzero size
+    // Rasterize the layers, but only if the export has nonzero size
     if (width > 0 && height > 0) {
       buffCxt.clearRect(0, 0, width, height);
       buffCxt.globalCompositeOperation = 'source-over';
@@ -35677,7 +36186,7 @@ var printLayoutInfo;
     return style;
   };
 
-  var version = "3.34.4";
+  var version = "3.35.1";
 
   var cytoscape = function cytoscape(options) {
     // if no options specified, use default

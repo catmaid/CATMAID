@@ -89,7 +89,7 @@ libraries_js = OrderedDict([
                     'jqColor.js']),
     ('raphael', ['raphael.js', 'g.raphael.js', 'g.pie-min.js', 'g.line.altered.js',
                 'raphael-custom.js', 'colorwheel.js', 'raphael.export.js']),
-    ('d3', ['d3.v3.js', 'venn.js', 'mds.js', 'colorbrewer.js']),
+    ('d3', ['d3.v3.js', 'venn.js', 'colorbrewer.js']),
     ('msgpack-lite', ['msgpack.min.js']),
     ('numeric', ['numeric-1.2.6.js']),
     ('numjs', ['numjs.min.js']),

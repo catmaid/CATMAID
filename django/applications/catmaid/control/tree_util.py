@@ -47,7 +47,7 @@ def find_common_ancestor(tree, nodes, ds=None, root_node=None) -> Tuple[Any, Any
         return nodes[0], 0
     distances = ds if ds else edge_count_to_root(tree, root_node=root_node)
     # Pick the pair with the shortest edge count to root
-    first, second = sorted({node: distances(node) for node in nodes}.items(), key=itemgetter(1))[:2]
+    first, second = sorted({node: distances[node] for node in nodes}.items(), key=itemgetter(1))[:2]
     # Start from the second, and bring it to an edge count equal to the first
     while second[1] < first[1]:
         second = (next(tree.predecessors(second[0])), second[1] - 1)
@@ -135,7 +135,7 @@ def partition(tree, root_node=None):
     seen:Set = set()
     # Iterate end nodes sorted from highest to lowest distance to root
     endNodeIDs = (nID for nID in tree.nodes() if is_empty(tree.successors(nID)))
-    for nodeID in sorted(endNodeIDs, key=distances.get, reverse=True):
+    for nodeID in sorted(endNodeIDs, key=lambda nID: distances[nID], reverse=True):
         sequence = [nodeID]
         parentID = next(tree.predecessors(nodeID), None)
         while parentID is not None:

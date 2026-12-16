@@ -1391,6 +1391,11 @@ div.review-block::after {
   stroke: mediumorchid;
 }
 
+.node.root circle {
+  fill: lightcoral;
+  stroke: indianred;
+}
+
 .node {
   font: 10px sans-serif;
 }

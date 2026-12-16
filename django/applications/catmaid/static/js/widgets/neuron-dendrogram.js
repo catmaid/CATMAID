@@ -1088,6 +1088,7 @@
       .attr("id", function(d) { return "node" + d.id; })
       .attr("transform", nodeTransform)
       .classed('tagged', function(d) { return d.belowTag; })
+      .classed('root', function(d) { return !d.parent; })
       .on("dblclick", nodeClickHandler.bind(this));
 
     if (this.showConnectorPartners) {
@@ -1098,8 +1099,9 @@
         .classed('gapjunction', function(d) { return d.connectorLinked === 2; });
     }
 
+    // The root node is larger, to tell it apart from red presynaptic nodes
     node.append("circle")
-      .attr("r", 4.5);
+      .attr("r", function(d) { return d.parent ? 4.5 : 6.5; });
     styleNodeText(node.append("text")).text(nodeName);
 
     function zoom(event) {

@@ -627,7 +627,7 @@ var requestQueue = new CATMAID.RequestQueue();
             let json;
             if (decoder === 'msgpack') {
               CATMAID.validateResponse(status, text, xml, responseType, supportedStatus);
-              json = msgpack.decode(new Uint8Array(text));
+              json = MessagePack.decode(new Uint8Array(text));
             } else if (decoder === 'json') {
               json = CATMAID.validateJsonResponse(status, text, xml,
                   supportedStatus);

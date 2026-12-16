@@ -309,7 +309,7 @@
                   compression: 'msgpack',
                   // msgpack data is sent as string for now.
                   // TODO: Send all parameters as single JSON.
-                  data: msgpack.encode(mostRecentBlock.tolist()).join(','),
+                  data: MessagePack.encode(mostRecentBlock.tolist()).join(','),
                   data_bounds: [
                     [
                       bX * blockSize[0],

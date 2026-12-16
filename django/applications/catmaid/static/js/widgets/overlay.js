@@ -1,7 +1,7 @@
 /* global
   CATMAID,
   project,
-  msgpack
+  MessagePack
 */
 
 /**
@@ -4018,7 +4018,7 @@ var SkeletonAnnotations = {};
     let response;
     try {
       if (transferFormat === 'msgpack') {
-        response = msgpack.decode(new Uint8Array(data));
+        response = MessagePack.decode(new Uint8Array(data));
       } else if (transferFormat === 'png' || transferFormat == 'gif') {
         response = new Uint8Array(data);
       } else {

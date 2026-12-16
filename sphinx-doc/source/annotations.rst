@@ -14,9 +14,13 @@ Annotations can be added in many places within CATMAID. Often times widgets
 contain an "Annotate" button. The active skeleton can be annotated using the
 ``F3`` key. This dialog shows also the present annotations and allows to add
 meta-annotations, which are simply annotations on annotations. In order to do
-that, click on the "Click here to also add a meta annotation" text link. The
-Neuron Navigator widget is also a useful simple widget to see the annotations of
-the current neuron.
+that, click on the "Click here to also add a meta annotation" text link. Below
+the input field, the dialog offers the four most recently used annotations as
+quick annotations: clicking one, or pressing ``Alt`` + its number, adds it
+right away. Their order doesn't change, a new annotation replaces the least
+recently used one in its place. Present annotations can be removed with the
+remove icon next to them. The Neuron Navigator widget is also a useful simple
+widget to see the annotations of the current neuron.
 
 Special Annotations
 -------------------

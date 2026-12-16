@@ -23,14 +23,48 @@
         CATMAID.commands.execute(new CATMAID.RemoveAnnotationsCommand(
               projectId, targetIds, annotationIds));
 
-    return remove.then(projectId, targetIds, annotationIds)
+    return remove
         .then(function(data) {
           var msg = (data.deleted_links.length > 0) ?
             "Removed " + data.deleted_links.length + " annotation(s)." :
-            "Couldn not delete any annotation";
+            "Could not delete any annotation";
           CATMAID.info(msg);
+          return data;
         }).catch(CATMAID.handleError);
   };
+
+  /**
+   * The number of recently used annotations offered as quick annotations in
+   * the annotation dialog.
+   */
+  const N_QUICK_ANNOTATIONS = 4;
+
+  /**
+   * Record the passed in annotation names as recently used. Recent annotations
+   * are kept in fixed slots so that their order in the annotation dialog
+   * doesn't change: a name that is already known keeps its slot, a new name
+   * takes a free slot or replaces the least recently used one in place.
+   */
+  function updateRecentAnnotations(names) {
+    let lastUsed = Date.now();
+    let slots = CATMAID.Client.Settings.session.recent_annotations
+        .slice(0, N_QUICK_ANNOTATIONS).map(s => Object.assign({}, s));
+    for (let name of names) {
+      // Later names of a single request count as more recent.
+      ++lastUsed;
+      let slot = slots.find(s => s.name === name);
+      if (slot) {
+        slot.lastUsed = lastUsed;
+      } else if (slots.length < N_QUICK_ANNOTATIONS) {
+        slots.push({name: name, lastUsed: lastUsed});
+      } else {
+        let oldest = slots.reduce((o, s) => s.lastUsed < o.lastUsed ? s : o);
+        oldest.name = name;
+        oldest.lastUsed = lastUsed;
+      }
+    }
+    return CATMAID.Client.Settings.set('recent_annotations', slots, 'session');
+  }
 
   function splitAnnotations(annotation) {
     if (!annotation) {
@@ -57,6 +91,45 @@
     var dialog = new CATMAID.OptionsDialog("Add new annotations");
     var annotationList = dialog.appendMessage("Current annotations: ");
     annotationList.classList.add('annotation-container');
+    var showNoAnnotations = function() {
+      var msg = document.createElement('em');
+      msg.appendChild(document.createTextNode('(none)'));
+      annotationList.appendChild(msg);
+    };
+
+    // Annotations are removed from the passed in entities and the neurons of
+    // the passed in skeletons. The neuron IDs are only looked up when needed.
+    var targetIds;
+    var getTargetIds = function() {
+      if (!targetIds) {
+        var neuronIds = (skeletonIds && skeletonIds.length > 0) ?
+            CATMAID.Neurons.idsFromSkeletons(projectId, skeletonIds)
+              .then(models => Object.values(models)) :
+            Promise.resolve([]);
+        targetIds = neuronIds.then(nids =>
+            Array.from(new Set((entityIds || []).concat(nids))));
+      }
+      return targetIds;
+    };
+    var removeAnnotation = function(annotationId, li) {
+      getTargetIds()
+        .then(targets => CATMAID.confirmAndRemoveAnnotations(projectId,
+            targets, [annotationId]))
+        .then(data => {
+          // Nothing happened if the user canceled or the removal failed.
+          if (!data || data.deleted_links.length === 0) {
+            return;
+          }
+          var ul = li.parentNode;
+          ul.removeChild(li);
+          if (ul.childElementCount === 0) {
+            annotationList.removeChild(ul);
+            showNoAnnotations();
+          }
+        })
+        .catch(CATMAID.handleError);
+    };
+
     CATMAID.Annotations.forAny(projectId, entityIds, skeletonIds, true)
       .then(function(annotations) {
         if (annotations && annotations.length > 0) {
@@ -67,15 +140,20 @@
             li.setAttribute('class', 'show_annotation');
             li.setAttribute('data-annotation-id', a.id);
             li.appendChild(document.createTextNode(a.name));
+            var removeButton = document.createElement('div');
+            removeButton.setAttribute('title', 'Remove annotation');
+            removeButton.setAttribute('class', 'remove_annotation');
+            removeButton.addEventListener('click', function() {
+              removeAnnotation(a.id, li);
+            });
+            li.appendChild(removeButton);
             o.appendChild(li);
             return o;
           }, document.createElement('ul'));
           ul.setAttribute('class', 'resultTags');
           annotationList.appendChild(ul);
         } else {
-          var msg = document.createElement('em');
-          msg.appendChild(document.createTextNode('(none)'));
-          annotationList.appendChild(msg);
+          showNoAnnotations();
         }
       })
       .catch(CATMAID.handleError);
@@ -89,6 +167,32 @@
     annPreviewText.classList.add('resultTags');
     annPreviewText.style.marginLeft = '9.2em';
     dialog.appendChild(annPreviewText);
+
+    // Offer recently used annotations as quick annotations, which are applied
+    // right away. Alt + slot number does the same.
+    var recentAnnotations = CATMAID.Client.Settings.session.recent_annotations
+        .slice(0, N_QUICK_ANNOTATIONS);
+    var quickAnnotationItems = recentAnnotations.map(function(slot, i) {
+      var li = document.createElement('li');
+      li.setAttribute('title', 'Add annotation "' + slot.name +
+          '" (Alt + ' + (i + 1) + ')');
+      li.appendChild(document.createTextNode((i + 1) + ': ' + slot.name));
+      return li;
+    });
+    if (quickAnnotationItems.length > 0) {
+      // Align the list with the annotation input field, like the preview.
+      let quickAnnotationLabel = document.createElement('span');
+      quickAnnotationLabel.appendChild(document.createTextNode('Quick annotation: '));
+      quickAnnotationLabel.style.flex = '0 0 9.2em';
+      let quickAnnotations = document.createElement('ul');
+      quickAnnotations.classList.add('resultTags');
+      quickAnnotations.style.margin = '0';
+      quickAnnotationItems.forEach(li => quickAnnotations.appendChild(li));
+      let quickAnnotationRow = dialog.appendChild(quickAnnotationLabel);
+      quickAnnotationRow.appendChild(quickAnnotations);
+      quickAnnotationRow.style.display = 'flex';
+      quickAnnotationRow.style.alignItems = 'baseline';
+    }
 
     var helpMsg = dialog.appendMessage("Every occurrence of " +
         "'{nX}' with X being a number is replaced by a number that is " +
@@ -109,19 +213,27 @@
           return o;
         }, new Set());
         let allSkeletonIds = Array.from(new Set(skeletonIds || []).union(mappedSkeletonIds));
-        let ul = allSkeletonIds.reduce((o, skid) => {
-          let li = document.createElement('li');
-          li.appendChild(document.createTextNode(CATMAID.NeuronNameService.getInstance().getName(skid)));
-          o.appendChild(li);
-          return o;
-        }, document.createElement('ul'));
-        ul.classList.add('resultTags');
-        if (ul.childElementCount > 0) {
-          targetList.appendChild(ul);
-          targetList.style.display = '';
+        if (allSkeletonIds.length === 0) {
+          return;
         }
+        // The name service only knows names of registered skeletons. The
+        // dialog needs them only once, so it unregisters right away.
+        let nns = CATMAID.NeuronNameService.getInstance();
+        return nns.registerAllFromList(dialog, allSkeletonIds)
+          .then(() => {
+            let ul = allSkeletonIds.reduce((o, skid) => {
+              let li = document.createElement('li');
+              li.appendChild(document.createTextNode(nns.getName(skid, String(skid))));
+              o.appendChild(li);
+              return o;
+            }, document.createElement('ul'));
+            ul.classList.add('resultTags');
+            targetList.appendChild(ul);
+            targetList.style.display = '';
+          })
+          .finally(() => nns.unregister(dialog));
       })
-      .catch(CATMAID.handle);
+      .catch(CATMAID.handleError);
 
     // Add button to toggle display of meta annotation input field
     var $meta_toggle = $(dialog.appendMessage(
@@ -147,30 +259,61 @@
     $meta_toggle.click(add_meta_annotation_fields.bind(this,
         $meta_toggle.hide.bind($meta_toggle)));
 
+    // Get meta annotation, if any
+    var getMetaAnnotations = function() {
+      return dialog.meta_annotation_inputs.reduce(function(o, e) {
+        var ma = e.value.trim();
+        if (ma.length > 0) {
+          o.push(ma);
+        }
+        return o;
+      }, []);
+    };
+
     return new Promise(function(resolve, reject) {
       dialog.onOK = function() {
         let all_annotations = splitAnnotations(annotation_input.value);
 
-        // Get meta annotation, if any
-        var meta_annotations = this.meta_annotation_inputs.reduce(function(o, e) {
-          var ma = e.value.trim();
-          if (ma.length > 0) {
-            o.push(ma);
-          }
-          return o;
-        }, []);
-
         resolve({
           annotations: all_annotations,
-          metaAnnotations: meta_annotations
+          metaAnnotations: getMetaAnnotations()
         });
       };
+
+      var applyQuickAnnotation = function(name) {
+        resolve({
+          annotations: [name],
+          metaAnnotations: getMetaAnnotations()
+        });
+        dialog.close();
+      };
+      quickAnnotationItems.forEach(function(li, i) {
+        li.addEventListener('click', function() {
+          applyQuickAnnotation(recentAnnotations[i].name);
+        });
+      });
 
       dialog.show(500, 'auto', true);
 
       // Allow content to overflow the dialog borders. This is needed for
       // displaying all annotation autocompletion options.
       dialog.dialog.parentNode.style.overflow = 'visible';
+
+      // Alt + slot number applies a quick annotation. The key code is used to
+      // be independent of the keyboard layout.
+      dialog.dialog.parentNode.addEventListener('keydown', function(e) {
+        if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+          return;
+        }
+        var match = /^Digit([1-9])$/.exec(e.code);
+        var slot = match ? recentAnnotations[parseInt(match[1], 10) - 1] : undefined;
+        if (!slot) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        applyQuickAnnotation(slot.name);
+      });
       // Auto-completion has to be added after the dialog has been created to ensure
       // the auto completion controls com after the dialog in the DOM (to display
       // them above the dialog).
@@ -208,7 +351,7 @@
 
     // Complain if the user has no annotation permissions for the current project
     if (!CATMAID.mayEdit()) {
-      CATMAID.error("You don't have have permission to add annotations");
+      CATMAID.error("You don't have permission to add annotations");
       return;
     }
 
@@ -252,6 +395,10 @@
       .then(function(results) {
         let annotationSelection = results[0];
         let result = results[1];
+
+        updateRecentAnnotations(annotationSelection.annotations)
+          .catch(CATMAID.handleError);
+
         if (result.annotations.length == 1) {
           var name = result.annotation_names[0];
           if (result.used_annotations.length > 0) {
@@ -293,7 +440,7 @@
 
       // Complain if the user has no annotation permissions for the current project
       if (!CATMAID.mayEdit()) {
-        CATMAID.error("You don't have have permission to add annotations");
+        CATMAID.error("You don't have permission to add annotations");
         return;
       }
 
@@ -323,7 +470,7 @@
 
     // Complain if the user has no annotation permissions for the current project
     if (!CATMAID.mayEdit()) {
-      return Promise.reject(CATMAID.Warning("You don't have have permission to add annotations"));
+      return Promise.reject(CATMAID.Warning("You don't have permission to remove annotations"));
     }
 
     return CATMAID.commands.execute(new CATMAID.RemoveAnnotationsCommand(project.id,

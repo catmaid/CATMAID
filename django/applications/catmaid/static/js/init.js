@@ -230,6 +230,12 @@ var project;
         warn_on_caps_lock: {
           default: true
         },
+        // Fixed slots of recently used annotations, offered as quick
+        // annotations in the annotation dialog. Expect objects with the
+        // fields: name, lastUsed.
+        recent_annotations: {
+          default: []
+        },
       }
     });
 

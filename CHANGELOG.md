@@ -83,6 +83,13 @@ Graph Widget 2:
 
 Miscellaneous:
 
+- Annotation dialog (e.g. `F3`): the four most recently used annotations are
+  listed as quick annotations, which are added with a click right away.
+  `Alt` + `1`-`4` does the same, so `F3`, `Alt` + `2` adds the second one. The
+  list keeps its order: a new annotation replaces the least recently used
+  one in its place. Current annotations can be removed from the dialog with
+  their remove icon, after a confirmation.
+
 - Neuron Dendrogram: the root node is drawn larger and filled light red.
 
 - The front-end uses @msgpack/msgpack 3.1.3 instead of the unmaintained

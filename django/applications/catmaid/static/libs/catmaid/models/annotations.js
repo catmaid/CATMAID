@@ -145,7 +145,7 @@
      */
     remove: function(projectId, entityIds, annotationIds) {
       CATMAID.requirePermission(projectId, 'can_annotate',
-          'You don\'t have have permission to remove annotations');
+          'You don\'t have permission to remove annotations');
       var url = projectId + '/annotations/remove';
       var params = {
         entity_ids: entityIds,
@@ -189,7 +189,7 @@
      */
     add: function(projectId, entityIds, skeletonIds, annotations, metaAnnotations) {
       CATMAID.requirePermission(projectId, 'can_annotate',
-          'You don\'t have have permission to add annotations');
+          'You don\'t have permission to add annotations');
 
       // Build request data structure
       var data = {
@@ -381,7 +381,7 @@
     };
 
     // Prepare command label
-    var type = (annotations.length === 1) ? "annotation" : "annoations";
+    var type = (annotations.length === 1) ? "annotation" : "annotations";
     var targetInfo = [];
     if (skeletonIds) { targetInfo.push(" to skeletons " + skeletonIds.join(", ")); }
     if (entityIds) { targetInfo.push(" to objects " + entityIds.join(", ")); }
@@ -438,10 +438,13 @@
     };
 
     // Prepare command label
-    var atype = (annotationIds.length > 1) ? "annotations" : "annoation";
+    var atype = (annotationIds.length > 1) ? "annotations" : "annotation";
     var otype = (targetIds.length > 1) ? "objects" : "object";
-    var info = "Remove " + atype + " \"" + Object.keys(annotationMap).join("\", \"") +
-         "\" from " + otype + targetIds.join(", ");
+    var annotationNames = annotationIds.map(function(annotationId) {
+      return annotationMap[annotationId] || annotationId;
+    });
+    var info = "Remove " + atype + " \"" + annotationNames.join("\", \"") +
+         "\" from " + otype + " " + targetIds.join(", ");
 
     this.init(info, exec, undo);
   });

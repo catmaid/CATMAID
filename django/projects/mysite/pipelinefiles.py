@@ -107,7 +107,7 @@ libraries_js = OrderedDict([
                     'cytoscape-dagre.js', 'cytoscape-euler.js']),
     ('jsnetworkx', ['*.js']),
     ('filesaver', ['*.js']),
-    ('streamsaver', ['StreamSaver.js', 'polyfill.min.js']),
+    ('streamsaver', ['StreamSaver.js']),
     ('webm-writer.js', ['*.js']),
     ('blazy', ['blazy.min.js']),
     ('geometry', ['geometry.js', 'intersects.js']), # order matters
@@ -145,9 +145,7 @@ for name, path in non_pipeline_js.items():
 # the front-end.
 copy_only_files = {
         'streamsaver-worker-1': 'libs/streamsaver/worker/mitm.html',
-        'streamsaver-worker-2': 'libs/streamsaver/worker/ping.html',
-        'streamsaver-worker-3': 'libs/streamsaver/worker/ping.js',
-        'streamsaver-worker-4': 'libs/streamsaver/worker/sw.js',
+        'streamsaver-worker-2': 'libs/streamsaver/worker/sw.js',
         'neuroglancer-worker': 'libs/neuroglancer/chunk_worker.bundle.js',
         'neuroglancer-draco': 'libs/neuroglancer/draco.bundle.js',
         'neuroglancer-tfjs-library': 'libs/neuroglancer/tfjs-library.bundle.js',

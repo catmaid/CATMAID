@@ -291,10 +291,9 @@ jQuery.expr[":"].icontainsnot = jQuery.expr.createPseudo(function(arg) {
  */
 (function(CATMAID) {
 
-  // We don't want to load these WebWorkers from the StreamSaver.js repo on
-  // GitHub and provide our own copy of these files.
+  // We don't want to load the page that registers the service worker from the
+  // StreamSaver.js repo on GitHub and provide our own copy of it.
   streamSaver.mitm = CATMAID.tools.urlJoin(window.origin, CATMAID.makeStaticURL('libs/streamsaver/worker/mitm.html'));
-  streamSaver.ping = CATMAID.tools.urlJoin(window.origin, CATMAID.makeStaticURL('libs/streamsaver/worker/ping.html'));
 
 })(CATMAID);
 

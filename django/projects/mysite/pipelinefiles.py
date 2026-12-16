@@ -104,7 +104,7 @@ libraries_js = OrderedDict([
     ('pointyjs', ['*.js']),
     ('cytoscapejs', ['cytoscape.js', 'weaver.js', 'cytoscape-spread.js',
                     'webcola.min.js', 'webcola-global.js', 'cytoscape-cola.js',
-                    'cytoscape-dagre.js']),
+                    'cytoscape-dagre.js', 'cytoscape-euler.js']),
     ('jsnetworkx', ['*.js']),
     ('filesaver', ['*.js']),
     ('streamsaver', ['StreamSaver.js', 'polyfill.min.js']),

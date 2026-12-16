@@ -33,9 +33,9 @@
   AnnotationGraph.prototype.destroy = function() {
     this.unregisterInstance();
     this.skeletonSource.destroy();
-    if (this.spreadLayout) {
-      this.spreadLayout.stop();
-      this.spreadLayout = null;
+    if (this.runningLayout) {
+      this.runningLayout.stop();
+      this.runningLayout = null;
     }
     if (this.cy) {
       this.cy.destroy();
@@ -348,12 +348,17 @@
         Object.assign({name: this.layout}, this.layouts[this.layout]);
     // Make room for node labels, like Cytoscape.js 2 did
     options.nodeDimensionsIncludeLabels = true;
-    if (this.spreadLayout) {
-      this.spreadLayout.stop();
-      this.spreadLayout = null;
+    if (this.runningLayout) {
+      this.runningLayout.stop();
+      this.runningLayout = null;
     }
     if (options.name === 'spread') {
-      this.spreadLayout = CATMAID.runSpreadLayout(this.cy, options);
+      this.runningLayout = CATMAID.runSpreadLayout(this.cy, options);
+      return;
+    }
+    if (options.name === 'euler') {
+      this.runningLayout = this.cy.layout(options);
+      this.runningLayout.run();
       return;
     }
     this.cy.layout(options).run();
@@ -490,6 +495,30 @@
       // infinite layout options
       infinite: false // overrides all other options for a forces-all-the-time mode
     },
+    euler: {
+      name: 'euler',
+      // Euler ignores node sizes and labels. Longer springs, stronger repulsion
+      // and pull (Euler's defaults: 80, -1.2, 0.001) avoid overlapping nodes.
+      springLength: edge => 300, // ideal length of an edge, edges can end up longer or shorter
+      springCoeff: edge => 0.0008, // Hooke's law coefficient, lower values give looser springs
+      mass: node => 4, // mass of a node, affects how strongly nodes repel each other
+      gravity: -20, // Coulomb's law coefficient, negative values make nodes repel each other
+      pull: 0.01, // force that pulls nodes towards the origin, keeps components together
+      theta: 0.666, // Barnes-Hut approximation, on [0, 1]
+      dragCoeff: 0.02, // friction, makes the system stabilise over time
+      movementThreshold: 1, // the simulation ends if the sum of squared position changes is below this
+      timeStep: 20, // time passed per tick, larger values are faster but less accurate
+      refresh: 10, // number of ticks per frame; higher is faster but more jerky
+      animate: true, // whether to show the layout as it's running
+      maxIterations: 1000, // max iterations before the layout will bail out
+      maxSimulationTime: 4000, // max length in ms to run the layout
+      ungrabifyWhileSimulating: false, // so you can't drag nodes during layout
+      fit: true, // on every layout reposition of nodes, fit the viewport
+      padding: 30, // padding around the simulation
+      boundingBox: undefined, // constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
+      randomize: false, // use random node positions at beginning of layout
+      infinite: false // overrides all other options for a forces-all-the-time mode
+    },
     spread: {
       name: 'spread',
       animate: true, // whether to show the layout as it's running
@@ -521,7 +550,8 @@
     { value: 'cose',          title: "Compound Spring Embedder" },
     { value: 'preset',        title: "Manual" },
     { value: 'dagre',         title: "Dagre (DAG-based)" },
-    { value: 'cola',          title: "Cola (force-directed)" }
+    { value: 'cola',          title: "Cola (force-directed)" },
+    { value: 'euler',         title: "Euler (force-directed)" }
   ];
 
 

@@ -253,6 +253,30 @@
         // infinite layout options
         infinite: false // overrides all other options for a forces-all-the-time mode
       },
+      euler: {
+        name: 'euler',
+        // Euler ignores node sizes and labels. Longer springs, stronger repulsion
+        // and pull (Euler's defaults: 80, -1.2, 0.001) avoid overlapping nodes.
+        springLength: edge => 300, // ideal length of an edge, edges can end up longer or shorter
+        springCoeff: edge => 0.0008, // Hooke's law coefficient, lower values give looser springs
+        mass: node => 4, // mass of a node, affects how strongly nodes repel each other
+        gravity: -20, // Coulomb's law coefficient, negative values make nodes repel each other
+        pull: 0.01, // force that pulls nodes towards the origin, keeps components together
+        theta: 0.666, // Barnes-Hut approximation, on [0, 1]
+        dragCoeff: 0.02, // friction, makes the system stabilise over time
+        movementThreshold: 1, // the simulation ends if the sum of squared position changes is below this
+        timeStep: 20, // time passed per tick, larger values are faster but less accurate
+        refresh: 10, // number of ticks per frame; higher is faster but more jerky
+        animate: true, // whether to show the layout as it's running
+        maxIterations: 1000, // max iterations before the layout will bail out
+        maxSimulationTime: 4000, // max length in ms to run the layout
+        ungrabifyWhileSimulating: false, // so you can't drag nodes during layout
+        fit: true, // on every layout reposition of nodes, fit the viewport
+        padding: 30, // padding around the simulation
+        boundingBox: undefined, // constrain layout bounds; { x1, y1, x2, y2 } or { x1, y1, w, h }
+        randomize: false, // use random node positions at beginning of layout
+        infinite: false // overrides all other options for a forces-all-the-time mode
+      },
       spread: {
         name: 'spread',
         animate: true, // whether to show the layout as it's running
@@ -597,7 +621,7 @@
     CATMAID.NeuronNameService.getInstance().unregister(this);
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_CHANGED, this.handleSkeletonChanged, this);
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_DELETED, this.handleSkeletonDeletion, this);
-    this.stopSpreadLayout();
+    this.stopLayout();
     if (this.cy) {
       this.cy.destroy();
       this.cy = null;
@@ -1058,25 +1082,35 @@
   // The index is relied upon by the updateLayout function
   GroupGraph.prototype.layoutStrings = ["Spread (force-directed)", "Hierarchical", "Grid", "Circle",
            "Concentric (degree)", "Concentric (out degree)", "Concentric (in degree)",
-           "Random", "Compound Spring Embedder", "Manual", "Dagre (DAG-based)", "Cola (force-directed)"];
+           "Random", "Compound Spring Embedder", "Manual", "Dagre (DAG-based)", "Cola (force-directed)",
+           "Euler (force-directed)"];
 
   /** Unlocks locked nodes, if any, when done. */
   GroupGraph.prototype.updateLayout = function(index = 0, callback = undefined) {
-    var name = ['spread', 'breadthfirst', 'grid', 'circle', 'concentric', 'concentric out', 'concentric in', 'random', 'cose', 'preset', 'dagre', 'cola'][index];
+    var name = ['spread', 'breadthfirst', 'grid', 'circle', 'concentric', 'concentric out', 'concentric in', 'random', 'cose', 'preset', 'dagre', 'cola', 'euler'][index];
     var options = this.createLayoutOptions(name);
     options.stop = function() { if (callback) callback(); };
-    this.stopSpreadLayout();
+    this.stopLayout();
     if ('spread' === name) {
-      this.spreadLayout = CATMAID.runSpreadLayout(this.cy, options);
+      this.runningLayout = CATMAID.runSpreadLayout(this.cy, options);
+    } else if ('euler' === name) {
+      // Euler calls the stop option only without animation. It listens for
+      // 'stop', but emits 'layoutstop'.
+      this.runningLayout = this.cy.layout(options);
+      if (options.animate) this.runningLayout.one('layoutstop', options.stop);
+      this.runningLayout.run();
     } else {
       this.cy.layout( options ).run();
     }
   };
 
-  GroupGraph.prototype.stopSpreadLayout = function() {
-    if (this.spreadLayout) {
-      this.spreadLayout.stop();
-      this.spreadLayout = null;
+  /**
+   * Stop the Spread or Euler layout, if it is still running.
+   */
+  GroupGraph.prototype.stopLayout = function() {
+    if (this.runningLayout) {
+      this.runningLayout.stop();
+      this.runningLayout = null;
     }
   };
 

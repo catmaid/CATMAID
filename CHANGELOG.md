@@ -65,10 +65,9 @@ Graph Widget 2:
   the background and no longer blocks the page. Graphs with more than 2000
   edges are laid out without animation, drawn only once the layout is done and
   drawn faster while panning and zooming. The Arbor and Springy layouts are
-  gone (not available in Cytoscape.js 3). Display settings moved from the
-  Properties dialog to a View tab, grid snapping to a new Align tab, and
-  grouping to a Groups tab. Browser prompts and alerts are replaced by dialogs
-  and messages in the widget.
+  gone. Display settings moved from the Properties dialog to a View tab, grid
+  snapping to a new Align tab, and grouping to a Groups tab. Browser prompts
+  and alerts are replaced by dialogs and messages in the widget.
 
 - Saving: the widget saves its own JSON format with settings, neurons, splits,
   groups, positions and selections. Connectivity isn't saved and is loaded
@@ -153,10 +152,11 @@ Miscellaneous:
 
 - The Graph widget, the Annotation Graph and the Skeleton History Graph now use
   Cytoscape.js 3, like Graph Widget 2. Cytoscape.js 2 has been removed. The
-  Arbor and Springy layouts aren't available anymore, because they don't exist
-  for Cytoscape.js 3. The Graph widget's default mouse wheel sensitivity is
-  now 1, which zooms about half as much per mouse wheel step as before (same
-  as Graph Widget 2).
+  Arbor and Springy layouts, which were based on old, unmaintained libraries,
+  are replaced by the new "Euler (force-directed)" layout. Like them, it shows
+  the simulation while it runs. The Graph widget's default mouse wheel
+  sensitivity is now 1, which zooms about half as much per mouse wheel step as
+  before (same as Graph Widget 2).
 
 - d3 has been updated from v3.4.11 to v7.9.0. Plots look as before, except
   that axes with a given number of ticks (e.g. scatter plots in Analyze Arbor,

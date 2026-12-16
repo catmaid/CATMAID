@@ -166,6 +166,8 @@ Miscellaneous:
   proper minus sign, and the "Cardinal spline" and "Monotone" interpolations of
   the Morphology Plot are drawn slightly differently. The category color
   schemes (category10, category20, category20b, category20c) are unchanged.
+  The Venn Diagram uses @upsetjs/venn.js 2.0.0, the maintained fork of
+  venn.js, which is built for current d3 versions.
 
 ### Bug fixes
 

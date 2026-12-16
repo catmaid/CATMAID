@@ -206,7 +206,7 @@
 
     var self = this;
 
-    // Build the combined areas array expected by venn v0.2.20: one
+    // Build the combined areas array expected by venn.js: one
     // {sets:[i], size, label} per group plus {sets:[k,j], size} per pair.
     var areas = this.sets.map(function(set, i) {
         return {sets: [i], size: set.size, label: set.label};

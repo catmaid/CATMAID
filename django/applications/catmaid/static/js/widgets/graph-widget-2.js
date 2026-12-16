@@ -189,6 +189,8 @@
     ++this.filterRun;
     ++this.loadCounter;
     this.filterInput = {};
+    clearTimeout(this.resizeTimeout);
+    clearTimeout(this.recolorTimeout);
     // Stop the render loop and free the graph
     if (this.cy) {
       this.cy.destroy();

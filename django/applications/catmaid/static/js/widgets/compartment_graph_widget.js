@@ -622,6 +622,7 @@
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_CHANGED, this.handleSkeletonChanged, this);
     CATMAID.Skeletons.off(CATMAID.Skeletons.EVENT_SKELETON_DELETED, this.handleSkeletonDeletion, this);
     this.stopLayout();
+    clearTimeout(this.relayoutTimeout);
     if (this.cy) {
       this.cy.destroy();
       this.cy = null;

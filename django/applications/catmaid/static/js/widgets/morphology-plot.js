@@ -630,8 +630,9 @@
       });
     };
 
-    // Package data
-    var data = Object.keys(this.lines).map(function(id) {
+    // Package data. Lines of skeletons that are still loading have no values
+    // yet.
+    var data = Object.keys(this.lines).filter(id => this.lines[id].x).map(function(id) {
           var line = this.lines[id];
           return {id: id,
                   name: CATMAID.NeuronNameService.getInstance().getName(id),

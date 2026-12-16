@@ -173,6 +173,9 @@ Miscellaneous:
   connector nodes. The file name contains the skeleton ID instead of
   "undefined".
 
+- Morphology Plot: resizing the widget while neurons are loading no longer
+  causes an error.
+
 - Graph widget, Annotation Graph, Skeleton History Graph: the "Concentric (in
   degree)" layout uses the in-degree. Before, the Graph widget used the degree
   and the other two widgets didn't lay out the graph at all. The latter was

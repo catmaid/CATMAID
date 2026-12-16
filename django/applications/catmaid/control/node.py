@@ -2681,7 +2681,9 @@ def create_node_response(result, params, target_format, target_options, data_typ
         elif data_type == 'json_text':
             data = result
         elif data_type == 'msgpack':
-            data = ujson.dumps(msgpack.unpackb(result, use_list=False))
+            # Labels and the relation map are keyed by integer IDs
+            data = ujson.dumps(msgpack.unpackb(result, use_list=False,
+                    strict_map_key=False))
         else:
             raise ValueError(f"Unknown data type: {data_type}")
         return HttpResponse(data, content_type='application/json')
@@ -2701,7 +2703,7 @@ def create_node_response(result, params, target_format, target_options, data_typ
         elif data_type == 'json_text':
             data = ujson.loads(result)
         elif data_type == 'msgpack':
-            data = msgpack.unpackb(result, use_list=False)
+            data = msgpack.unpackb(result, use_list=False, strict_map_key=False)
         else:
             raise ValueError(f"Unknown data type: {data_type}")
         width = target_options['view_width']

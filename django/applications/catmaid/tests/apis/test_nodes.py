@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 
 import json
+import msgpack
 
 from django.db import connection
 
+from catmaid.control.node import create_node_response
 from catmaid.models import Connector, Treenode
 from catmaid.state import make_nocheck_state
 from catmaid.tests.common import round_list
@@ -520,3 +522,26 @@ class NodesApiTests(CatmaidApiTestCase):
         self.assertEqual({}, parsed_response[2])
         self.assertEqual(False, parsed_response[3])
         self.assertEqual(expected_rel_response, parsed_response[4])
+
+    def test_node_list_response_from_msgpack_data(self):
+        # Cached msgpack data has labels and a relation map keyed by integer
+        # IDs, which have to survive conversion to other formats.
+        cached = msgpack.packb([
+            [[279, 267, 5530.0, 2465.0, 0.0, 5, -1.0, 235, 1323093096.955, 3]],
+            [], {279: ['uncertain end']}, False, {14393638: 'presynaptic_to'}])
+        params = {'left': 5000, 'top': 2000, 'z1': 0, 'right': 6000,
+                'bottom': 3000, 'z2': 1}
+        target_options = {'view_width': 100, 'view_height': 100}
+
+        response = create_node_response(cached, params, 'json', target_options, 'msgpack')
+        self.assertStatus(response)
+        parsed_response = json.loads(response.content.decode('utf-8'))
+        self.assertEqual({'279': ['uncertain end']}, parsed_response[2])
+        self.assertEqual({'14393638': 'presynaptic_to'}, parsed_response[4])
+
+        response = create_node_response(cached, params, 'msgpack', target_options, 'msgpack')
+        self.assertEqual(cached, response.content)
+
+        response = create_node_response(cached, params, 'png', target_options, 'msgpack')
+        self.assertStatus(response)
+        self.assertEqual('image/png', response['Content-Type'])

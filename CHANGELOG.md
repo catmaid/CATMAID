@@ -234,6 +234,9 @@ Miscellaneous:
   Precomputed datasets, missing chunks and failed or canceled downloads don't
   break block loading anymore.
 
+- Tracing data caches: msgpack caches work again with JSON, PNG and GIF
+  requests. Before, converting their data failed with msgpack 1.0 and newer.
+
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

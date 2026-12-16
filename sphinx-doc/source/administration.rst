@@ -221,19 +221,33 @@ Webserver
 
 * Have the webserver transfer data with GZIP. Make sure this includes JSON
   data with the content-type ``application/json`` and binary data with the
-  content-type ``application/octet-stream``. In nginx, you can include both by
-  adding ``application/json`` and ``application/octet-stream`` to the
-  ``gzip_types`` setting. The tracing layer requests its data as msgpack
-  (``application/octet-stream``) by default, so without the latter it transfers
-  about twice as much data as needed. For a view with 3,500 treenodes (the
-  default node limit), the JSON response is 355 KiB uncompressed and 132 KiB
-  with gzip (nginx's default level 1); msgpack takes 260 KiB and 120 KiB. At 20
-  Mbit/s, transferring and decoding this view took 122 ms with uncompressed
-  msgpack, 70 ms with compressed JSON and 65 ms with compressed msgpack. With
-  both compressed, the two formats perform about the same: msgpack is a bit
-  smaller and faster to encode on the server (2 ms vs. 5 ms), while JSON is
-  faster to decode in the browser (2 ms vs. 3.5 ms). These numbers were
-  measured in 2026 on a laptop (Intel Core i7-6600U) with Chrome.
+  content-type ``application/octet-stream``. In nginx, add both to the
+  ``gzip_types`` setting of the location block that passes requests to
+  CATMAID's back-end, so that other locations don't compress binary data like
+  image blocks, which are usually compressed already (see the :ref:`example
+  configuration <example_configs>`). The tracing layer requests its data as
+  msgpack (``application/octet-stream``) by default, so without the latter it
+  transfers about twice as much data as needed. For a view with 3,500
+  treenodes (the default node limit), the JSON response is 355 KiB
+  uncompressed and 132 KiB with gzip (nginx's default level 1); msgpack takes
+  260 KiB and 120 KiB. At 20 Mbit/s, transferring and decoding this view took
+  122 ms with uncompressed msgpack, 70 ms with compressed JSON and 65 ms with
+  compressed msgpack. With both compressed, the two formats perform about the
+  same: msgpack is a bit smaller and faster to encode on the server (2 ms vs.
+  5 ms), while JSON is faster to decode in the browser (2 ms vs. 3.5 ms).
+  These numbers were measured in 2026 on a laptop (Intel Core i7-6600U) with
+  Chrome.
+
+* Use a moderate GZIP compression level, e.g. ``gzip_comp_level 4`` in nginx.
+  Higher levels make tracing data only a little smaller, but take much longer.
+  For the view with 3,500 treenodes above, the msgpack response is 120 KiB with
+  level 1, 111 KiB with level 4, 106 KiB with level 6 and 103 KiB with level 9,
+  and compressing it took 5, 7, 15 and 87 ms (JSON: 132, 119, 114 and 113 KiB
+  in 5, 9, 20 and 41 ms). Compared to level 4, level 6 only pays off for
+  clients with connections slower than about 4-5 Mbit/s, and level 9 only below
+  about 1-2 Mbit/s. The compression time adds to the server's CPU load with
+  every request. A faster CPU than the laptop used here shortens all times, but
+  the proportions stay the same.
 
 * The CATMAID web-client can send large requests to the server. Increasing the
   web-server's request buffer can prevent writing such requests temporarily to

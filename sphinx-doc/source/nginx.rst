@@ -306,6 +306,13 @@ block, e.g. in a file in ``/etc/nginx/conf.d/``)::
     # Force browsers to keep using https instead of http
     add_header Strict-Transport-Security "max-age=604800";
 
+    # Compress text data. Binary data (application/octet-stream) is only
+    # compressed in the CATMAID location below, because image data like N5
+    # blocks is usually compressed already.
+    gzip on;
+    gzip_comp_level 4;
+    gzip_types text/plain text/css application/json application/javascript;
+
     location ~ /tiles/dataset/(.*)$ {
       # Try to open path to tile, fallback to black.jpg for non-existent tiles.
       try_files /data/dataset/tiles/$1 /data/dataset/tiles/black.jpg =404;
@@ -349,6 +356,11 @@ block, e.g. in a file in ``/etc/nginx/conf.d/``)::
 
       # We need to allow larger requests for our setup (long neuron lists).
       client_max_body_size 20m;
+
+      # Also compress msgpack data (e.g. tracing data). This replaces the
+      # gzip_types list of the server block, so it has to repeat its types.
+      gzip_types text/plain text/css application/json application/javascript
+          application/octet-stream;
 
       # Include open CORS config
       include snippets/cors.conf;

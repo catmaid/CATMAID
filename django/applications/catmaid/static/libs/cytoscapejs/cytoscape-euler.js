@@ -4,8 +4,9 @@
  * Copyright (c) The Cytoscape Consortium, MIT license
  *
  * CATMAID changes: the animation ends without updating positions or emitting
- * events if cy has been destroyed (marked "CATMAID:" below), and the inline
- * source map at the end of the file is removed.
+ * events if cy has been destroyed, a stopped layout doesn't move the nodes
+ * anymore (both marked "CATMAID:" below), and the inline source map at the end
+ * of the file is removed.
  */
 (function webpackUniversalModuleDefinition(root, factory) {
 	if(typeof exports === 'object' && typeof module === 'object')
@@ -1231,8 +1232,12 @@ var Layout = function () {
         };
 
         var _onDone = function _onDone() {
-          refreshPositions(s.nodes, s);
-          fit();
+          // CATMAID: don't move the nodes again if the layout was stopped,
+          // e.g. because another layout started
+          if (s.running) {
+            refreshPositions(s.nodes, s);
+            fit();
+          }
 
           s.nodes.forEach(function (n) {
             regrabify(n);

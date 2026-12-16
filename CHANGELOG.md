@@ -64,10 +64,10 @@ Graph Widget 2:
 - Layout and interface: the Spread layout computes its force-directed step in
   the background and no longer blocks the page. Graphs with more than 2000
   edges are laid out without animation, drawn only once the layout is done and
-  drawn faster while panning and zooming. The Arbor and Springy layouts are
-  gone. Display settings moved from the Properties dialog to a View tab, grid
-  snapping to a new Align tab, and grouping to a Groups tab. Browser prompts
-  and alerts are replaced by dialogs and messages in the widget.
+  drawn faster while panning and zooming. Display settings moved from the
+  Properties dialog to a View tab, grid snapping to a new Align tab, and
+  grouping to a Groups tab. Browser prompts and alerts are replaced by dialogs
+  and messages in the widget.
 
 - Saving: the widget saves its own JSON format with settings, neurons, splits,
   groups, positions and selections. Connectivity isn't saved and is loaded

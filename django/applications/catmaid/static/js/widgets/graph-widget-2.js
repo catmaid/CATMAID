@@ -179,7 +179,7 @@
   };
 
   GraphWidget2.prototype.destroy = function() {
-    this.stopLayoutWorker();
+    this.stopLayout();
     this.unregisterInstance();
     this.unregisterSource();
     CATMAID.NeuronNameService.getInstance().unregister(this);
@@ -886,7 +886,7 @@
     this.filterInput = {};
     this.allowedNodeIds = null;
     this.allowedConnectorIds = null;
-    this.stopLayoutWorker();
+    this.stopLayout();
     if (this.cy) {
       this.resumeDrawing();
       this.cy.elements().remove();
@@ -1798,6 +1798,10 @@
     {title: 'Manual', options: {name: 'preset'}},
     {title: 'Dagre (DAG-based)', options: {name: 'dagre'}},
     {title: 'Cola (force-directed)', options: {name: 'cola'}},
+    // Euler ignores node sizes and labels. Longer springs, stronger repulsion
+    // and pull (Euler's defaults: 80, -1.2, 0.001) avoid overlapping nodes.
+    {title: 'Euler (force-directed)', options: {name: 'euler',
+        springLength: edge => 300, gravity: -20, pull: 0.01}},
   ];
 
   /**
@@ -1815,10 +1819,12 @@
         if (this.layout_fit) this.fitView();
       },
     });
-    this.stopLayoutWorker();
+    this.stopLayout();
     this.resumeDrawing();
     if (options.name === 'spread') {
       this.runSpreadLayout(options);
+    } else if (options.name === 'euler') {
+      this.runEulerLayout(options);
     } else {
       this.cy.layout(options).run();
     }
@@ -1885,10 +1891,41 @@
     });
   };
 
-  GraphWidget2.prototype.stopLayoutWorker = function() {
+  /**
+   * Run the Euler layout. It animates, so that the page stays responsive. For
+   * large graphs, drawing is paused until it is done, like for the Spread
+   * layout.
+   */
+  GraphWidget2.prototype.runEulerLayout = function(options) {
+    if (this.isLargeGraph()) {
+      this.pauseDrawing(options);
+      CATMAID.info("Laying out the graph, it is drawn when done");
+    }
+    let layout = this.cy.layout(options);
+    this.eulerLayout = layout;
+    // Euler calls the stop option only without animation. It listens for
+    // 'stop', but emits 'layoutstop'.
+    layout.one('layoutstop', () => {
+      // A newer layout run or closing the widget stopped this one
+      if (this.eulerLayout !== layout) return;
+      this.eulerLayout = null;
+      options.stop();
+    });
+    layout.run();
+  };
+
+  /**
+   * Stop a running Spread or Euler layout without calling its stop callback.
+   */
+  GraphWidget2.prototype.stopLayout = function() {
     if (this.layoutWorker) {
       this.layoutWorker.terminate();
       this.layoutWorker = null;
+    }
+    if (this.eulerLayout) {
+      let layout = this.eulerLayout;
+      this.eulerLayout = null;
+      layout.stop();
     }
   };
 

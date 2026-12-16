@@ -2020,6 +2020,7 @@ var project;
 
   Client.prototype._handleProjectDestroyed = function() {
     project = null;
+    CATMAID.annotations.clear();
     this.updateContextHelp(true);
     document.title = 'CATMAID';
     CATMAID._updateUserMenu();

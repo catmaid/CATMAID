@@ -14,6 +14,8 @@
 
     // Remember the time of the last update
     this.lastUpdate = null;
+    // Remember the project the cached annotations belong to
+    this.cachedProjectId = null;
 
     // Listen to annotation deletions so these annotations can be removed from
     // the cache.
@@ -28,6 +30,17 @@
         this.removeAll, this);
     CATMAID.Annotations.off(CATMAID.Annotations.EVENT_ANNOTATIONS_CHANGED,
         this._handleChangedAnnotations, this);
+  };
+
+  /**
+   * Remove all annotations from the cache, so that the next update loads all
+   * annotations again.
+   */
+  AnnotationCache.prototype.clear = function() {
+    this.annotation_ids = {};
+    this.annotation_names = {};
+    this.lastUpdate = null;
+    this.cachedProjectId = null;
   };
 
   AnnotationCache.prototype.getName = function(id) {
@@ -59,12 +72,17 @@
 
     if (!projectId && projectId !== 0) {
       // Empty cache
-      this.annotation_ids = {};
-      this.annotation_names = {};
-
+      this.clear();
       this.lastUpdate = new Date();
 
       return Promise.resolve();
+    }
+
+    // Cached annotations of another project are of no use and would make the
+    // back-end's modification check (if_modified_since) compare against the
+    // wrong data.
+    if (projectId !== this.cachedProjectId) {
+      this.clear();
     }
 
     return CATMAID.fetch({
@@ -92,6 +110,7 @@
           });
 
           this.lastUpdate = new Date();
+          this.cachedProjectId = projectId;
         }
       });
   };

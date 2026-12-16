@@ -264,6 +264,11 @@ Miscellaneous:
 - Tracing data caches: msgpack caches work again with JSON, PNG and GIF
   requests. Before, converting their data failed with msgpack 1.0 and newer.
 
+- Annotations: after switching to another project, annotation
+  auto-completion and annotation name look-ups use the annotations of the new
+  project. Before, the annotations of the previous project were kept until the
+  page was reloaded (#2312).
+
 ## 2026.05.06
 
 Contributors: Chris Barnes, Dan Bumbarger, Albert Cardona, Andrew Champion, Rob Court, Stephan Gerhard, Pat Gunn, Tom Kazimiers, Mohinta2892

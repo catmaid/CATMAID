@@ -124,22 +124,26 @@
 
   /**
    * Adds new annotations from the given list to the cache. The list should
-   * contain objects, each with an 'id' and a 'name' field.
+   * contain objects, each with an 'id' and a 'name' field. If the ID or the
+   * name is already cached with a different counterpart, the cached entry is
+   * outdated and is replaced.
    */
   AnnotationCache.prototype.push = function(annotationList) {
     annotationList.forEach(function(a) {
-      var known_id = this.annotation_ids.hasOwnProperty(a.name) === -1;
-      var known_name = this.annotation_names.hasOwnProperty(a.id) === -1;
-      if (!known_id && !known_name) {
-        // Add annotation if it isn't already contained in the list.
-        this.annotation_ids[a.name] = a.id;
-        this.annotation_names[a.id] = a.name;
-      } else if (known_id && known_name) {
+      var known_id = this.annotation_ids.hasOwnProperty(a.name);
+      var known_name = this.annotation_names.hasOwnProperty(a.id);
+      if (known_id && known_name && this.annotation_ids[a.name] == a.id) {
         // Nothing to do, if the annotation is already known.
-      } else {
-        // If only the ID or the name is known, something is odd.
-        throw "Annotation already known with different id/name";
+        return;
       }
+      if (known_id) {
+        delete this.annotation_names[this.annotation_ids[a.name]];
+      }
+      if (known_name) {
+        delete this.annotation_ids[this.annotation_names[a.id]];
+      }
+      this.annotation_ids[a.name] = a.id;
+      this.annotation_names[a.id] = a.name;
     }, this);
   };
 

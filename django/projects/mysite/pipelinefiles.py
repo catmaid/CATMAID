@@ -105,7 +105,6 @@ libraries_js = OrderedDict([
     ('cytoscapejs', ['cytoscape.js', 'weaver.js', 'cytoscape-spread.js',
                     'webcola.min.js', 'webcola-global.js', 'cytoscape-cola.js',
                     'cytoscape-dagre.js', 'cytoscape-euler.js']),
-    ('jsnetworkx', ['*.js']),
     ('filesaver', ['*.js']),
     ('streamsaver', ['StreamSaver.js']),
     ('webm-writer.js', ['*.js']),

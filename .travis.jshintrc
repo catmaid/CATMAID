@@ -35,7 +35,6 @@
         "colorbrewer": false,
         "d3": false,
         "error": false,
-        "jsnx": false,
         "numeric": false,
         "saveAs": false,
         "THREE": false,

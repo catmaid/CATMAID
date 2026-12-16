@@ -899,32 +899,31 @@
 
   CircuitGraphPlot.prototype.loadBetweennessCentrality = function(callback) {
     try {
-      var graph = jsnx.DiGraph();
+      var edges = [];
       this.AdjM.forEach(function(row, i) {
         var source = this.ids[i];
         for (var j=0; j<row.length; ++j) {
           if (0 === row[j]) continue;
-          var target = this.ids[j];
-          graph.add_edge(source, target, {weight: row[j]});
+          edges.push([source, this.ids[j], row[j]]);
         }
       }, this);
 
-      if (0 === graph.number_of_edges()) {
+      if (0 === edges.length) {
         this.centralities[0] = new Uint8Array(this.ids.length);
         return;
       }
 
-      var bc = jsnx.betweenness_centrality(graph, {weight: 'weight',
-                                                   normalized: true});
-      var max = Object.keys(bc).reduce(function(max, nodeID) {
-        return Math.max(max, bc[nodeID]);
-      }, 0);
+      var bc = CircuitGraphAnalysis.betweennessCentrality(this.ids, edges);
+      var max = 0;
+      bc.forEach(function(value) {
+        max = Math.max(max, value);
+      });
 
       // Handle edge case
       if (0 === max) max = 1;
 
       this.centralities[0] = this.ids.map(function(id) {
-        return bc[id] / max;
+        return bc.get(id) / max;
       });
 
       if (typeof(callback) === 'function') callback();

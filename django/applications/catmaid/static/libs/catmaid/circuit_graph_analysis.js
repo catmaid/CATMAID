@@ -165,3 +165,124 @@ CircuitGraphAnalysis.prototype.eigen = function(D, L, maxiter) {
     return [a[1], X[a[0]]];
   });
 };
+
+/**
+ * Compute the betweenness centrality of each node of a directed graph, using
+ * edge weights as edge lengths. This is the algorithm from Brandes 2001, "A
+ * faster algorithm for betweenness centrality", with Dijkstra's algorithm for
+ * the shortest paths. The values aren't normalized. Edges with a weight of
+ * zero or less are ignored, because the algorithm needs positive lengths.
+ *
+ * nodeIds: an iterable of node IDs, which may omit nodes that edges refer to.
+ * edges: an iterable of [source ID, target ID, weight] arrays.
+ *
+ * Returns a Map of node ID to betweenness centrality.
+ */
+CircuitGraphAnalysis.betweennessCentrality = function(nodeIds, edges) {
+  var ids = Array.from(nodeIds);
+  var index = new Map();
+  var addNode = function(id) {
+    if (!index.has(id)) {
+      index.set(id, ids.length);
+      ids.push(id);
+    }
+    return index.get(id);
+  };
+  ids.forEach(function(id, i) { index.set(id, i); });
+
+  // Outgoing edges of each node, as a map of target index to weight
+  var out = [];
+  var adjacent = [];
+  for (let [source, target, weight] of edges) {
+    var s = addNode(source), t = addNode(target);
+    if (weight > 0 && s !== t) {
+      if (!adjacent[s]) adjacent[s] = new Map();
+      adjacent[s].set(t, weight);
+    }
+  }
+  var n = ids.length;
+  for (var i=0; i<n; ++i) {
+    out[i] = adjacent[i] ? Array.from(adjacent[i]) : [];
+  }
+
+  var centrality = new Float64Array(n);
+  var sigma = new Float64Array(n);
+  var distance = new Float64Array(n);
+  var delta = new Float64Array(n);
+  var settled = new Uint8Array(n);
+  var predecessors = new Array(n);
+  // A binary min-heap of [distance, node] pairs. A node can be in it more
+  // than once, entries of already settled nodes are skipped.
+  var heap = [];
+  var push = function(entry) {
+    var i = heap.length;
+    heap.push(entry);
+    while (i > 0) {
+      var parent = (i - 1) >> 1;
+      if (heap[parent][0] <= entry[0]) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = entry;
+  };
+  var pop = function() {
+    var top = heap[0], last = heap.pop();
+    if (heap.length > 0) {
+      var i = 0, size = heap.length;
+      while (true) {
+        var child = 2 * i + 1;
+        if (child >= size) break;
+        if (child + 1 < size && heap[child + 1][0] < heap[child][0]) ++child;
+        if (last[0] <= heap[child][0]) break;
+        heap[i] = heap[child];
+        i = child;
+      }
+      heap[i] = last;
+    }
+    return top;
+  };
+
+  for (var source=0; source<n; ++source) {
+    if (0 === out[source].length) continue;
+    sigma.fill(0);
+    distance.fill(Infinity);
+    delta.fill(0);
+    settled.fill(0);
+    sigma[source] = 1;
+    distance[source] = 0;
+    // Nodes in order of increasing distance from the source
+    var stack = [];
+    push([0, source]);
+    while (heap.length > 0) {
+      var entry = pop(), v = entry[1];
+      if (settled[v]) continue;
+      settled[v] = 1;
+      stack.push(v);
+      for (let [w, weight] of out[v]) {
+        var d = entry[0] + weight;
+        if (d < distance[w]) {
+          distance[w] = d;
+          sigma[w] = sigma[v];
+          predecessors[w] = [v];
+          push([d, w]);
+        } else if (d === distance[w]) {
+          sigma[w] += sigma[v];
+          predecessors[w].push(v);
+        }
+      }
+    }
+    // Accumulate dependencies, starting with the most distant node
+    while (stack.length > 1) {
+      var w = stack.pop();
+      var p = predecessors[w];
+      for (var j=0; j<p.length; ++j) {
+        delta[p[j]] += sigma[p[j]] / sigma[w] * (1 + delta[w]);
+      }
+      centrality[w] += delta[w];
+    }
+  }
+
+  var result = new Map();
+  ids.forEach(function(id, i) { result.set(id, centrality[i]); });
+  return result;
+};

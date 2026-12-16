@@ -1,4 +1,5 @@
 /* global
+  CircuitGraphAnalysis,
   cytoscape,
   fetchSkeletons,
   InstanceRegistry,
@@ -2865,23 +2866,20 @@
       // Color according to the betweenness centrality of each node,
       // with the centrality value mapped to the range from white to red.
       // Disconnected nodes are white.
-      var graph = jsnx.DiGraph();
-      this.cy.edges().forEach(function(edge) {
-        var d = edge.data();
-        graph.add_edge(d.source, d.target, {weight: d.weight});
-      });
+      var nodes = this.cy.nodes(), edges = this.cy.edges();
 
-      if (graph.number_of_nodes() > 10) $.blockUI({message: '<img src="' + STATIC_URL_JS + 'images/busy.gif" /> <span>Computing betweenness centrality for ' + graph.number_of_nodes() + ' nodes and ' + graph.number_of_edges() + ' edges.</span>'});
+      if (nodes.size() > 10) $.blockUI({message: '<img src="' + STATIC_URL_JS + 'images/busy.gif" /> <span>Computing betweenness centrality for ' + nodes.size() + ' nodes and ' + edges.size() + ' edges.</span>'});
 
       try {
-        var bc = jsnx.betweenness_centrality(graph, {weight: 'weight'});
-        var max = Object.keys(bc).reduce(function(max, nodeID) {
-          return Math.max(max, bc[nodeID]);
-        }, 0);
-
-        // Set centrality of disconnected nodes to zero
-        this.cy.nodes().forEach(function(node) {
-          if (!bc.hasOwnProperty(node.id())) bc[node.id()] = 0;
+        var bc = CircuitGraphAnalysis.betweennessCentrality(
+            nodes.map(function(node) { return node.id(); }),
+            edges.map(function(edge) {
+              var d = edge.data();
+              return [d.source, d.target, d.weight];
+            }));
+        var max = 0;
+        bc.forEach(function(value) {
+          max = Math.max(max, value);
         });
 
         // Handle edge case
@@ -2889,7 +2887,7 @@
 
         var color = new THREE.Color();
         this.cy.nodes().forEach(function(node) {
-          var c = bc[node.id()] / max;
+          var c = bc.get(node.id()) / max;
           // Map centrality to a color between white (0) and red (1)
           node.data('color', '#' + color.setHSL(0, c, 1 - (c / 2)).getHexString());
         });

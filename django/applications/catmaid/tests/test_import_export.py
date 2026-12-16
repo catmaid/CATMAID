@@ -3,19 +3,23 @@
 from ast import literal_eval
 import json
 from typing import List
+from unittest.mock import patch
 import yaml
 
 from guardian.shortcuts import assign_perm
 
+from django.db import transaction
 from django.http import HttpResponse
 from django.test.client import Client
 from django.test import TestCase
 
-from catmaid.control import importer
+from catmaid.control import importer, tracing
 from catmaid.control.common import urljoin
-from catmaid.models import (Class, ClassInstance, Project, ProjectStack,
-        Relation, Stack, StackClassInstance, StackGroup, StackStackGroup, User)
-from catmaid.tests.common import AssertStatusMixin
+from catmaid.control.exporter import ConnectorMode, Exporter
+from catmaid.models import (Class, ClassInstance, DataView, DataViewType,
+        DeepLink, Project, ProjectStack, Relation, Stack, StackClassInstance,
+        StackGroup, StackStackGroup, User)
+from catmaid.tests.common import AssertStatusMixin, init_consistent_data
 
 
 class ImportExportTests(TestCase, AssertStatusMixin):
@@ -374,3 +378,79 @@ class ImportExportTests(TestCase, AssertStatusMixin):
         result_json = json.loads(response.content.decode('utf-8'),
                 object_hook=parse_list)
         test_result(result_json)
+
+
+class DataExportImportTests(TestCase):
+    """Test the tracing data exporter and importer, which are used by the
+    catmaid_export_data and catmaid_import_data management commands.
+    """
+    fixtures = ['catmaid_testdata']
+
+    def setUp(self):
+        init_consistent_data()
+        self.test_project = Project.objects.get(pk=3)
+        tracing.setup_tracing(self.test_project.id,
+                User.objects.get(username='admin'))
+
+    def export(self, export_public_deep_links):
+        options = {
+            'run_noninteractive': True,
+            'export_treenodes': False,
+            'connector_mode': ConnectorMode.NoConnectors,
+            'export_annotations': False,
+            'export_tags': False,
+            'export_users': False,
+            'export_public_deep_links': export_public_deep_links,
+            'verbosity': 0,
+        }
+        return Exporter(self.test_project, options).export()
+
+    def test_deep_link_only_user_is_exported_and_imported(self):
+        """Users that are only referenced by deep links have to be exported,
+        so that their deep links can be imported (#2344).
+        """
+        username = 'deep-link-only'
+        deep_link_user = User.objects.create(username=username)
+        data_view_type, _ = DataViewType.objects.get_or_create(
+                title='Project list', code_type='project_list_data_view')
+        data_view = DataView.objects.create(title='Test view',
+                data_view_type=data_view_type)
+        DeepLink.objects.create(project=self.test_project, user=deep_link_user,
+                is_public=True, data_view=data_view, location_x=1.0,
+                location_y=2.0, location_z=3.0)
+
+        def exported_usernames(data):
+            return set(o['fields']['username'] for o in json.loads(data)
+                    if o['model'] == 'auth.user')
+
+        # Without deep links, the user isn't referenced by exported data.
+        self.assertNotIn(username, exported_usernames(self.export(False)))
+
+        data = self.export(True)
+        self.assertIn(username, exported_usernames(data))
+
+        # The import target doesn't know the deep link user anymore.
+        deep_link_user.username = 'deep-link-only-renamed'
+        deep_link_user.save()
+
+        target = Project.objects.create(title='Import target')
+        import_options = {
+            'create_unknown_users': False,
+            'auto_name_unknown_users': False,
+            'preserve_ids': False,
+            'map_users': True,
+            'map_user_ids': False,
+            'username_mapping': {},
+        }
+        data_importer = importer.GenericImporter(data, target, None,
+                import_options)
+        # Skip already existing users without asking.
+        with patch('catmaid.control.importer.ask_yes_no', return_value=True):
+            with transaction.atomic():
+                data_importer.import_data()
+
+        imported_deep_links = DeepLink.objects.filter(project=target)
+        self.assertEqual(imported_deep_links.count(), 1)
+        imported_user = imported_deep_links[0].user
+        self.assertEqual(imported_user.username, username)
+        self.assertNotEqual(imported_user.id, deep_link_user.id)

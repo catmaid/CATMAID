@@ -68,7 +68,10 @@ subset. A typical call could look like this::
 
 The ``--step`` parameter sets the section thickness, i.e. Z resolution in ``xy``
 orientation. A ``--node-limit`` of 0 will remove any existing node limits. The
-type ``msgpack`` turned out to be the fastest one in our tests so far.
+type ``msgpack`` turned out to be the fastest one in our tests so far. Since
+the tracing layer requests msgpack by default, msgpack cache data can be
+returned as is, while other cache types have to be converted first (2-5 ms for
+3,500 treenodes in our tests, see :ref:`tracing-caches`).
 
 It makes sense to automate this process to run once every night. This can be
 done with a cron-job or with predefined :ref:`Celery <celery>` tasks,

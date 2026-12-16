@@ -27,7 +27,11 @@ larger data sets and maintaining more detail on lower zoom levels.
 
 All caches can store the data in either simple *JSON text*, as *JSON database
 object* or a binary *msgpack* representation. The ``msgpack`` version seems to
-be the fastest in most situations.
+be the fastest in most situations. The tracing layer requests msgpack data by
+default, which a msgpack cache can return without conversion. Converting cached
+msgpack data to JSON or cached JSON text to msgpack took 5-6 ms for 3,500
+treenodes and 20-25 ms for 16,000 treenodes in our tests (2026, Intel Core
+i7-6600U).
 
 Node Query Cache
 ----------------

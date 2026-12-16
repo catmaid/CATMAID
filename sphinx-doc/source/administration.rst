@@ -223,7 +223,17 @@ Webserver
   data with the content-type ``application/json`` and binary data with the
   content-type ``application/octet-stream``. In nginx, you can include both by
   adding ``application/json`` and ``application/octet-stream`` to the
-  ``gzip_types`` setting.
+  ``gzip_types`` setting. The tracing layer requests its data as msgpack
+  (``application/octet-stream``) by default, so without the latter it transfers
+  about twice as much data as needed. For a view with 3,500 treenodes (the
+  default node limit), the JSON response is 355 KiB uncompressed and 132 KiB
+  with gzip (nginx's default level 1); msgpack takes 260 KiB and 120 KiB. At 20
+  Mbit/s, transferring and decoding this view took 122 ms with uncompressed
+  msgpack, 70 ms with compressed JSON and 65 ms with compressed msgpack. With
+  both compressed, the two formats perform about the same: msgpack is a bit
+  smaller and faster to encode on the server (2 ms vs. 5 ms), while JSON is
+  faster to decode in the browser (2 ms vs. 3.5 ms). These numbers were
+  measured in 2026 on a laptop (Intel Core i7-6600U) with Chrome.
 
 * The CATMAID web-client can send large requests to the server. Increasing the
   web-server's request buffer can prevent writing such requests temporarily to

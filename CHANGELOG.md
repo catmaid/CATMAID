@@ -167,6 +167,12 @@ Miscellaneous:
 
 ### Bug fixes
 
+- Neuron Dendrogram: the SVG export shows the dendrogram again. In current
+  browsers, all nodes and links were drawn on top of each other. Each node and
+  link now keeps its own colors in the file, also for highlighted and
+  connector nodes. The file name contains the skeleton ID instead of
+  "undefined".
+
 - Graph widget, Annotation Graph, Skeleton History Graph: the "Concentric (in
   degree)" layout uses the in-degree. Before, the Graph widget used the degree
   and the other two widgets didn't lay out the graph at all. The latter was

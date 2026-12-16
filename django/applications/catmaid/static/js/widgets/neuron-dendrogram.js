@@ -1117,9 +1117,11 @@
   };
 
   /**
-   * Exports the currently displayed dendrogram as SVG. This is done by converting
-   * the existing SVG DOM element to XML and adding the needed style sheets as
-   * CDATA into a style element.
+   * Exports the currently displayed dendrogram as SVG. This is done by copying
+   * the existing SVG DOM element and storing the styles that CSS rules give
+   * each shape and text element in its style attribute. Only paint and font
+   * properties are copied: the computed style also contains geometry like
+   * transforms and path data, which would override the element's attributes.
    */
   NeuronDendrogram.prototype.exportSVG = function()
   {
@@ -1127,37 +1129,25 @@
       return;
     }
 
-    // Create XML representation of SVG
     var svg = this.svg.node();
-    var xml = $.parseXML(new XMLSerializer().serializeToString(svg));
-
-    // Find needed CSS rules, others are ignored
-    var rules = ['.node', '.node.tagged', '.node circle', '.node.tagged circle',
-        '.node.highlight circle', '.link', '.link.tagged'];
-
-    var css = rules.reduce(function(o, r) {
-      // Find element in SVG that matches the rule
-      var elems = $(svg).find(r);
-      // Ignore rules that we didn't find
-      if (elems.length > 0) {
-        // Get all computed CSS styles for it
-        var cs = window.getComputedStyle(elems[0], null);
-        var style = "";
-        for (var i=0;i<cs.length; i++) {
-          var s = cs[i];
-          style = style + s + ": " + cs.getPropertyValue(s) + ";";
-        }
-        // Append it to the style sheet string
-        o = o + r + " {" + style + "}";
+    var copy = svg.cloneNode(true);
+    var properties = ['fill', 'fill-opacity', 'stroke', 'stroke-width',
+        'stroke-opacity', 'opacity', 'font-family', 'font-size', 'font-weight',
+        'font-style'];
+    var selector = 'circle, path, text';
+    var elements = svg.querySelectorAll(selector);
+    var copiedElements = copy.querySelectorAll(selector);
+    for (var i=0; i<elements.length; ++i) {
+      var cs = window.getComputedStyle(elements[i], null);
+      var style = copiedElements[i].style;
+      for (var j=0; j<properties.length; ++j) {
+        style.setProperty(properties[j], cs.getPropertyValue(properties[j]));
       }
-      return o;
-    }, "");
-    CATMAID.svgutil.addStyles(xml, css);
+    }
 
-    // Serialize SVG including CSS and export it as blob
-    var data = new XMLSerializer().serializeToString(xml);
+    var data = new XMLSerializer().serializeToString(copy);
     var blob = new Blob([data], {type: 'text/svg'});
-    saveAs(blob, "dendrogram-" + this.skeletonID + "-" + this.widgetID + ".svg");
+    saveAs(blob, "dendrogram-" + this.currentSkeletonId + "-" + this.widgetID + ".svg");
   };
 
   /**

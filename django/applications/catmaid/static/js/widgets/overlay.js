@@ -2135,6 +2135,17 @@ var SkeletonAnnotations = {};
   };
 
   /**
+   * Remove the label of a single node, if it has one.
+   */
+  CATMAID.TracingOverlay.prototype.removeLabel = function(nodeId) {
+    var label = this.labels.get(nodeId);
+    if (label) {
+      label.remove();
+      this.labels.delete(nodeId);
+    }
+  };
+
+  /**
    * Return if labels are displayed.
    */
   CATMAID.TracingOverlay.prototype.getLabelStatus = function() {
@@ -5805,6 +5816,7 @@ var SkeletonAnnotations = {};
 
           // Delete this connector from overlay (to not require a database update).
           self.nodes.delete(connectorId);
+          self.removeLabel(connectorId);
           connectornode.disable();
           self.pixiLayer._renderIfReady();
 
@@ -5851,6 +5863,7 @@ var SkeletonAnnotations = {};
       var children = node.children;
       var parent = node.parent;
       self.nodes.delete(node.id);
+      self.removeLabel(node.id);
       if (children) {
         let changedChildren = json.children ? json.children : [];
         let childEditTimeMap = new Map(changedChildren);

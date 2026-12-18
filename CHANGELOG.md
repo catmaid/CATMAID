@@ -171,8 +171,8 @@ Painting tool:
   deleted. A double click on a painting layer moves the view to its painted
   location closest to the current one. Painting layers remember where they
   were last painted (saved with the painted blocks), "Last location" moves the
-  view there, with the zoom level of that time. "Export" downloads the N5 data
-  of a painting layer (all scale levels) as zip file.
+  view there, with the zoom level of that time. "Export N5" downloads the N5
+  data of a painting layer (all scale levels) as zip file.
 
 - The Tracing Tool can paint as well: a brush button after the distance
   measurement button turns painting on and off and opens a menu for the

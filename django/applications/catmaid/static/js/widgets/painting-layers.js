@@ -156,7 +156,7 @@
                     `layer was last painted (${location.x}, ${location.y}, ${location.z})">Last location</a>`);
               }
               actions.push('<a href="#" data-action="export" title="Download the N5 data of this ' +
-                  'painting layer as zip file">Export</a>');
+                  'painting layer as zip file">Export N5</a>');
               if (row.is_owner) {
                 actions.push('<a href="#" data-action="paint" title="Paint into this layer, in the tracing tool or with the painting tool">Paint</a>');
                 actions.push('<a href="#" data-action="share" title="Share with other users, who can display it">Share</a>');

@@ -154,6 +154,7 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/nearest-label$', writable_stack.nearest_label),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/merge-labels$', writable_stack.merge_labels),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/export$', writable_stack.export_writable_stack),
 ]
 
 # Label spaces

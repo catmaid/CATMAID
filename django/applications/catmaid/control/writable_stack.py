@@ -17,11 +17,14 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import shutil
 import struct
+import time
+import zipfile
 import zlib
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -29,7 +32,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 
@@ -1313,3 +1316,96 @@ def merge_labels(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
         'n_changed_voxels': int(n_changed),
         'n_changed_blocks': len({(level, *position) for level, position in written}),
     })
+
+
+class ZipStreamBuffer:
+    """A write-only file object for zipfile.ZipFile, whose written bytes are
+    taken out in chunks. It can't seek, so ZipFile writes sizes after each
+    file's data.
+    """
+    def __init__(self) -> None:
+        self.chunks: List[bytes] = []
+
+    def write(self, data) -> int:
+        self.chunks.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data = b''.join(self.chunks)
+        self.chunks = []
+        return data
+
+
+def stream_n5_zip(root: str, folder: str, writable_stack_id: int) -> Iterator[bytes]:
+    """Stream the files of an N5 container as zip file, in the folder `folder`.
+    Writes into the writable stack wait until the zip is complete (or the
+    client aborts), so that all scale levels match. Errors after the first
+    chunk can only end the response, the client gets an incomplete zip then.
+    """
+    cursor = connection.cursor()
+    # A session lock: this runs after the view returned, outside of a
+    # transaction. Writes take the same lock for their transaction.
+    cursor.execute('SELECT pg_advisory_lock(%s, %s)',
+                   (ADVISORY_LOCK_NAMESPACE, writable_stack_id))
+    try:
+        buffer = ZipStreamBuffer()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames.sort()
+                for filename in sorted(filenames):
+                    full_path = os.path.join(dirpath, filename)
+                    if os.path.islink(full_path):
+                        continue
+                    data = read_locked(full_path)
+                    if data is None:
+                        continue
+                    try:
+                        mtime = os.stat(full_path).st_mtime
+                    except FileNotFoundError:
+                        continue
+                    info = zipfile.ZipInfo(
+                            '/'.join([folder] + os.path.relpath(full_path, root).split(os.sep)),
+                            date_time=time.localtime(mtime)[:6])
+                    info.external_attr = 0o644 << 16
+                    # Blocks are compressed already.
+                    info.compress_type = zipfile.ZIP_DEFLATED if filename.endswith('.json') \
+                            else zipfile.ZIP_STORED
+                    archive.writestr(info, data)
+                    yield buffer.take()
+        yield buffer.take()
+    finally:
+        cursor.execute('SELECT pg_advisory_unlock(%s, %s)',
+                       (ADVISORY_LOCK_NAMESPACE, writable_stack_id))
+
+
+@transaction.non_atomic_requests
+@api_view(['GET'])
+@requires_user_role([UserRole.Browse, UserRole.Annotate])
+def export_writable_stack(request:HttpRequest, project_id, writable_stack_id) -> StreamingHttpResponse:
+    """Download the N5 container of a writable stack as zip file, with all
+    scale levels, in the folder "<name>.n5". Its owner and users it is
+    shared with can export it. The zip file is streamed while it is created,
+    writes into the writable stack wait until it is complete.
+    """
+    writable_stack = get_readable_writable_stack(request.user, project_id,
+                                                 writable_stack_id)
+    root = os.path.realpath(get_writable_stack_path(writable_stack.path))
+    base_path = os.path.realpath(get_writable_stack_path(''))
+    if not writable_stack.path or not root.startswith(base_path + os.sep) \
+            or not os.path.isdir(root):
+        return HttpResponse(status=404)
+
+    # The same name for the zip file and the folder in it, safe for all
+    # systems and tools.
+    name = re.sub(r'[^A-Za-z0-9._-]+', '_', writable_stack.name).strip('._') or \
+            f'painting-layer-{writable_stack.id}'
+    response = StreamingHttpResponse(stream_n5_zip(root, f'{name}.n5', writable_stack.id),
+                                     content_type='application/zip')
+    response['Content-Disposition'] = f'attachment; filename="{name}.n5.zip"'
+    response['Cache-Control'] = 'private, no-cache'
+    # Let nginx pass the data on right away instead of buffering it.
+    response['X-Accel-Buffering'] = 'no'
+    return response

@@ -152,6 +152,8 @@
                 actions.push(`<a href="#" data-action="last-location" title="Go to where this ` +
                     `layer was last painted (${location.x}, ${location.y}, ${location.z})">Last location</a>`);
               }
+              actions.push('<a href="#" data-action="export" title="Download the N5 data of this ' +
+                  'painting layer as zip file">Export</a>');
               if (row.is_owner) {
                 actions.push('<a href="#" data-action="paint" title="Paint into this layer, in the tracing tool or with the painting tool">Paint</a>');
                 actions.push('<a href="#" data-action="share" title="Share with other users, who can display it">Share</a>');
@@ -289,6 +291,10 @@
           this.paint(writableStack.id)
             .catch(CATMAID.handleError);
           break;
+        case 'export':
+          this.export(writableStack)
+            .catch(CATMAID.handleError);
+          break;
         case 'share':
           this.share(writableStack);
           break;
@@ -338,6 +344,28 @@
           .then(() => CATMAID.status(`Painting layer "${current.name}": last painted at ` +
               `${location.x}, ${location.y}, ${location.z}`));
       });
+  };
+
+  /**
+   * Download the N5 data of a writable stack as zip file. The server streams
+   * it, the browser saves it to disk. Unsaved changes of the layer that is
+   * painted into are saved first.
+   */
+  PaintingLayersWidget.prototype.export = function(writableStack) {
+    let tool = project.getTool();
+    let controller = tool && tool.getPaintingController ? tool.getPaintingController() : null;
+    let editor = controller ? controller.getEditor() : null;
+    let saved = editor && editor.writableStack.id === writableStack.id &&
+        editor.hasUnsavedChanges() ? editor.sync() : Promise.resolve();
+    return saved.then(() => {
+      let link = document.createElement('a');
+      link.href = CATMAID.WritableStack.exportURL(project.id, writableStack.id);
+      link.download = '';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      CATMAID.msg('Export', `Downloading painting layer "${writableStack.name}"`);
+    });
   };
 
   /**

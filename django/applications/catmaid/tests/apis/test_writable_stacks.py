@@ -1,22 +1,26 @@
 # -*- coding: utf-8 -*-
 
 import gzip
+import io
 import json
 import os
 import struct
 import tempfile
+import zipfile
 from pathlib import Path
 
 import numpy as np
+import psycopg
 import pyn5
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
-from catmaid.control.writable_stack import (decode_n5_block,
-        get_writable_stack_path, label_mode)
+from catmaid.control.writable_stack import (ADVISORY_LOCK_NAMESPACE,
+        decode_n5_block, get_writable_stack_path, label_mode, stream_n5_zip)
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (Project, ProjectStack, Stack, User,
         WritableStack, WritableStackShare)
@@ -447,6 +451,103 @@ class WritableStacksApiTests(CatmaidApiTestCase):
                               location={'x': 2, 'y': 2, 'z': 2, 's': -1})
         self.assertStatus(response)
         self.assertEqual({'x': 2, 'y': 2, 'z': 2, 's': -1}, last_location())
+
+    def test_export(self):
+        owner = User.objects.get(username='test2')
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_browse', other, project)
+
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        # A 2x2 square, which is one voxel on scale level one
+        block = np.zeros((4, 4, 1), dtype=np.uint32)
+        block[0:2, 0:2, 0] = 4
+        response = self.write(ws['id'], 0, [((1, 1, 2), None, block, (block != 0).astype(np.uint8))])
+        self.assertStatus(response)
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/export'
+
+        response = self.client.get(url)
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(response.streaming)
+        self.assertEqual('application/zip', response['Content-Type'])
+        self.assertEqual('attachment; filename="Test_painting.n5.zip"',
+                         response['Content-Disposition'])
+        archive = zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content)))
+        self.assertIsNone(archive.testzip())
+
+        # All files of the container with the same content
+        root = get_writable_stack_path(ws['path'])
+        on_disk = {}
+        for dirpath, _, filenames in os.walk(root):
+            for filename in filenames:
+                path = os.path.join(dirpath, filename)
+                with open(path, 'rb') as f:
+                    on_disk['Test_painting.n5/' + os.path.relpath(path, root)] = f.read()
+        self.assertEqual(sorted(on_disk.keys()), sorted(archive.namelist()))
+        for name, data in on_disk.items():
+            self.assertEqual(data, archive.read(name), name)
+        # The painted blocks of all scale levels
+        for name in ['volumes/main/s0/1/1/2', 'volumes/main/s1/0/0/2',
+                     'volumes/main/s2/attributes.json', 'attributes.json']:
+            self.assertIn(f'Test_painting.n5/{name}', archive.namelist())
+        self.assertEqual(zipfile.ZIP_STORED,
+                         archive.getinfo('Test_painting.n5/volumes/main/s0/1/1/2').compress_type)
+
+        # Others need a share
+        self.fake_authentication(username='test1')
+        self.assertEqual(403, self.client.get(url).status_code)
+        WritableStackShare.objects.create(writable_stack_id=ws['id'], user=other)
+        cache.clear()
+        response = self.client.get(url)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(sorted(on_disk.keys()), sorted(zipfile.ZipFile(
+                io.BytesIO(b''.join(response.streaming_content))).namelist()))
+
+    def test_export_locks_writes(self):
+        self.fake_authentication()
+        # Without written blocks: the transaction lock of a write would be held
+        # until the end of the test's transaction.
+        ws = self.create_writable_stack()
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/export'
+
+        # Writes take the lock in another connection
+        settings = connection.settings_dict
+        other = psycopg.connect(dbname=settings['NAME'], user=settings['USER'],
+                password=settings['PASSWORD'], host=settings['HOST'] or None,
+                port=settings['PORT'] or None, autocommit=True)
+
+        def can_write():
+            with other.cursor() as cursor:
+                cursor.execute('SELECT pg_try_advisory_lock(%s, %s)',
+                               (ADVISORY_LOCK_NAMESPACE, ws['id']))
+                locked = cursor.fetchone()[0]
+                if locked:
+                    cursor.execute('SELECT pg_advisory_unlock(%s, %s)',
+                                   (ADVISORY_LOCK_NAMESPACE, ws['id']))
+                return locked
+
+        try:
+            self.assertTrue(can_write())
+            # Not before streaming starts
+            response = self.client.get(url)
+            self.assertTrue(can_write())
+            content = iter(response.streaming_content)
+            next(content)
+            self.assertFalse(can_write())
+            list(content)
+            self.assertTrue(can_write())
+
+            # Aborted downloads release the lock too: the WSGI server closes
+            # the response, which closes the generator. (Closing a test client
+            # response would close the test's database connection.)
+            content = stream_n5_zip(get_writable_stack_path(ws['path']), 'test', ws['id'])
+            next(content)
+            self.assertFalse(can_write())
+            content.close()
+            self.assertTrue(can_write())
+        finally:
+            other.close()
 
     def test_nearest_label(self):
         self.fake_authentication()

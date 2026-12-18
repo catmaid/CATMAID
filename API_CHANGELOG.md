@@ -36,6 +36,12 @@ included in this changelog.
   Merge one label (`source`) into another one (`target`) in the whole writable
   stack, on all scale levels. Only owners can merge labels.
 
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/export`:
+  Download the N5 container of a writable stack with all scale levels as zip
+  file (folder `<name>.n5`), streamed while it is created. Owners and users it
+  is shared with can export it. Writes into the writable stack wait until the
+  export is complete.
+
 - `GET /{project_id}/stacks/{stack_id}/label-space`,
   `POST /{project_id}/stacks/{stack_id}/label-space`:
   Get the label space of a stack with all its labels (class instances of class

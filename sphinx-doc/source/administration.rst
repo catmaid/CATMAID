@@ -394,6 +394,13 @@ Painting tool
   layer is cached for ``WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT`` seconds (60
   by default) to make block requests cheaper.
 
+* Exports of painting layers (zip files of their N5 data) are streamed by the
+  regular uWSGI workers while they are created, with the response header
+  ``X-Accel-Buffering: no``, so that Nginx passes them on right away. A big
+  painting layer can take a while, so a uWSGI ``harakiri`` timeout or Nginx's
+  ``uwsgi_read_timeout``/``proxy_read_timeout`` can end the download early.
+  Saves into a painting layer wait while it is exported.
+
 * Serving the blocks directly with Nginx instead of CATMAID would be much
   cheaper still. For a small block, CATMAID took about 7 ms of server CPU time
   per block and answered within 15-17 ms, while Nginx took about 0.1 ms and

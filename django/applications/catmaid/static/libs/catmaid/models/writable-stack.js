@@ -91,6 +91,14 @@
   };
 
   /**
+   * The URL of the zip file with the N5 container of a writable stack (see
+   * the export API), e.g. for a download link.
+   */
+  WritableStack.exportURL = function(projectId, writableStackId) {
+    return CATMAID.makeURL(`${projectId}/writable-stacks/${writableStackId}/export`);
+  };
+
+  /**
    * Merge a label into another one in the whole writable stack: all voxels
    * with the source label get the target label. Resolves with the number of
    * changed voxels ("n_changed_voxels") and blocks ("n_changed_blocks").

@@ -111,6 +111,37 @@ Volume Manager and as can be seen, disconnected meshes are supported as well.
     :height: 350px
     :title: Volume generation in CATMAID based on alpha shapes working on a set of filtered treenodes, supports disconnected meshes
 
+Painting layers
+^^^^^^^^^^^^^^^
+
+Volumes and painting layers (see the Painting layers widget) can be converted
+into each other. "Export N5" in the Volume Manager's Main tab rasterizes all
+selected volumes into a new painting layer of a stack (or one painting layer
+per volume): voxels whose center is inside a volume get its label, on scale
+level zero, and the coarser scale levels are computed like for painting. Each
+volume gets its own label, named after it. For label volumes this is a new
+label of the label space of the stack, raw volumes get the labels 1, 2, and so
+on. Where volumes overlap, volumes later in the table win. Volumes should be
+watertight, otherwise the result can be wrong. The bounding box of the volumes
+can have at most ``WRITABLE_STACK_MAX_EXPORT_VOXELS`` voxels on scale level zero
+(default 2^30).
+
+The other way around, the volume type "Painting layer / N5" creates a volume
+from the voxels of a painting layer. Its settings select the painting layer
+(the most recently changed one by default), the label (or all painted voxels)
+and the scale level. Coarser scale levels give smaller meshes and are faster,
+the automatic choice is the finest scale level with a mesh of at most 250,000
+triangles. Only saved changes are used. Before the mesh is created, gaps can
+be closed (morphological closing), holes filled (cavities enclosed in 3D or
+holes enclosed in a section, e.g. of painted outlines) and only the largest
+object (of voxels that are connected, also diagonally) or objects with a
+minimum number of voxels kept. The method "Surface" creates a closed surface
+mesh with marching cubes on the voxel centers, which is always watertight and
+can be smoothed (Taubin's filter, which keeps the volume). "Convex hull"
+creates the convex hull of the voxels. At most
+``WRITABLE_STACK_MAX_MESH_VOXELS`` voxels of a scale level can be used (default
+2^27).
+
 API
 ^^^
 

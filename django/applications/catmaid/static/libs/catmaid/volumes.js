@@ -228,6 +228,93 @@
   };
 
   /**
+   * A volume made from the voxels of a label of a painting layer (writable
+   * stack). The back-end creates the mesh (see CATMAID.WritableStack.mesh()),
+   * which is stored as triangle mesh.
+   */
+  CATMAID.PaintingLayerVolume = function(options) {
+    options = options || {};
+    CATMAID.Volume.call(this, options);
+    this.set("id", CATMAID.tools.getDefined(options.id, null));
+    this.set("title", options.title || "Painting layer volume");
+    this.set("comment", options.comment || undefined);
+    this.set("writableStackId", options.writableStackId || null);
+    // An empty label uses all labeled voxels
+    this.set("label", CATMAID.tools.getDefined(options.label, ''));
+    this.set("scaleLevel", CATMAID.tools.getDefined(options.scaleLevel, 'auto'));
+    this.set("method", options.method || 'surface');
+    this.set("closing", options.closing || 0);
+    this.set("fillHoles", options.fillHoles || 'none');
+    this.set("largestOnly", CATMAID.tools.getDefined(options.largestOnly, false));
+    this.set("minSize", options.minSize || 0);
+    this.set("smoothing", CATMAID.tools.getDefined(options.smoothing, 4));
+    this.set("preview", CATMAID.tools.getDefined(options.preview, true));
+    this.set("previewColor", CATMAID.tools.getDefined(options.previewColor, '#FFFFFF'));
+    this.set("previewOpacity", CATMAID.tools.getDefined(options.previewOpacity, 0.7));
+    // Information on the last created mesh, see CATMAID.WritableStack.mesh()
+    this.meshInfo = null;
+    this.meshNeedsSync = true;
+    this._previewMeshManager = null;
+  };
+
+  CATMAID.PaintingLayerVolume.prototype = Object.create(CATMAID.Volume.prototype);
+  CATMAID.PaintingLayerVolume.prototype.constructor = CATMAID.PaintingLayerVolume;
+
+  CATMAID.PaintingLayerVolume.prototype.set = CATMAID.BoxVolume.prototype.set;
+  CATMAID.PaintingLayerVolume.prototype.clearPreviewData =
+      CATMAID.BoxVolume.prototype.clearPreviewData;
+
+  CATMAID.PaintingLayerVolume.prototype.updateTriangleMesh = function(onSuccess, onError) {
+    return CATMAID.BoxVolume.prototype.updateTriangleMesh.call(this, onSuccess,
+        error => {
+          CATMAID.handleError(error);
+          CATMAID.tools.callIfFn(onError, error);
+        });
+  };
+
+  CATMAID.PaintingLayerVolume.prototype.createMesh = function() {
+    if (!this.writableStackId) {
+      return Promise.reject(new CATMAID.Warning("Please select a painting layer"));
+    }
+    return CATMAID.WritableStack.mesh(project.id, this.writableStackId, {
+        label: this.label,
+        scaleLevel: this.scaleLevel,
+        method: this.method,
+        closing: this.closing,
+        fillHoles: this.fillHoles,
+        largestOnly: this.largestOnly,
+        minSize: this.minSize,
+        smoothing: this.smoothing,
+      })
+      .then(result => {
+        this.meshInfo = result;
+        if (result.mesh[1].length > 0) {
+          CATMAID.msg("Mesh created", `${result.mesh[1].length} triangles ` +
+              `from ${result.n_voxels} voxels of scale level ${result.scale_level}, ` +
+              `${result.n_kept_objects} of ${result.n_objects} object(s)`);
+        } else if (result.n_objects > 0) {
+          CATMAID.warn("All objects were filtered out");
+        } else {
+          CATMAID.warn("No painted voxels found");
+        }
+        return result.mesh;
+      });
+  };
+
+  /**
+   * Get a JSON representation of this object.
+   */
+  CATMAID.PaintingLayerVolume.prototype.serialize = function() {
+    // Serialization expects the mesh to be generated already.
+    return {
+      type: "trimesh",
+      title: this.title,
+      comment: this.comment,
+      mesh: JSON.stringify(this.mesh)
+    };
+  };
+
+  /**
    * A convex hull volume is a mesh generated around a set of points. These
    * points are not explicitly defined, but generated from a rule set. Such a
    * rule can for instance by a collection of synapse locations based on a tag.

@@ -109,6 +109,67 @@
   };
 
   /**
+   * Rasterize volumes into new writable stacks of a reference stack, each
+   * volume with its own label: a new label of the label space of the stack
+   * for label volumes (`type` 'label', default), labels 1, 2, ... for raw
+   * volumes. With `separate`, each volume gets its own writable stack.
+   * Resolves with the new "writable_stacks" and, for each volume, its
+   * "label", "writable_stack_id" and number of voxels ("n_voxels").
+   */
+  WritableStack.fromVolumes = function(projectId, stackId, volumeIds, name,
+      {type = 'label', separate = false} = {}) {
+    return CATMAID.fetch(`${projectId}/writable-stacks/from-volumes`, 'POST', {
+        volume_ids: volumeIds,
+        stack_id: stackId,
+        name: name,
+        type: type,
+        separate: separate,
+      })
+      .then(result => {
+        for (let writableStack of result.writable_stacks) {
+          WritableStack.trigger(WritableStack.EVENT_WRITABLE_STACK_ADDED, writableStack);
+        }
+        return result;
+      });
+  };
+
+  /**
+   * Create a triangle mesh (in project coordinates) from the voxels of a
+   * label of a writable stack. Options: `label` (any label if empty),
+   * `scaleLevel` (automatic if undefined), `method` ('surface' or
+   * 'convexhull'), `closing` (iterations), `fillHoles` ('none', '3d' or
+   * 'section'), `largestOnly`, `minSize` (voxels) and `smoothing`
+   * (iterations). Resolves with the "mesh" ([vertices, faces]), the used
+   * "scale_level", "n_voxels", "n_objects", "n_kept_objects" and
+   * "watertight".
+   */
+  WritableStack.mesh = function(projectId, writableStackId, {label, scaleLevel,
+      method, closing, fillHoles, largestOnly, minSize, smoothing} = {}) {
+    let params = {};
+    if (label !== undefined && label !== null && label !== '') params.label = String(label);
+    if (scaleLevel !== undefined && scaleLevel !== null && scaleLevel !== 'auto') {
+      params.scale_level = scaleLevel;
+    }
+    if (method) params.method = method;
+    if (closing) params.closing = closing;
+    if (fillHoles) params.fill_holes = fillHoles;
+    if (largestOnly) params.largest_only = true;
+    if (minSize) params.min_size = minSize;
+    if (smoothing) params.smoothing = smoothing;
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/mesh`,
+        'GET', params);
+  };
+
+  /**
+   * The downsampling factors of all scale levels of a writable stack, from
+   * the attributes of its N5 container.
+   */
+  WritableStack.getScaleLevels = function(projectId, writableStack) {
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStack.id}/n5/attributes.json`)
+      .then(attributes => attributes.downsamplingFactors || [[1, 1, 1]]);
+  };
+
+  /**
    * The mirror definition to display a writable stack on its reference stack.
    * All layers that show the same writable stack share its block cache.
    */

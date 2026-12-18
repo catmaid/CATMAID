@@ -326,7 +326,8 @@
           {
             "Box": "box",
             "Convex Hull": "convexhull",
-            "Alpha shape": "alphashape"
+            "Alpha shape": "alphashape",
+            "Painting layer / N5": "paintinglayer"
           },
           "The geometry type of this volume.", undefined, volumeType);
       $addContent.append(typeSelect);
@@ -703,6 +704,76 @@
   };
 
   /**
+   * Rasterize the selected volumes into a new painting layer (N5), after
+   * asking for its name, stack and volume type.
+   */
+  VolumeManagerWidget.prototype.exportSelectedVolumesAsN5 = function() {
+    if (!this.datatable) {
+      return;
+    }
+    let volumes = this.datatable.rows({'search': 'applied'}).data().toArray()
+        .filter(v => v.selected);
+    if (volumes.length === 0) {
+      CATMAID.warn("No volumes selected");
+      return;
+    }
+
+    CATMAID.Stack.list(project.id, true)
+      .then(stacks => {
+        if (stacks.length === 0) {
+          throw new CATMAID.Warning("There are no stacks in this project");
+        }
+        let dialog = new CATMAID.OptionsDialog("Export volumes as N5");
+        dialog.appendMessage(`Rasterize ${volumes.length} volume(s) into a ` +
+            `new painting layer: voxels whose center is inside a volume get ` +
+            `its label. Each volume gets its own label, named after it. Where ` +
+            `volumes overlap, later ones in the table win.`);
+        let name = dialog.appendField("Name", "volume-n5-name",
+            volumes.length === 1 ? volumes[0].title : "Volumes", true);
+        let focusedStack = project.focusedStackViewer ?
+            project.focusedStackViewer.primaryStack.id : stacks[0].id;
+        let stack = dialog.appendChoice("Stack", "volume-n5-stack",
+            stacks.map(s => s.title), stacks.map(s => s.id), focusedStack);
+        let type = dialog.appendChoice("Volume type", "volume-n5-type",
+            ["Label volume (labels of the label space)", "Raw volume (own labels)"],
+            ["label", "raw"], "label");
+        let separate = dialog.appendCheckbox("One painting layer per volume",
+            "volume-n5-separate", false, "If checked, each volume is " +
+            "rasterized into its own painting layer, named after the volume.");
+        dialog.onOK = () => {
+          let stackId = Number(stack.value);
+          $.blockUI({message: '<img src="' + CATMAID.staticURL +
+              'images/busy.gif" /> <span>Please wait, rasterizing volumes</span>'});
+          CATMAID.WritableStack.fromVolumes(project.id, stackId,
+              volumes.map(v => v.id), name.value, {
+                type: type.value,
+                separate: separate.checked,
+              })
+            .then(result => {
+              let layerNames = result.writable_stacks.map(w => `"${w.name}"`);
+              let nVoxels = result.volumes.reduce((n, v) => n + v.n_voxels, 0);
+              CATMAID.msg("Success", `Created painting layer(s) ${layerNames.join(', ')} ` +
+                  `with ${nVoxels} voxels on scale level 0. The Painting layers ` +
+                  `widget can show them.`);
+              let empty = result.volumes.filter(v => v.n_voxels === 0);
+              if (empty.length > 0) {
+                CATMAID.warn(`${empty.length} volume(s) contain no voxel centers ` +
+                    `of the stack`);
+              }
+              if (type.value === 'label') {
+                // Let label space listeners know about the new labels.
+                return CATMAID.LabelSpace.get(project.id, stackId);
+              }
+            })
+            .catch(CATMAID.handleError)
+            .finally(() => $.unblockUI());
+        };
+        dialog.show(450, 'auto');
+      })
+      .catch(CATMAID.handleError);
+  };
+
+  /**
    * Show all selected volumes in a new 3D Viewer.
    */
   VolumeManagerWidget.prototype.showSelectedVolumesIn3d = function(volumeIds, skeletonIds, colorMap = undefined) {
@@ -845,6 +916,11 @@
             }).map(v => v.id);
             widget.showSelectedVolumesIn3d(selectedVolumes);
           }
+        }, {
+          type: 'button',
+          label: 'Export N5',
+          title: 'Rasterize all selected volumes into a new painting layer (N5), each with its own label',
+          onclick: widget.exportSelectedVolumesAsN5.bind(widget),
         }, {
           type: 'child',
           element: minNodes,
@@ -1975,7 +2051,9 @@
   };
 
   var getVolumeType = function(volume) {
-    if (volume instanceof CATMAID.AlphaShapeVolume) {
+    if (volume instanceof CATMAID.PaintingLayerVolume) {
+      return "paintinglayer";
+    } else if (volume instanceof CATMAID.AlphaShapeVolume) {
       return "alphashape";
     } else if (volume instanceof CATMAID.ConvexHullVolume) {
       return "convexhull";
@@ -2487,7 +2565,166 @@
      * Alpha-shapes can be created around a set of points. Points are provided
      * by point sources which are then restricted further.
      */
-     "alphashape": makeVolume("Alpha shape", "AlphaShapeVolume", true)
+     "alphashape": makeVolume("Alpha shape", "AlphaShapeVolume", true),
+
+    /**
+     * Volumes from the voxels of a label of a painting layer (N5), as surface
+     * mesh or convex hull, created by the back-end.
+     */
+    "paintinglayer": {
+      name: "Painting layer / N5",
+      createSettings: function(volume) {
+        var $settings = $('<div />');
+        var $content = CATMAID.DOM.addSettingsContainer($settings,
+            "Painting layer / N5 rule settings", false);
+
+        addPreviewControls($content, volume);
+
+        let layerSetting = CATMAID.DOM.createSelectSetting("Painting layer", {},
+            "The painting layer (N5) whose voxels are used. Changes that " +
+            "haven't been saved yet aren't included.", function() {
+              selectLayer(Number(this.value));
+            });
+        let layerSelect = layerSetting.find('select')[0];
+        $content.append(layerSetting);
+
+        let labelSetting = CATMAID.DOM.createSelectSetting("Label",
+            {"Any label": ''}, "Only voxels with this label are used, " +
+            "or all painted voxels", function() {
+              volume.set("label", this.value);
+            }, volume.label);
+        let labelSelect = labelSetting.find('select')[0];
+        $content.append(labelSetting);
+
+        let scaleSetting = CATMAID.DOM.createSelectSetting("Scale level",
+            {"Automatic": 'auto'}, "The scale level whose voxels are used. " +
+            "Coarser levels give smaller meshes and are faster. Automatic " +
+            "uses the finest scale level that gives a mesh of at most " +
+            "250,000 triangles.", function() {
+              volume.set("scaleLevel", this.value === 'auto' ? 'auto' : Number(this.value));
+            }, volume.scaleLevel);
+        let scaleSelect = scaleSetting.find('select')[0];
+        $content.append(scaleSetting);
+
+        $content.append(CATMAID.DOM.createSelectSetting("Method", {
+              "Surface": 'surface',
+              "Convex hull": 'convexhull',
+            }, "A surface mesh around the voxels (marching cubes, always " +
+            "watertight) or the convex hull of the voxels.", function() {
+              volume.set("method", this.value);
+            }, volume.method));
+
+        $content.append(CATMAID.DOM.createCheckboxSetting("Only largest object",
+            volume.largestOnly, "If checked, only the largest object of " +
+            "connected voxels (also diagonally) is used.",
+            function() { volume.set("largestOnly", this.checked); }));
+
+        $content.append(CATMAID.DOM.createNumericInputSetting("Min. object size",
+            volume.minSize, 1, "Only objects with at least this many voxels " +
+            "(on the used scale level) are used.",
+            function() { volume.set("minSize", Math.max(0, parseInt(this.value, 10) || 0)); }));
+
+        $content.append(CATMAID.DOM.createSelectSetting("Fill holes", {
+              "No": 'none',
+              "Enclosed in 3D": '3d',
+              "In each section": 'section',
+            }, "Fill cavities that are enclosed by voxels in 3D or holes " +
+            "that are enclosed in a section, e.g. of painted outlines.", function() {
+              volume.set("fillHoles", this.value);
+            }, volume.fillHoles));
+
+        $content.append(CATMAID.DOM.createNumericInputSetting("Close gaps",
+            volume.closing, 1, "Iterations of a morphological closing " +
+            "(dilation, then erosion with the six direct neighbors), e.g. to " +
+            "connect sections or close small gaps. 0 turns this off.",
+            function() { volume.set("closing", Math.max(0, parseInt(this.value, 10) || 0)); }));
+
+        $content.append(CATMAID.DOM.createNumericInputSetting("Smoothing",
+            volume.smoothing, 1, "Iterations of Taubin smoothing of surface " +
+            "meshes, which keeps the volume. 0 turns this off.",
+            function() { volume.set("smoothing", Math.max(0, parseInt(this.value, 10) || 0)); }));
+
+        let layers = new Map();
+
+        let replaceOptions = function(select, options, value) {
+          while (select.options.length > 0) {
+            select.remove(0);
+          }
+          for (let [title, optionValue] of options) {
+            select.add(new Option(title, optionValue, false, optionValue === value));
+          }
+        };
+
+        // Show the labels and scale levels of a painting layer and use it.
+        // Label and scale level go back to their defaults without triggering
+        // a mesh update each.
+        let selectLayer = function(writableStackId) {
+          let writableStack = layers.get(writableStackId);
+          if (!writableStack || writableStackId === volume.writableStackId) {
+            return;
+          }
+          volume.label = '';
+          volume.scaleLevel = 'auto';
+          replaceOptions(labelSelect, [["Any label", '']], '');
+          replaceOptions(scaleSelect, [["Automatic", 'auto']], 'auto');
+          volume.set("writableStackId", writableStackId);
+
+          let labels = CATMAID.WritableStack.volumeType(writableStack) === 'raw' ?
+              Promise.resolve((writableStack.metadata.labels || []).map(l =>
+                  [`${l.name} (${l.value})`, String(l.value)])) :
+              CATMAID.LabelSpace.get(project.id, writableStack.stack_id)
+                .then(labelSpace => labelSpace.labels.map(l =>
+                    [CATMAID.LabelSpace.labelTitle(l), String(l.id)]));
+          labels
+            .then(options => {
+              if (volume.writableStackId === writableStackId) {
+                replaceOptions(labelSelect, [["Any label", '']].concat(options), volume.label);
+              }
+            })
+            .catch(CATMAID.handleError);
+          CATMAID.WritableStack.getScaleLevels(project.id, writableStack)
+            .then(factors => {
+              if (volume.writableStackId === writableStackId) {
+                replaceOptions(scaleSelect, [["Automatic", 'auto']].concat(factors.map((f, i) =>
+                    [`${i} (${f.join(' × ')})`, String(i)])), String(volume.scaleLevel));
+              }
+            })
+            .catch(CATMAID.handleError);
+        };
+
+        CATMAID.WritableStack.list(project.id)
+          .then(writableStacks => {
+            for (let ws of writableStacks) {
+              layers.set(ws.id, ws);
+            }
+            if (writableStacks.length === 0) {
+              CATMAID.warn("There are no painting layers in this project yet");
+              return;
+            }
+            // By default the most recently changed painting layer
+            let lastChanged = writableStacks.reduce((a, b) =>
+                (b.metadata.last_update_time || '') > (a.metadata.last_update_time || '') ? b : a);
+            let writableStackId = layers.has(volume.writableStackId) ?
+                volume.writableStackId : lastChanged.id;
+            replaceOptions(layerSelect, writableStacks.map(ws =>
+                [ws.is_owner ? ws.name : `${ws.name} (${ws.owner})`, String(ws.id)]),
+                String(writableStackId));
+            selectLayer(writableStackId);
+          })
+          .catch(CATMAID.handleError);
+
+        return $settings;
+      },
+      createVolume: function(options) {
+        return new CATMAID.PaintingLayerVolume(options);
+      },
+      /**
+       * Create an array of handlers: [onVolumeUpdate, onVolumeClose]
+       */
+      createHandlers: function(volume) {
+        return getPreviewHandlers(volume);
+      },
+    },
   };
 
   // A key that references this widget in CATMAID

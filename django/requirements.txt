@@ -32,6 +32,6 @@ scipy==1.14.1; platform_python_implementation != 'PyPy' and python_version >= '3
 scipy==1.13.1; platform_python_implementation != 'PyPy' and python_version < '3.10'
 scipy==1.5.4; platform_python_implementation == 'PyPy'
 trimesh==4.5.3
-ujson==5.10.0; platform_python_implementation != 'PyPy'
-ujson==4.3.0; platform_python_implementation == 'PyPy'
+ujson==5.13.0; platform_python_implementation != 'PyPy'
+ujson==5.13.0; platform_python_implementation == 'PyPy'
 Sphinx==7.3.7

@@ -85,6 +85,31 @@
     },
 
     /**
+     * Repair volumes that aren't closed (watertight): a local repair, and if
+     * that isn't enough, a rebuild from voxels. With `mode` 'replace' the
+     * volumes are updated, with 'copy' (default) repaired copies are created.
+     * The optional `voxelSize` (nm, automatic by default), `smoothing` and
+     * `simplify` are used for rebuilds. Resolves with a list of results per
+     * volume, see the fix API.
+     */
+    fix: function(projectId, volumeIds, {mode = 'copy', voxelSize, smoothing, simplify} = {}) {
+      let params = {volume_ids: volumeIds, mode: mode};
+      if (voxelSize) params.voxel_size = voxelSize;
+      if (smoothing !== undefined) params.smoothing = smoothing;
+      if (simplify !== undefined) params.simplify = simplify;
+      return CATMAID.fetch(`${projectId}/volumes/fix`, 'POST', params)
+        .then(result => {
+          for (let r of result.volumes) {
+            if (r.new_volume_id === null) continue;
+            CATMAID.Volumes.trigger(r.new_volume_id === r.volume_id ?
+                CATMAID.Volumes.EVENT_VOLUME_UPDATED : CATMAID.Volumes.EVENT_VOLUME_ADDED,
+                r.new_volume_id);
+          }
+          return result.volumes;
+        });
+    },
+
+    /**
      * Delete a volume.
      *
      * @param {integer} projectId        The project the node is part of

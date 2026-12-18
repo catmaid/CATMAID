@@ -797,6 +797,113 @@
   };
 
   /**
+   * Repair the selected volumes that aren't closed (watertight), after asking
+   * whether to replace them or to create repaired copies.
+   */
+  VolumeManagerWidget.prototype.fixSelectedVolumes = function() {
+    if (!this.datatable) {
+      return;
+    }
+    let volumes = this.datatable.rows({'search': 'applied'}).data().toArray()
+        .filter(v => v.selected);
+    if (volumes.length === 0) {
+      CATMAID.warn("No volumes selected");
+      return;
+    }
+
+    let dialog = new CATMAID.OptionsDialog("Fix holes and other mesh problems");
+    dialog.appendMessage(`Repair ${volumes.length} volume(s) that aren't ` +
+        `watertight, so that inside/outside tests work. Closed volumes don't ` +
+        `change. First, the mesh is repaired where it is broken: duplicate ` +
+        `vertices are merged, degenerate and duplicate triangles removed, the ` +
+        `orientation of triangles fixed and simple holes closed. If that isn't ` +
+        `enough, the volume is rebuilt from voxels, which approximates its ` +
+        `shape at the voxel size.`);
+    let mode = dialog.appendChoice("Result", "volume-fix-mode",
+        ["Save repaired copies (\"<name> (fixed)\")", "Replace the volumes"],
+        ["copy", "replace"], "copy");
+    let voxelSize = dialog.appendField("Voxel size (nm)", "volume-fix-voxel-size",
+        "", true, "Automatic");
+    voxelSize.setAttribute('title', "Edge length of the voxels if a volume " +
+        "is rebuilt. Automatic uses about four million voxels for the " +
+        "bounding box of a volume.");
+    let smoothing = dialog.appendNumericField("Smoothing", "volume-fix-smoothing",
+        4, 0, 100, 1);
+    smoothing.setAttribute('title', "Iterations of Taubin smoothing of " +
+        "rebuilt volumes, which keeps the volume. 0 turns this off.");
+    let simplify = dialog.appendCheckbox("Simplify", "volume-fix-simplify", true,
+        "Merge triangles in flat regions of rebuilt volumes, without changing " +
+        "the shape.");
+    dialog.onOK = () => {
+      let voxelSizeValue = voxelSize.value.trim() === '' ? undefined : Number(voxelSize.value);
+      if (voxelSizeValue !== undefined && (Number.isNaN(voxelSizeValue) || voxelSizeValue <= 0)) {
+        CATMAID.warn("The voxel size needs to be a positive number");
+        return;
+      }
+      if (mode.value === 'replace' && !confirm(`Replace the meshes of ` +
+          `${volumes.length} volume(s) that aren't watertight?`)) {
+        return;
+      }
+      $.blockUI({message: '<img src="' + CATMAID.staticURL +
+          'images/busy.gif" /> <span>Please wait, repairing volumes</span>'});
+      CATMAID.Volumes.fix(project.id, volumes.map(v => v.id), {
+          mode: mode.value,
+          voxelSize: voxelSizeValue,
+          smoothing: Math.max(0, parseInt(smoothing.value, 10) || 0),
+          simplify: simplify.checked,
+        })
+        .then(results => {
+          $.unblockUI();
+          this.redraw();
+          VolumeManagerWidget.showRepairResults(results);
+        })
+        .catch(error => {
+          $.unblockUI();
+          CATMAID.handleError(error);
+        });
+    };
+    dialog.show(500, 'auto');
+  };
+
+  /**
+   * List what the repair of volumes did.
+   */
+  VolumeManagerWidget.showRepairResults = function(results) {
+    let dialog = new CATMAID.OptionsDialog("Repaired volumes", {"OK": CATMAID.noop});
+    let table = document.createElement('table');
+    table.classList.add('volume-repair-results');
+    let header = table.createTHead().insertRow();
+    for (let title of ['Volume', 'Result', 'Before', 'After']) {
+      header.insertCell().appendChild(document.createTextNode(title));
+    }
+    let problems = check => check ? `${check.n_faces} triangles, ` +
+        `${check.n_open_edges} hole edges, ${check.n_non_manifold_edges} ` +
+        `non-manifold edges` : '';
+    let body = table.createTBody();
+    for (let r of results) {
+      let row = body.insertRow();
+      let result;
+      if (r.error) {
+        result = `Not repaired: ${r.error}`;
+      } else if (r.method === 'none') {
+        result = 'Unchanged, already watertight';
+      } else {
+        result = (r.method === 'local' ? `Repaired (${r.n_filled_holes} hole(s) closed)` :
+            `Rebuilt from voxels of ${Number(r.voxel_size).toPrecision(3)} nm`) +
+            (r.new_volume_id === r.volume_id ? '' : `, copy ${r.new_volume_id}`) +
+            (r.after && r.after.closed ? '' : ', still not watertight');
+      }
+      for (let text of [`${r.name} (${r.volume_id})`, result,
+          r.method === 'none' || r.error ? '' : problems(r.before),
+          r.method === 'none' || r.error ? '' : problems(r.after)]) {
+        row.insertCell().appendChild(document.createTextNode(text));
+      }
+    }
+    dialog.appendChild(table);
+    dialog.show(800, 'auto', false);
+  };
+
+  /**
    * Show all selected volumes in a new 3D Viewer.
    */
   VolumeManagerWidget.prototype.showSelectedVolumesIn3d = function(volumeIds, skeletonIds, colorMap = undefined) {
@@ -944,6 +1051,11 @@
           label: 'Export to Painting layer / N5',
           title: 'Rasterize all selected volumes into a new painting layer (N5), each with its own label',
           onclick: widget.exportSelectedVolumesAsN5.bind(widget),
+        }, {
+          type: 'button',
+          label: 'Fix holes/etc.',
+          title: 'Repair the selected volumes that aren\'t watertight, e.g. holes or edges shared by more than two triangles',
+          onclick: widget.fixSelectedVolumes.bind(widget),
         }, {
           type: 'child',
           element: minNodes,

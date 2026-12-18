@@ -111,6 +111,28 @@ Volume Manager and as can be seen, disconnected meshes are supported as well.
     :height: 350px
     :title: Volume generation in CATMAID based on alpha shapes working on a set of filtered treenodes, supports disconnected meshes
 
+Repairing volumes
+^^^^^^^^^^^^^^^^^
+
+Inside/outside tests (e.g. for innervations or the node filters) only work
+reliably with watertight volumes, the Volume Manager's "Watertight" column
+shows which ones are. "Fix holes/etc." in its Main tab repairs the selected
+volumes that aren't. Watertight volumes don't change. First, a mesh is repaired
+where it is broken: duplicate vertices are merged, degenerate and duplicate
+triangles removed, the orientation of triangles fixed and holes with a simple
+boundary closed (with a fan of new triangles). This keeps the mesh where it is
+fine. If the mesh still isn't watertight, e.g. because edges are shared by more
+than two triangles, it is rebuilt from voxels: voxels that are inside the old
+mesh along at least two of the three axes (so that holes only matter where rays
+in more than one direction cross them) get a new closed surface, like volumes
+from painting layers. This approximates the shape at the voxel size, by default
+the bounding box of a volume has about four million voxels. Smoothing and
+simplification work like for volumes from painting layers. The dialog asks
+whether to replace the volumes (this needs permission to edit them) or to save
+repaired copies named "<name> (fixed)". A report lists for each volume what was
+done and the number of triangles, hole edges and non-manifold edges before and
+after.
+
 Painting layers
 ^^^^^^^^^^^^^^^
 

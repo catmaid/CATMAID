@@ -75,6 +75,13 @@ included in this changelog.
   `closing`, `fill_holes`, `largest_only`, `min_size`, `smoothing` and
   `simplify` (merge triangles in flat regions, default true).
 
+- `POST /{project_id}/volumes/fix`:
+  Repair volumes (`volume_ids`) that aren't closed: locally (merge vertices,
+  remove degenerate and duplicate triangles, fix orientation, close simple
+  holes) and, if that isn't enough, by a rebuild from voxels (`voxel_size`,
+  `smoothing`, `simplify`). `mode` `copy` (default) creates repaired copies,
+  `replace` updates the volumes. Returns what was done for each volume.
+
 - `POST /{project_id}/writable-stacks/{writable_stack_id}/mesh-volume`:
   Create a mesh like `GET .../mesh` with a Celery task and store it as volume
   (`name`, `comment`). The user gets a message when it is done.

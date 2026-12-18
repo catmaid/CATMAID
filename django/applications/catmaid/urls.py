@@ -19,7 +19,7 @@ from catmaid.control import (authentication, user, group, log, message, client,
         useranalytics, user_evaluation, search, graphexport, transaction,
         graph2, circles, analytics, review, wiringdiagram, object, sampler,
         similarity, nat, origin, point, landmarks, project_token, pointcloud, pointset,
-        writable_stack, label_space, painting_volumes)
+        writable_stack, label_space, painting_volumes, volume_repair)
 
 from catmaid.history import record_request_action as record_view
 from catmaid.views import CatmaidView
@@ -601,6 +601,7 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/volumes/from-origin$', volume.from_origin),
     re_path(r'^(?P<project_id>\d+)/volumes/from-entities$', volume.from_entities),
     re_path(r'^(?P<project_id>\d+)/volumes/import$', record_view("volumes.create")(volume.import_volumes)),
+    re_path(r'^(?P<project_id>\d+)/volumes/fix$', volume_repair.fix_volumes),
     re_path(r'^(?P<project_id>\d+)/volumes/entities/$', volume.get_volume_entities),
     re_path(r'^(?P<project_id>\d+)/volumes/skeleton-innervations$', volume.get_skeleton_innervations),
     re_path(r'^(?P<project_id>\d+)/volumes/(?P<volume_id>\d+)/$', volume.VolumeDetail.as_view()),

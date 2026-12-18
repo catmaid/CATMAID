@@ -195,6 +195,17 @@ Painting tool:
   can't be painted into, and a message tells when it is done. At most
   `WRITABLE_STACK_MAX_EXPORT_VOXELS` (default 2^33) voxels can be exported.
 
+- Volume Manager: "Fix holes/etc." in the Main tab repairs the selected volumes
+  that aren't watertight, so that inside/outside tests work for them, e.g.
+  imported meshes. First, the mesh is repaired where it is broken: duplicate
+  vertices are merged, degenerate and duplicate triangles removed, the
+  orientation of triangles fixed and holes with a simple boundary closed. If
+  that isn't enough (e.g. edges shared by more than two triangles), the volume
+  is rebuilt from voxels (automatic or chosen voxel size, optionally smoothed
+  and simplified), which approximates its shape. The repaired meshes replace
+  the volumes (this needs permission to edit them) or are saved as copies
+  "<name> (fixed)". A report lists what was done for each volume.
+
 - Volume Manager: the new volume type "Painting layer / N5" creates a volume
   from the voxels of a painting layer: from all labels or one, on a chosen or
   automatically selected scale level, as closed surface (marching cubes,

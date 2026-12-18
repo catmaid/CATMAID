@@ -401,11 +401,11 @@ Painting tool
   ``uwsgi_read_timeout``/``proxy_read_timeout`` can end the download early.
   Saves into a painting layer wait while it is exported.
 
-* The Volume Manager rasterizes volumes into painting layers ("Export N5") and
-  creates volumes from them. Rasterizing took about 10 s per 10^8 voxels of the
-  volumes' bounding box (on scale level zero) and creating a surface mesh from
-  1.3 * 10^7 voxels about 15 s (measured in 2026 on a laptop with an Intel Core
-  i7-6600U). Exports with more than ``WRITABLE_STACK_SYNC_EXPORT_VOXELS``
+* The Volume Manager rasterizes volumes into painting layers ("Export to
+  Painting layer / N5") and creates volumes from them. Rasterizing took about
+  10 s per 10^8 voxels of the volumes' bounding box (on scale level zero) and
+  creating a surface mesh from 1.3 * 10^7 voxels about 15 s (measured in 2026
+  on a laptop with an Intel Core i7-6600U). Exports with more than ``WRITABLE_STACK_SYNC_EXPORT_VOXELS``
   voxels (default 2^26) and volumes created with "Create in background" run as
   Celery tasks (see :ref:`celery`), without them only smaller exports and
   meshes work. Within requests, ``WRITABLE_STACK_SYNC_EXPORT_VOXELS`` and

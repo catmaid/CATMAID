@@ -112,21 +112,25 @@
    * Rasterize volumes into new writable stacks of a reference stack, each
    * volume with its own label: a new label of the label space of the stack
    * for label volumes (`type` 'label', default), labels 1, 2, ... for raw
-   * volumes. With `separate`, each volume gets its own writable stack.
+   * volumes. With `separate`, each volume gets its own writable stack. The
+   * optional `blockSize` ([x, y, z]) is the N5 block size of the new writable
+   * stacks.
    * Resolves with the new "writable_stacks", whether they are rasterized in
    * the "background" (big volumes, the user gets a message when done) and,
    * for each volume, its "label", "writable_stack_id" and number of voxels
    * ("n_voxels", null in the background).
    */
   WritableStack.fromVolumes = function(projectId, stackId, volumeIds, name,
-      {type = 'label', separate = false} = {}) {
-    return CATMAID.fetch(`${projectId}/writable-stacks/from-volumes`, 'POST', {
-        volume_ids: volumeIds,
-        stack_id: stackId,
-        name: name,
-        type: type,
-        separate: separate,
-      })
+      {type = 'label', separate = false, blockSize} = {}) {
+    let params = {
+      volume_ids: volumeIds,
+      stack_id: stackId,
+      name: name,
+      type: type,
+      separate: separate,
+    };
+    if (blockSize) params.block_size = blockSize;
+    return CATMAID.fetch(`${projectId}/writable-stacks/from-volumes`, 'POST', params)
       .then(result => {
         for (let writableStack of result.writable_stacks) {
           WritableStack.trigger(WritableStack.EVENT_WRITABLE_STACK_ADDED, writableStack);

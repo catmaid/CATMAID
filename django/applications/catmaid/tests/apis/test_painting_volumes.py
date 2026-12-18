@@ -189,9 +189,12 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
             np.testing.assert_array_equal(label_mode(groups, valid).reshape(sx, sy, sz), coarse)
 
         # One raw painting layer per volume, with own labels
-        response = self.export([box_b, box_a], type='raw', separate='true', name='Raw')
+        self.assertEqual([256, 256, 1], ws['metadata']['block_size'])
+        response = self.export([box_b, box_a], type='raw', separate='true', name='Raw',
+                               block_size=[4, 2, 1])
         self.assertStatus(response)
         result = json.loads(response.content.decode('utf-8'))
+        self.assertEqual([[4, 2, 1]] * 2, [w['metadata']['block_size'] for w in result['writable_stacks']])
         self.assertEqual(['Raw Box B', 'Raw Box A'], [w['name'] for w in result['writable_stacks']])
         for ws, name, count in zip(result['writable_stacks'], ('Box B', 'Box A'), (48, 96)):
             self.assertEqual('raw', ws['metadata']['type'])
@@ -215,6 +218,8 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         self.assertEqual(400, self.export([box_a, 999999]).status_code)
         self.assertEqual(400, self.export([]).status_code)
         self.assertEqual(400, self.export([box_a], type='other').status_code)
+        self.assertEqual(400, self.export([box_a], block_size=[4, 0, 1]).status_code)
+        self.assertEqual(400, self.export([box_a], block_size=[4, 4]).status_code)
         with override_settings(WRITABLE_STACK_MAX_EXPORT_VOXELS=100):
             self.assertEqual(400, self.export([box_a, box_b]).status_code)
             self.assertStatus(self.export([box_a], separate='true'))

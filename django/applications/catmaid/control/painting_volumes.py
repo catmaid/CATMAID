@@ -916,6 +916,15 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
       type: boolean
       paramType: form
       required: false
+    - name: block_size
+      description: |
+        The N5 block size of the new painting layers, three integers between 1
+        and 1024 (default [256, 256, 1]).
+      type: array
+      items:
+        type: integer
+      paramType: form
+      required: false
     """
     if not n5_writing_enabled:
         raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
@@ -938,6 +947,7 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
     if volume_type not in ('label', 'raw'):
         raise ValueError('The type needs to be "label" or "raw"')
     separate = get_request_bool(request.POST, 'separate', False)
+    block_size = get_request_list(request.POST, 'block_size', map_fn=int)
 
     rasters, volumes = make_rasters(link, volume_ids)
     max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_EXPORT_VOXELS',
@@ -981,8 +991,11 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
                     'color': DEFAULT_LABEL_COLORS[n % len(DEFAULT_LABEL_COLORS)],
                 } for n, (i, value) in enumerate(zip(group, values))]
 
+            metadata: Dict[str, Any] = {'type': volume_type, 'dtype': dtype, 'labels': labels}
+            if block_size:
+                metadata['block_size'] = block_size
             writable_stack = create_writable_stack(request.user, project, stack,
-                    layer_name, {'type': volume_type, 'dtype': dtype, 'labels': labels})
+                                                   layer_name, metadata)
             writable_stack.metadata['source_volumes'] = [{
                 'volume_id': volume_ids[i],
                 'name': volumes[volume_ids[i]]['name'],

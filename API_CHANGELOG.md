@@ -60,8 +60,9 @@ included in this changelog.
 - `POST /{project_id}/writable-stacks/from-volumes`:
   Rasterize volumes (`volume_ids`) into new writable stacks of a reference
   stack (`stack_id`), each volume with its own label, optionally one writable
-  stack per volume (`separate`). Label volumes (`type` `label`, default) get
-  new labels of the label space of the stack, raw volumes labels 1, 2, ...
+  stack per volume (`separate`), with an optional N5 `block_size`. Label
+  volumes (`type` `label`, default) get new labels of the label space of the
+  stack, raw volumes labels 1, 2, ...
   Big exports are rasterized by Celery tasks (`background` in the response),
   the writable stacks have the `status` `rasterizing` in their metadata until
   then, which blocks writes. The volumes, labels and voxel counts are stored as

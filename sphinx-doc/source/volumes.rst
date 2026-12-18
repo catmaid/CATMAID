@@ -115,9 +115,9 @@ Painting layers
 ^^^^^^^^^^^^^^^
 
 Volumes and painting layers (see the Painting layers widget) can be converted
-into each other. "Export N5" in the Volume Manager's Main tab rasterizes all
-selected volumes into a new painting layer of a stack (or one painting layer
-per volume): voxels whose center is inside a volume get its label, on scale
+into each other. "Export to Painting layer / N5" in the Volume Manager's Main
+tab rasterizes all selected volumes into a new painting layer of a stack (or
+one painting layer per volume, with a chosen N5 block size): voxels whose center is inside a volume get its label, on scale
 level zero, and the coarser scale levels are computed like for painting. Each
 volume gets its own label, named after it. For label volumes this is a new
 label of the label space of the stack, raw volumes get the labels 1, 2, and so

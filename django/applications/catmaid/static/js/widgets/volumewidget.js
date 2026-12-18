@@ -741,17 +741,30 @@
         let type = dialog.appendChoice("Volume type", "volume-n5-type",
             ["Label volume (labels of the label space)", "Raw volume (own labels)"],
             ["label", "raw"], "label");
+        let defaultBlockSize = CATMAID.PaintingController ?
+            CATMAID.PaintingController.Settings.session.default_block_size : [256, 256, 1];
+        let blockSize = dialog.appendField("Block size (x, y, z)", "volume-n5-block-size",
+            defaultBlockSize.join(', '), true);
+        blockSize.setAttribute('title', "The size of the N5 blocks of the new " +
+            "painting layer(s), in voxels. Smaller blocks load faster when " +
+            "painting, bigger ones are better for large volumes.");
         let separate = dialog.appendCheckbox("One painting layer per volume",
             "volume-n5-separate", false, "If checked, each volume is " +
             "rasterized into its own painting layer, named after the volume.");
         dialog.onOK = () => {
           let stackId = Number(stack.value);
+          let blockSizeValue = blockSize.value.split(',').map(v => Number(v.trim()));
+          if (blockSizeValue.length !== 3 || blockSizeValue.some(v => !Number.isInteger(v) || v < 1)) {
+            CATMAID.warn("The block size needs three positive integers");
+            return;
+          }
           $.blockUI({message: '<img src="' + CATMAID.staticURL +
               'images/busy.gif" /> <span>Please wait, rasterizing volumes</span>'});
           CATMAID.WritableStack.fromVolumes(project.id, stackId,
               volumes.map(v => v.id), name.value, {
                 type: type.value,
                 separate: separate.checked,
+                blockSize: blockSizeValue,
               })
             .then(result => {
               let layerNames = result.writable_stacks.map(w => `"${w.name}"`);
@@ -928,7 +941,7 @@
           }
         }, {
           type: 'button',
-          label: 'Export N5',
+          label: 'Export to Painting layer / N5',
           title: 'Rasterize all selected volumes into a new painting layer (N5), each with its own label',
           onclick: widget.exportSelectedVolumesAsN5.bind(widget),
         }, {

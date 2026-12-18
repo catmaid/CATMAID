@@ -1326,11 +1326,15 @@ class ZipStreamBuffer:
     def __init__(self) -> None:
         self.chunks: List[bytes] = []
 
-    def write(self, data) -> int:
+    def write(self, data: bytes) -> int:
         self.chunks.append(bytes(data))
         return len(data)
 
     def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        # Nothing to close, the chunks are taken out with take().
         pass
 
     def take(self) -> bytes:

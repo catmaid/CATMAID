@@ -2455,6 +2455,7 @@
             n_circles: n_circles,
             min_pre: p.min_upstream,
             min_post: p.min_downstream,
+            link_types: Array.from(this.selectedLinkTypes),
             allowed_connector_ids: this.applyFilterRules ?
                 Array.from(this.allowedConnectorNodes) : undefined,
           })
@@ -2590,6 +2591,7 @@
 
     var n_hops = Number($('#gg_n_hops' + this.widgetID).val()),
         min_synapses = Number($('#gg_n_min_path_synapses' + this.widgetID).val()),
+        link_types = Array.from(this.selectedLinkTypes),
         sources = collect(this.cy.nodes(), this['path_source'], this.subgraphs, 'downstream_skids', min_synapses),
         targets = collect(this.cy.nodes(), this['path_target'], this.subgraphs, 'upstream_skids', min_synapses);
 
@@ -2606,7 +2608,8 @@
           {sources: source_skids,
            targets: target_skids,
            n_hops: n_hops,
-           min_synapses: min_synapses},
+           min_synapses: min_synapses,
+           link_types: link_types},
            function(status, text) {
              if (200 !== status) return;
              var json = JSON.parse(text);

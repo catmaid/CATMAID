@@ -24,7 +24,8 @@ with the help of the 3D cube icon in the Tracing Tool's button panel. It shows
 all available volumes and some meta information on them. Double clicking table
 entries allows users to edit basic information, like its name. Additionally, the
 volume's bounding box is displayed on top of the image data of the active stack
-viewer. The mesh itself is not editable from CATMAID's web-client at this point.
+viewer. The coordinates of boxes can be changed too, other meshes aren't
+editable from CATMAID's web-client at this point.
 
 The volume widget also provides means to generate new volumes based on neurons,
 synapses or simply as a bounding box. The sub-sections below provide some detail
@@ -50,8 +51,9 @@ Pressing the "Add new volume" button brings up a user interface to generate and
 add new volumes. The first thing to do is to select the new volume's type,
 available are bounding box, convex hull and alpha shape. The first is simply an
 axis aligned box, previewed in the tracing layer. After configuration,
-"Save" can be pressed to store the volume on the server. Bounding boxes are
-currently the only volumes that can be edited after they have been created.
+"Save" can be pressed to store the volume on the server. Boxes are the only
+volumes whose geometry can be edited after they have been created (their
+coordinates). For other volumes, only the name and comment can be changed.
 
 The remaining two volume types require a point set to operate on and can be
 previewed in the 3D viewer (it will take the first one open). For both a

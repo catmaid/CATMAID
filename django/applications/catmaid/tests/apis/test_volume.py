@@ -12,7 +12,7 @@ from django.db import connection
 from guardian.shortcuts import assign_perm
 
 from .common import CatmaidApiTestCase
-from catmaid.models import Volume
+from catmaid.models import Project, User, Volume
 from catmaid.control.volume import BoxVolume, TriangleMeshVolume
 
 
@@ -99,6 +99,56 @@ class VolumeTests(CatmaidApiTestCase):
         self.assertTrue(volume.watertight)
         # Stored as float32
         self.assertAlmostEqual(64 / 6, volume.volume, places=5)
+
+    def volume_bbox(self, volume_id):
+        response = self.client.get(f'/{self.test_project_id}/volumes/{volume_id}/')
+        self.assertStatus(response)
+        bbox = json.loads(response.content.decode('utf-8'))['bbox']
+        return [[bbox['min'][c] for c in 'xyz'], [bbox['max'][c] for c in 'xyz']]
+
+    def test_volume_edit_box_geometry(self):
+        self.fake_authentication()
+        url = f'/{self.test_project_id}/volumes/{self.test_vol_1_id}/'
+        box = {'type': 'box', 'min_x': 0, 'min_y': 2, 'min_z': 3,
+               'max_x': 10, 'max_y': 20, 'max_z': 30}
+
+        # Without update_geometry, the geometry stays, e.g. for clients that
+        # send the bounding box with a new name.
+        response = self.client.post(url, dict(box, title='Renamed'))
+        self.assertStatus(response)
+        self.assertEqual([[-1, -1, -1], [1, 1, 1]], self.volume_bbox(self.test_vol_1_id))
+        self.assertEqual('Renamed', Volume.objects.get(pk=self.test_vol_1_id).name)
+
+        response = self.client.post(url, dict(box, update_geometry='true'))
+        self.assertStatus(response)
+        self.assertEqual([[0, 2, 3], [10, 20, 30]], self.volume_bbox(self.test_vol_1_id))
+        volume = Volume.objects.get(pk=self.test_vol_1_id)
+        self.assertEqual('Renamed', volume.name)
+        self.assertAlmostEqual(10 * 18 * 27, volume.volume, places=2)
+
+        # Incomplete or missing geometries fail, nothing changes.
+        incomplete = dict(box, update_geometry='true')
+        del incomplete['max_z']
+        for params in (incomplete, {'update_geometry': 'true', 'type': 'trimesh'},
+                       {'update_geometry': 'true'}):
+            self.assertEqual(400, self.client.post(url, params).status_code, params)
+        self.assertEqual([[0, 2, 3], [10, 20, 30]], self.volume_bbox(self.test_vol_1_id))
+
+        # A mesh replaces the box.
+        response = self.client.post(url, {'update_geometry': 'true', 'type': 'trimesh',
+            'mesh': json.dumps([[[0, 0, 0], [4, 0, 0], [0, 4, 0], [0, 0, 4]],
+                                [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]])})
+        self.assertStatus(response)
+        self.assertEqual([[0, 0, 0], [4, 4, 4]], self.volume_bbox(self.test_vol_1_id))
+
+        # Changing the geometry needs permission to edit the volume.
+        other = User.objects.get(username='test1')
+        project = Project.objects.get(pk=self.test_project_id)
+        assign_perm('can_annotate', other, project)
+        assign_perm('can_browse', other, project)
+        self.fake_authentication(username='test1')
+        self.assertEqual(403, self.client.post(url, dict(box, update_geometry='true')).status_code)
+        self.assertStatus(self.client.post(url, {'title': 'Renamed by test1'}))
 
     def test_volume_edit_comment_only(self):
         self.fake_authentication()

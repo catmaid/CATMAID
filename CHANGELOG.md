@@ -195,6 +195,10 @@ Painting tool:
   can't be painted into, and a message tells when it is done. At most
   `WRITABLE_STACK_MAX_EXPORT_VOXELS` (default 2^33) voxels can be exported.
 
+- Volume Manager: the coordinates of box volumes can be edited again (Edit or
+  double click). Other volumes are still shown with their bounding box and
+  only their name and comment can be changed.
+
 - Volume Manager: "Fix holes/etc." in the Main tab repairs the selected volumes
   that aren't watertight, so that inside/outside tests work for them, e.g.
   imported meshes. First, the mesh is repaired where it is broken: duplicate

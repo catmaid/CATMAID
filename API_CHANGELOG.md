@@ -75,6 +75,13 @@ included in this changelog.
   `closing`, `fill_holes`, `largest_only`, `min_size`, `smoothing` and
   `simplify` (merge triangles in flat regions, default true).
 
+- `POST /{project_id}/volumes/{volume_id}/`:
+  The geometry of a volume is only changed with the new `update_geometry`
+  parameter, which needs permission to edit the volume, the `type` and its
+  complete geometry (`min_x`, `min_y`, `min_z`, `max_x`, `max_y`, `max_z` for
+  boxes, `mesh` for triangle meshes). Otherwise geometry parameters are
+  ignored, like before (when they were ignored by mistake).
+
 - `POST /{project_id}/volumes/fix`:
   Repair volumes (`volume_ids`) that aren't closed: locally (merge vertices,
   remove degenerate and duplicate triangles, fix orientation, close simple

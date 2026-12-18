@@ -85,6 +85,9 @@
     this.set("preview", CATMAID.tools.getDefined(options.preview, true));
     this.set("previewColor", CATMAID.tools.getDefined(options.previewColor, '#FFFFFF'));
     this.set("previewOpacity", CATMAID.tools.getDefined(options.previewOpacity, 0.7));
+    // Existing volumes that aren't boxes are only shown with their bounding
+    // box, their geometry can't be changed.
+    this.geometryEditable = CATMAID.tools.getDefined(options.geometryEditable, true);
     this.meshNeedsSync = true;
     this._previewMeshManager = null;
   };
@@ -214,7 +217,15 @@
    * Get a JSON representation of this object.
    */
   CATMAID.BoxVolume.prototype.serialize = function() {
+    if (this.id !== null && !this.geometryEditable) {
+      // Only the name and comment of other existing volumes change.
+      return {
+        title: this.title,
+        comment: this.comment,
+      };
+    }
     return {
+      update_geometry: this.id !== null,
       min_x: this.minX,
       min_y: this.minY,
       min_z: this.minZ,

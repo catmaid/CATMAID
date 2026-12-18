@@ -261,12 +261,13 @@
   VolumeManagerWidget.prototype.loadVolume = function(volumeId) {
     return CATMAID.fetch(project.id + '/volumes/' + volumeId + '/', 'GET')
       .then(function(json) {
-        // Expect box for now
+        // All volumes are edited as boxes, but only the geometry of boxes can
+        // be changed, other volumes are shown with their bounding box.
         var type = 'box';
-        // Try to create volume instance
         var bbox = json.bbox;
         var volumeType = volumeTypes[type];
         return volumeType.createVolume({
+          geometryEditable: VolumeManagerWidget.isBoxMesh(json.mesh, bbox),
           minX: bbox.min.x,
           minY: bbox.min.y,
           minZ: bbox.min.z,
@@ -278,6 +279,45 @@
           id: json.id
         });
       });
+  };
+
+  /**
+   * Whether an X3D mesh (from the back-end) is an axis-aligned box with the
+   * passed in bounding box: twelve triangles on its eight corners.
+   */
+  VolumeManagerWidget.isBoxMesh = function(x3d, bbox) {
+    if (!x3d || !bbox) {
+      return false;
+    }
+    let pointMatch = /point='([^']*)'/.exec(x3d);
+    let indexMatch = /index='([^']*)'/.exec(x3d);
+    if (!pointMatch || !indexMatch) {
+      return false;
+    }
+    let indices = indexMatch[1].trim().split(/\s+/).filter(v => v.length > 0);
+    let values = pointMatch[1].trim().split(/\s+/).map(Number);
+    if (indices.length !== 36 || values.length % 3 !== 0) {
+      return false;
+    }
+    let min = [bbox.min.x, bbox.min.y, bbox.min.z];
+    let max = [bbox.max.x, bbox.max.y, bbox.max.z];
+    if (min.some((v, i) => Number.isNaN(v) || Number.isNaN(max[i]) || v >= max[i])) {
+      return false;
+    }
+    let close = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+    let corners = new Set();
+    for (let i=0; i<values.length; i+=3) {
+      let corner = 0;
+      for (let c=0; c<3; ++c) {
+        if (close(values[i + c], max[c])) {
+          corner |= 1 << c;
+        } else if (!close(values[i + c], min[c])) {
+          return false;
+        }
+      }
+      corners.add(corner);
+    }
+    return corners.size === 8;
   };
 
   /**
@@ -346,7 +386,7 @@
         "Additional information regarding this volume.", comment));
 
     var volumeSettings = volumeHelper.createSettings(volume);
-    if (!createNewVolume) {
+    if (!createNewVolume && !volume.geometryEditable) {
       $('input', volumeSettings).attr('disabled', 'disabled');
     }
     $addContent.append(volumeSettings);

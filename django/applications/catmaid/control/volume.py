@@ -21,8 +21,9 @@ from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 
 from catmaid.control.annotation import get_annotated_entities
-from catmaid.control.authentication import requires_user_role, user_can_edit
-from catmaid.control.common import get_request_list
+from catmaid.control.authentication import (PermissionError,
+        requires_user_role, user_can_edit)
+from catmaid.control.common import get_request_bool, get_request_list
 from catmaid.control.provenance import get_data_source, normalize_source_url
 from catmaid.models import ClassInstance, UserRole, Project, Volume, VolumeOrigin
 from catmaid.serializers import VolumeSerializer
@@ -45,7 +46,7 @@ def get_req_coordinate(request_dict, c) -> float:
     """Get a coordinate from a request dictionary or error.
     """
     v = request_dict.get(c, None)
-    if not v:
+    if v is None or v == '':
         raise ValueError("Coordinate parameter %s missing." % c)
     return float(v)
 
@@ -515,12 +516,20 @@ class VolumeDetail(APIView):
     def post(self, request:Request, project_id, volume_id) -> Response:
         """Update the properties of a spatial volume.
 
-        Only the fields that are provided are updated. If no mesh or bounding
-        box parameter is changed, no type has to be provided.
+        Only the fields that are provided are updated. The geometry is only
+        changed with update_geometry, which needs permission to edit the
+        volume, the type and its complete geometry: min_x, min_y, min_z,
+        max_x, max_y and max_z for boxes, mesh for triangle meshes. Without
+        update_geometry, geometry parameters are ignored.
         ---
         parameters:
+          - name: update_geometry
+            description: Replace the geometry of the volume (default false)
+            paramType: form
+            type: boolean
+            required: false
           - name: type
-            description: Type of volume to edit
+            description: Type of the new geometry
             paramType: form
             type: string
             enum: ["box", "trimesh"]
@@ -594,8 +603,11 @@ def remove_volume(request:Request, project_id, volume_id) -> Response:
 def update_volume(request:Request, project_id, volume_id) -> Response:
     """Update properties of an existing volume
 
-    Only the fields that are provided are updated. If no mesh or bounding box
-    parameter is changed, no type has to be provided.
+    Only the fields that are provided are updated. The geometry is only
+    changed with update_geometry (see VolumeDetail.post()). Before, the
+    geometry was ignored by mistake, and clients rely on this: e.g. older
+    Volume Manager versions send the bounding box of any volume when only its
+    name changes.
     ---
     parameters:
       - name: type
@@ -629,13 +641,26 @@ def update_volume(request:Request, project_id, volume_id) -> Response:
         "title": request.POST.get('title'),
         "comment": request.POST.get('comment')
     }
-    try:
+    if get_request_bool(request.POST, 'update_geometry', False):
+        cursor = connection.cursor()
+        cursor.execute("SELECT user_id FROM catmaid_volume WHERE id=%s AND project_id=%s",
+                       (volume_id, project_id))
+        rows = cursor.fetchall()
+        if not rows:
+            raise Http404(f"Could not find volume {volume_id}")
+        if not user_can_edit(cursor, request.user.id, rows[0][0]) and \
+                not request.user.is_superuser:
+            raise PermissionError("You don't have permission to change the "
+                                  f"geometry of volume {volume_id}")
+        for field in ('min_x', 'min_y', 'min_z', 'max_x', 'max_y', 'max_z', 'mesh'):
+            if field in request.POST:
+                options[field] = request.POST.get(field)
+        # Fails for unknown types and incomplete geometries.
         instance = get_volume_instance(project_id, request.user.id, options)
-    except ValueError as e:
-        if volume_id:
-            instance = PostGISVolume(project_id, request.user.id, options)
-        else:
-            raise e
+        if instance.get_geometry() is None:
+            raise ValueError("Need the new geometry of the volume")
+    else:
+        instance = PostGISVolume(project_id, request.user.id, options)
     volume_id = instance.save()
 
     return Response({

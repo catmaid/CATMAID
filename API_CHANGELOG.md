@@ -19,6 +19,9 @@ included in this changelog.
   Write N5 blocks of one scale level of a writable stack, with a mask of the
   voxels to write and the state identifier (ETag) of each block. Other scale
   levels are updated. Fails with status 409 if a block changed in the meantime.
+  An optional `location` (`x`, `y`, `z` in voxels of the reference stack and
+  the zoom level `s`) is stored as last painting location (`last_location` in
+  the metadata of the writable stack).
 
 - `GET /{project_id}/writable-stacks/{writable_stack_id}/n5/{path}`:
   The N5 container of a writable stack, for its owner and users it is shared

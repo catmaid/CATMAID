@@ -65,13 +65,15 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         self.assertStatus(response)
         return json.loads(response.content.decode('utf-8'))
 
-    def write(self, ws_id, scale_level, blocks, dtype='uint32'):
+    def write(self, ws_id, scale_level, blocks, dtype='uint32', location=None):
         """Blocks are tuples of grid position, etag, data and mask."""
         data = {
             'scale_level': scale_level,
             'blocks': json.dumps([{'grid_position': list(b[0]), 'etag': b[1]}
                                   for b in blocks]),
         }
+        if location is not None:
+            data['location'] = location if isinstance(location, str) else json.dumps(location)
         for i, (_, _, block, mask) in enumerate(blocks):
             data[f'block{i}'] = SimpleUploadedFile(f'block{i}', encode_n5_block(block, dtype))
             data[f'mask{i}'] = SimpleUploadedFile(f'mask{i}', encode_n5_block(mask, 'uint8'))
@@ -393,6 +395,58 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         # Cached access is only valid for the same project
         response = self.client.get(f'/{self.test_project_id + 1000}/writable-stacks/{ws["id"]}/n5/attributes.json')
         self.assertEqual(404, response.status_code)
+
+    def test_last_location(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/'
+        block = np.zeros((4, 4, 1), dtype=np.uint32)
+        block[1, 1, 0] = 3
+        mask = (block != 0).astype(np.uint8)
+
+        def last_location():
+            response = self.client.get(url)
+            self.assertStatus(response)
+            return json.loads(response.content.decode('utf-8'))['metadata'].get('last_location')
+
+        self.assertIsNone(last_location())
+
+        # The location is stored with the write
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, block, mask)],
+                               location={'x': 1, 'y': 1, 'z': 0, 's': 0.5})
+        self.assertStatus(response)
+        etag = json.loads(response.content.decode('utf-8'))['blocks'][0]['etag']
+        self.assertEqual({'x': 1, 'y': 1, 'z': 0, 's': 0.5}, last_location())
+
+        # Writes without location keep it
+        block[2, 2, 0] = 3
+        mask = (block != 0).astype(np.uint8)
+        response = self.write(ws['id'], 0, [((0, 0, 0), etag, block, mask)])
+        self.assertStatus(response)
+        etag = json.loads(response.content.decode('utf-8'))['blocks'][0]['etag']
+        self.assertEqual({'x': 1, 'y': 1, 'z': 0, 's': 0.5}, last_location())
+
+        # Invalid locations, nothing is written
+        for location in ['[1, 2, 3]', '{"x": 1.5, "y": 1, "z": 0, "s": 0}',
+                         '{"x": 1, "y": 1, "z": true, "s": 0}',
+                         '{"x": 1, "y": 1, "z": 0}',
+                         '{"x": 1, "y": 1, "z": 0, "s": NaN}']:
+            response = self.write(ws['id'], 0, [((0, 0, 0), etag, block, mask)],
+                                  location=location)
+            self.assertEqual(400, response.status_code, location)
+        self.assertEqual({'x': 1, 'y': 1, 'z': 0, 's': 0.5}, last_location())
+
+        # Stale writes don't store the location
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, block, mask)],
+                              location={'x': 3, 'y': 3, 'z': 2, 's': 1})
+        self.assertEqual(409, response.status_code)
+        self.assertEqual({'x': 1, 'y': 1, 'z': 0, 's': 0.5}, last_location())
+
+        # A later write replaces it
+        response = self.write(ws['id'], 0, [((0, 0, 2), None, block, mask)],
+                              location={'x': 2, 'y': 2, 'z': 2, 's': -1})
+        self.assertStatus(response)
+        self.assertEqual({'x': 2, 'y': 2, 'z': 2, 's': -1}, last_location())
 
     def test_nearest_label(self):
         self.fake_authentication()

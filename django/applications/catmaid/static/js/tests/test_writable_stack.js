@@ -114,6 +114,41 @@ QUnit.test('Painting fill area bounds', function(assert) {
   assert.deepEqual(layer.fillArea(20, 10).max, [60, 44], 'partly visible voxels count');
 });
 
+QUnit.test('Painting location', function(assert) {
+  // A view at scale 2 (two screen pixels per voxel) whose left edge is at
+  // stack x 10 and top edge at stack y 20, on scale level 1.
+  let stackViewer = {
+    s: 1,
+    z: 6,
+    scale: 2,
+    getView: () => document.createElement('div'),
+    screenPosition: () => ({left: 10, top: 20}),
+    primaryStack: {
+      minZoomLevel: 0,
+      MAX_S: 1,
+      downsample_factors: [{x: 1, y: 1, z: 1}, {x: 2, y: 2, z: 1}],
+      anisotropy: () => ({x: 1, y: 1, z: 1}),
+    },
+  };
+  let tool = {
+    getEditor: () => null,
+    getPaintValue: () => 1,
+    getPaintOptions: () => ({overwrite: true}),
+    getBrush: () => ({type: 'circle', size: 1}),
+  };
+  let layer = new CATMAID.PaintingLayer(stackViewer, tool, null);
+  let expected = {x: 15, y: 25, z: 6, s: 1};
+  assert.deepEqual(layer.fillArea(11, 10).location, expected,
+      'fills remember the clicked voxel of the reference stack');
+  let stroke = layer.strokeVoxels(0, 0, 11, 10);
+  assert.deepEqual(stroke.options, {overwrite: true, location: expected},
+      'strokes remember their end point');
+  let settings = {value: 2, options: {overwrite: false}};
+  assert.deepEqual(layer.strokeVoxels(0, 0, 11, 10, settings).options,
+      {overwrite: false, location: expected}, 'with passed in settings');
+  assert.deepEqual(settings.options, {overwrite: false}, 'settings are not changed');
+});
+
 QUnit.test('Painting label hash colors', function(assert) {
   let WS = CATMAID.WritableStack;
   // Hash colors are computed with integer math, so that the shader of

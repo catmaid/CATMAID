@@ -312,6 +312,8 @@
       this._syncTimeout = null;
       this._sync = null;
       this._failedSyncs = 0;
+      // The last painting location that hasn't been saved yet.
+      this._location = null;
       this.state = WritableStackEditor.STATE_SAVED;
       this.destroyed = false;
 
@@ -454,10 +456,13 @@
      * @param {Object}  options If `overwrite` is false, only background voxels
      *                          (and voxels of `value`) are painted. If
      *                          `onlyLabel` is set, only voxels with this label
-     *                          are changed.
+     *                          are changed. If voxels change, `location`
+     *                          ({x, y, z} in voxels of the reference stack,
+     *                          and the zoom level s) is sent along with the
+     *                          next save as last painting location.
      * @returns {Promise} Resolves with the number of changed voxels.
      */
-    paint(level, coords, value, {overwrite = true, onlyLabel} = {}) {
+    paint(level, coords, value, {overwrite = true, onlyLabel, location} = {}) {
       if (this.destroyed) return Promise.resolve(0);
       let {dims, blockSize} = this.levelInfo(level);
       let zero = this.zero();
@@ -518,6 +523,9 @@
       return Promise.all(edits)
         .then(() => {
           if (changedCoords.length > 0) {
+            if (location) {
+              this._location = location;
+            }
             this._propagateDisplay(level, changedCoords, changedValues);
             this._setState(WritableStackEditor.STATE_UNSAVED);
             this.scheduleSync();
@@ -754,6 +762,10 @@
             maskAttrs.free();
           }
           form.append('blocks', JSON.stringify(blocks));
+          let location = this._location;
+          if (location) {
+            form.append('location', JSON.stringify(location));
+          }
 
           return CATMAID.fetch({
             url: `${this.projectId}/writable-stacks/${this.writableStack.id}/blocks`,
@@ -762,6 +774,13 @@
             // Let the browser set the multipart content type.
             headers: {'Content-type': null},
             parallel: true,
+          })
+          .then(result => {
+            // Keep a location of painting since the request was sent.
+            if (this._location === location) {
+              this._location = null;
+            }
+            return result;
           });
         })
         .then(result => this._handleWritten(level, batch, result.blocks));

@@ -167,7 +167,9 @@ Painting tool:
   shared with you. Painting layers can be shown in stack viewers of their stack,
   shared with other users (who can display, but not change them), renamed and
   deleted. A double click on a painting layer moves the view to its painted
-  location closest to the current one.
+  location closest to the current one. Painting layers remember where they
+  were last painted (saved with the painted blocks), "Last location" moves the
+  view there, with the zoom level of that time.
 
 - The Tracing Tool can paint as well: a brush button after the distance
   measurement button turns painting on and off and opens a menu for the

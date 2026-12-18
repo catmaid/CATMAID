@@ -655,6 +655,25 @@ def validate_labels(labels, dtype) -> List[Dict[str, Any]]:
     return result
 
 
+def parse_location(location) -> Dict[str, Any]:
+    """A painting location: integer voxel coordinates of the reference stack
+    (x, y, z) and the zoom level (s).
+    """
+    if not isinstance(location, dict):
+        raise ValueError('The location needs to be an object')
+    result: Dict[str, Any] = {}
+    for c in ('x', 'y', 'z'):
+        value = location.get(c)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f'The location needs an integer "{c}"')
+        result[c] = value
+    s = location.get('s')
+    if not isinstance(s, (int, float)) or isinstance(s, bool) or not math.isfinite(s):
+        raise ValueError('The location needs a finite zoom level "s"')
+    result['s'] = s
+    return result
+
+
 def writable_stack_info(writable_stack: WritableStack, user: User,
                         shares=None) -> Dict[str, Any]:
     metadata = dict(writable_stack.metadata)
@@ -1060,6 +1079,15 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
       type: string
       paramType: form
       required: true
+    - name: location
+      description: |
+        JSON object with the last painting location, stored as
+        "last_location" in the metadata if the write succeeds: integer
+        voxel coordinates of the reference stack ("x", "y", "z") and the
+        zoom level ("s").
+      type: string
+      paramType: form
+      required: false
     """
     if not n5_writing_enabled:
         raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
@@ -1077,6 +1105,10 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
         raise ValueError('Need parameter "blocks" with a list of blocks')
     if len(blocks) > MAX_BLOCKS_PER_WRITE:
         raise ValueError(f'At most {MAX_BLOCKS_PER_WRITE} blocks can be written at once')
+
+    location = request.POST.get('location')
+    if location is not None:
+        location = parse_location(json.loads(location))
 
     root = get_writable_stack_path(writable_stack.path)
     dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
@@ -1163,6 +1195,9 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
         if written:
             writable_stack.metadata['last_update_time'] = \
                     datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
+        if location is not None:
+            writable_stack.metadata['last_location'] = location
+        if written or location is not None:
             writable_stack.save()
 
     return JsonResponse({

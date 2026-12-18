@@ -813,8 +813,19 @@ vec4 labelColor(uvec4 s) {
       coords: Array.from(voxels.values()),
       // Use the settings of the time of the stroke, painting can be delayed.
       value: settings ? settings.value : this.paintingTool.getPaintValue(),
-      options: settings ? settings.options : this.paintingTool.getPaintOptions(),
+      options: Object.assign({location: this.locationAt(x1, y1)},
+          settings ? settings.options : this.paintingTool.getPaintOptions()),
     };
+  };
+
+  /**
+   * The location of a view position to remember as last painting location:
+   * voxel coordinates of the reference stack ({x, y, z}) and the zoom level
+   * of the stack viewer (s).
+   */
+  PaintingLayer.prototype.locationAt = function(x, y) {
+    let [vx, vy, vz] = this.viewToVoxel(x, y, 0);
+    return {x: Math.floor(vx), y: Math.floor(vy), z: vz, s: this.stackViewer.s};
   };
 
   /**
@@ -852,7 +863,8 @@ vec4 labelColor(uvec4 s) {
         .map(v => Math.ceil(v) - 1);
     return {level, seed: [Math.floor(px), Math.floor(py), z], min: [minX, minY],
         max: [maxX, maxY],
-        value: value === undefined ? this.paintingTool.getPaintValue() : value};
+        value: value === undefined ? this.paintingTool.getPaintValue() : value,
+        location: this.locationAt(x, y)};
   };
 
   /**
@@ -865,7 +877,7 @@ vec4 labelColor(uvec4 s) {
    * have to be visible. Nothing is filled if the painting data layer is
    * hidden.
    */
-  PaintingLayer.prototype.fill = function({level, seed, min, max, value, requiredLabel}) {
+  PaintingLayer.prototype.fill = function({level, seed, min, max, value, requiredLabel, location}) {
     let editor = this.paintingTool.getEditor();
     if (!editor) {
       CATMAID.warn('No painting layer selected');
@@ -923,7 +935,8 @@ vec4 labelColor(uvec4 s) {
               'reaches the edge of the visible part of the section');
           return 0;
         }
-        return editor.paint(level, coords, value, {overwrite: true, onlyLabel: target});
+        return editor.paint(level, coords, value, {overwrite: true, onlyLabel: target,
+            location});
       });
   };
 

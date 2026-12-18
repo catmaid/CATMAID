@@ -147,6 +147,11 @@
                 `<a href="#" data-action="toggle" title="Show or hide in the stack viewers of its stack">${shown ? 'Hide' : 'Show'}</a>`,
                 '<a href="#" data-action="reload" title="Reload to see the latest changes">Reload</a>',
               ];
+              let location = row.metadata && row.metadata.last_location;
+              if (location) {
+                actions.push(`<a href="#" data-action="last-location" title="Go to where this ` +
+                    `layer was last painted (${location.x}, ${location.y}, ${location.z})">Last location</a>`);
+              }
               if (row.is_owner) {
                 actions.push('<a href="#" data-action="paint" title="Paint into this layer, in the tracing tool or with the painting tool">Paint</a>');
                 actions.push('<a href="#" data-action="share" title="Share with other users, who can display it">Share</a>');
@@ -265,6 +270,17 @@
             .catch(CATMAID.handleError);
           break;
         }
+        case 'last-location': {
+          needsStackViewer();
+          let stackViewer = stackViewers.includes(project.focusedStackViewer) ?
+              project.focusedStackViewer : stackViewers[0];
+          if (stackViewer !== project.focusedStackViewer) {
+            stackViewer.getWindow().focus();
+          }
+          this.goToLastLocation(writableStack, stackViewer)
+            .catch(CATMAID.handleError);
+          break;
+        }
         case 'paint':
           needsStackViewer();
           if (project.focusedStackViewer && !stackViewers.includes(project.focusedStackViewer)) {
@@ -299,6 +315,29 @@
       this.redraw();
     }
     return CATMAID.PaintingController.goToNearestLabel(writableStack, stackViewer);
+  };
+
+  /**
+   * Move the stack viewer to where a writable stack was last painted, with the
+   * zoom level of that time. The writable stack is shown if it isn't yet.
+   */
+  PaintingLayersWidget.prototype.goToLastLocation = function(writableStack, stackViewer) {
+    if (!CATMAID.PaintingDataLayer.get(stackViewer, writableStack.id)) {
+      CATMAID.PaintingDataLayer.show(stackViewer, writableStack);
+      this.redraw();
+    }
+    // The list can be older than the last save.
+    return CATMAID.WritableStack.get(project.id, writableStack.id)
+      .then(current => {
+        let location = current.metadata.last_location;
+        if (!location) {
+          CATMAID.warn(`Painting layer "${current.name}" has no last painting location yet`);
+          return;
+        }
+        return stackViewer.moveToPixel(location.z, location.y, location.x, location.s)
+          .then(() => CATMAID.status(`Painting layer "${current.name}": last painted at ` +
+              `${location.x}, ${location.y}, ${location.z}`));
+      });
   };
 
   /**

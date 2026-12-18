@@ -108,7 +108,9 @@ class PostGISVolume(object):
                 RETURNING id
             """.format(**{
                 'fields': ', '.join(fields + ['edition_time']),
-                'templates': ', '.join([f'%({f})s' for f in fields] + ['now()'])
+                # The geometry is an SQL expression with its own parameters.
+                'templates': ', '.join([surface if f == 'geometry' else f'%({f})s'
+                                        for f in fields] + ['now()'])
             }), params)
         else:
             params = {

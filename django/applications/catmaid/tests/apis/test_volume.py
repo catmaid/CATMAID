@@ -13,7 +13,7 @@ from guardian.shortcuts import assign_perm
 
 from .common import CatmaidApiTestCase
 from catmaid.models import Volume
-from catmaid.control.volume import BoxVolume
+from catmaid.control.volume import BoxVolume, TriangleMeshVolume
 
 
 FIXTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fixtures')
@@ -84,6 +84,21 @@ class VolumeTests(CatmaidApiTestCase):
         self.assertEqual(row[5], 'New title')
         self.assertEqual(row[6], self.test_vol_1_data['comment'])
         self.assertEqual(row[7], self.test_vol_1_data['geometry'])
+
+    def test_volume_edit_geometry(self):
+        # The mesh of a volume can be replaced, other properties stay.
+        volume_id = TriangleMeshVolume(self.test_project_id, self.test_user_id, {
+            'id': self.test_vol_1_id,
+            'type': 'trimesh',
+            'mesh': [[[0, 0, 0], [4, 0, 0], [0, 4, 0], [0, 0, 4]],
+                     [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]],
+        }).save()
+        self.assertEqual(self.test_vol_1_id, volume_id)
+        volume = Volume.objects.get(pk=self.test_vol_1_id)
+        self.assertEqual('Test volume 1', volume.name)
+        self.assertTrue(volume.watertight)
+        # Stored as float32
+        self.assertAlmostEqual(64 / 6, volume.volume, places=5)
 
     def test_volume_edit_comment_only(self):
         self.fake_authentication()

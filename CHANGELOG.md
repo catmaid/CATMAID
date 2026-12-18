@@ -341,6 +341,9 @@ Miscellaneous:
 
 ### Bug fixes
 
+- Volumes: replacing the mesh of an existing volume on the server failed with
+  an "invalid geometry" error.
+
 - Image block stacks (e.g. N5): blocks that don't exist, i.e. have no data, are
   no longer requested again whenever the view is redrawn.
 

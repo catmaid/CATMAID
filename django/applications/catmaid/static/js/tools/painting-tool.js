@@ -294,15 +294,18 @@
         [PaintingTool.MODES.ERASE]: 'paint_button_erase',
       };
       let currentMode = controller.getInteractionMode();
+      // Paint, erase and fill are exclusive: fill paints with the fill brush.
+      let filling = currentMode === PaintingTool.MODES.PAINT && this.isFilling();
       for (let mode in buttons) {
         let button = document.getElementById(buttons[mode]);
         if (button) {
-          button.className = Number(mode) === currentMode ? 'button_active' : 'button';
+          let active = Number(mode) === currentMode && !filling;
+          button.className = active ? 'button_active' : 'button';
         }
       }
       let fillButton = document.getElementById('paint_button_fill');
       if (fillButton) {
-        fillButton.className = this.isFilling() ? 'button_active' : 'button';
+        fillButton.className = filling ? 'button_active' : 'button';
       }
     };
 

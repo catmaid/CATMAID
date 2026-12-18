@@ -96,6 +96,10 @@
       buttonName: "paint",
       buttonID: 'paint_button_paint',
       run: () => {
+        // Painting turns the fill brush off.
+        if (this.isFilling()) {
+          this.setBrushType(this.getBrush().shape);
+        }
         this.setInteractionMode(PaintingController.MODES.PAINT);
         return true;
       }
@@ -225,9 +229,13 @@
     };
 
     /**
-     * Set current interaction mode: move, paint or erase.
+     * Set current interaction mode: move, paint or erase. Erasing turns the
+     * fill brush off.
      */
     this.setInteractionMode = function(mode) {
+      if (mode === PaintingController.MODES.ERASE && this.isFilling()) {
+        this.setBrushType(this.getBrush().shape);
+      }
       let oldMode = currentMode;
       currentMode = mode;
       if (oldMode !== currentMode) {
@@ -282,7 +290,13 @@
       }
       rememberLastUsed('brush_type', type);
       this.trigger(PaintingController.EVENT_CHANGED);
-      if (activePaintingLayer) activePaintingLayer.drawCursor();
+      // Fill paints, it can't be combined with erasing or navigation.
+      if (type === CATMAID.PaintingLayer.BRUSH_FILL &&
+          currentMode !== PaintingController.MODES.PAINT) {
+        this.setInteractionMode(PaintingController.MODES.PAINT);
+      } else if (activePaintingLayer) {
+        activePaintingLayer.drawCursor();
+      }
     };
 
     this.isFilling = function() {

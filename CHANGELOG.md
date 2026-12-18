@@ -138,7 +138,9 @@ Painting tool:
   that reach the edge of the visible part of the section (e.g. after a click
   into empty space or if their boundary isn't fully visible) aren't filled, and
   neither are areas of hidden painting layers. Erase mode (O) paints the
-  background.
+  background. Paint, erase and fill are exclusive modes; in fill mode,
+  `Alt`+click erases the clicked area of the active label and `Ctrl`+`Alt`+click
+  that of any label.
   If "Overwrite" is unchecked (`I` toggles it), only unlabeled voxels are
   painted.
 

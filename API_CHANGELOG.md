@@ -72,7 +72,8 @@ included in this changelog.
   A triangle mesh in project coordinates from the voxels of a writable stack,
   optionally only of one `label`, on a `scale_level`: a closed surface
   (`method` `surface`) or the convex hull (`convexhull`). Options are
-  `closing`, `fill_holes`, `largest_only`, `min_size` and `smoothing`.
+  `closing`, `fill_holes`, `largest_only`, `min_size`, `smoothing` and
+  `simplify` (merge triangles in flat regions, default true).
 
 - `POST /{project_id}/writable-stacks/{writable_stack_id}/mesh-volume`:
   Create a mesh like `GET .../mesh` with a Celery task and store it as volume

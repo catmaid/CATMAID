@@ -16,8 +16,8 @@ from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
 from catmaid.control import painting_volumes
-from catmaid.control.painting_volumes import (clean_mask, mask_convex_hull,
-        mask_to_mesh)
+from catmaid.control.painting_volumes import (clean_mask, create_mesh,
+        mask_convex_hull, mask_to_mesh, simplify_planar)
 from catmaid.control.writable_stack import get_writable_stack_path, label_mode
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
@@ -122,6 +122,35 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         hull = trimesh.Trimesh(vertices=vertices, faces=faces)
         self.assertTrue(hull.is_watertight)
         np.testing.assert_array_equal([[-0.5, -0.5, -0.5], [2.5, 1.5, 2.5]], hull.bounds)
+
+    def test_simplify_planar(self):
+        # Marching cubes bevels the edges and corners of a box, its flat
+        # regions need only a few triangles (here 44 instead of 312).
+        box = np.ones((8, 5, 3), dtype=bool)
+        vertices, faces = mask_to_mesh(box)
+        simple_vertices, simple_faces = simplify_planar(vertices, faces)
+        self.assertTrue(closed_manifold(simple_vertices, simple_faces))
+        self.assertLess(len(simple_faces), len(faces) / 5)
+        before = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+        after = trimesh.Trimesh(vertices=simple_vertices, faces=simple_faces, process=False)
+        self.assertAlmostEqual(before.volume, after.volume)
+        np.testing.assert_allclose(before.bounds, after.bounds)
+        # Vertices aren't moved.
+        self.assertTrue(set(map(tuple, simple_vertices.tolist())) <=
+                        set(map(tuple, vertices.tolist())))
+
+        # Curved, smoothed surfaces stay the same, random shapes stay closed
+        # and keep their volume.
+        ball = (np.mgrid[-4:5, -4:5, -4:5] ** 2).sum(axis=0) <= 16
+        mesh = create_mesh(ball, smoothing=4)
+        self.assertEqual(len(mesh.faces), len(create_mesh(ball, smoothing=4, simplify=True).faces))
+        rng = np.random.default_rng(7)
+        for _ in range(10):
+            mask = rng.random((5, 4, 3)) < 0.6
+            mesh = create_mesh(mask)
+            simple = create_mesh(mask, simplify=True)
+            self.assertTrue(closed_manifold(simple.vertices, simple.faces))
+            self.assertAlmostEqual(mesh.volume, simple.volume)
 
     def test_clean_mask(self):
         mask = np.zeros((7, 7, 3), dtype=bool)
@@ -265,6 +294,14 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         result = self.mesh(ws, label='5', min_size=2, smoothing=4)
         self.assertEqual(18, result['n_voxels'])
         self.assertTrue(closed_manifold(*result['mesh']))
+
+        # Flat regions are simplified by default.
+        simple = self.mesh(ws, label='5', largest_only='true')
+        full = self.mesh(ws, label='5', largest_only='true', simplify='false')
+        self.assertLess(len(simple['mesh'][1]), len(full['mesh'][1]))
+        self.assertTrue(closed_manifold(*simple['mesh']))
+        self.assertAlmostEqual(trimesh.Trimesh(*full['mesh']).volume,
+                               trimesh.Trimesh(*simple['mesh']).volume, places=3)
 
         # The convex hull includes the whole voxels.
         result = self.mesh(ws, label='5', largest_only='true', method='convexhull')

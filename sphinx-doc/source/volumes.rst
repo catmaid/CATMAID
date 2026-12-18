@@ -141,8 +141,12 @@ holes enclosed in a section, e.g. of painted outlines) and only the largest
 object (of voxels that are connected, also diagonally) or objects with a
 minimum number of voxels kept. The method "Surface" creates a closed surface
 mesh with marching cubes on the voxel centers, which is always watertight and
-can be smoothed (Taubin's filter, which keeps the volume). "Convex hull"
-creates the convex hull of the voxels. At most
+can be smoothed (Taubin's filter, which keeps the volume). "Simplify" (on by
+default) then merges triangles in flat regions into bigger ones, without
+changing the shape: e.g. a flat side of a painted block needs only a few
+triangles instead of two per voxel. Smoothing rounds edges and corners, so
+that only the inner parts of flat regions stay flat. "Convex hull" creates the
+convex hull of the voxels. At most
 ``WRITABLE_STACK_MAX_MESH_VOXELS`` voxels of a scale level can be used (default
 2^27).
 

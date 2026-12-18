@@ -198,7 +198,8 @@ Painting tool:
 - Volume Manager: the new volume type "Painting layer / N5" creates a volume
   from the voxels of a painting layer: from all labels or one, on a chosen or
   automatically selected scale level, as closed surface (marching cubes,
-  always watertight, optionally smoothed) or as convex hull. Options keep only
+  always watertight, optionally smoothed, triangles in flat regions merged by
+  default) or as convex hull. Options keep only
   the largest object or objects of a minimum size, fill holes (enclosed in 3D
   or in each section) and close gaps. At most `WRITABLE_STACK_MAX_MESH_VOXELS`
   (default 2^27) voxels of a scale level are used. "Create in background"

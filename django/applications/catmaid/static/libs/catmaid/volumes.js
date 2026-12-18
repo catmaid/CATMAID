@@ -248,6 +248,7 @@
     this.set("largestOnly", CATMAID.tools.getDefined(options.largestOnly, false));
     this.set("minSize", options.minSize || 0);
     this.set("smoothing", CATMAID.tools.getDefined(options.smoothing, 4));
+    this.set("simplify", CATMAID.tools.getDefined(options.simplify, true));
     this.set("preview", CATMAID.tools.getDefined(options.preview, true));
     this.set("previewColor", CATMAID.tools.getDefined(options.previewColor, '#FFFFFF'));
     this.set("previewOpacity", CATMAID.tools.getDefined(options.previewOpacity, 0.7));
@@ -303,6 +304,7 @@
       largestOnly: this.largestOnly,
       minSize: this.minSize,
       smoothing: this.smoothing,
+      simplify: this.simplify,
     };
   };
 

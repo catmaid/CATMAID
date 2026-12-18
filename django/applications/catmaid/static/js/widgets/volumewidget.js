@@ -2667,6 +2667,12 @@
             "meshes, which keeps the volume. 0 turns this off.",
             function() { volume.set("smoothing", Math.max(0, parseInt(this.value, 10) || 0)); }));
 
+        $content.append(CATMAID.DOM.createCheckboxSetting("Simplify",
+            volume.simplify, "If checked, triangles of surface meshes in flat " +
+            "regions are merged into bigger ones, without changing the shape. " +
+            "With smoothing, only the inner parts of flat regions stay flat.",
+            function() { volume.set("simplify", this.checked); }));
+
         let layers = new Map();
 
         let replaceOptions = function(select, options, value) {

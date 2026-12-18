@@ -144,8 +144,8 @@
    * label of a writable stack. Options: `label` (any label if empty),
    * `scaleLevel` (automatic if undefined), `method` ('surface' or
    * 'convexhull'), `closing` (iterations), `fillHoles` ('none', '3d' or
-   * 'section'), `largestOnly`, `minSize` (voxels) and `smoothing`
-   * (iterations). Resolves with the "mesh" ([vertices, faces]), the used
+   * 'section'), `largestOnly`, `minSize` (voxels), `smoothing` (iterations)
+   * and `simplify` (merge triangles in flat regions, default true). Resolves with the "mesh" ([vertices, faces]), the used
    * "scale_level", "n_voxels", "n_objects", "n_kept_objects" and
    * "watertight".
    */
@@ -170,7 +170,7 @@
   };
 
   function meshParams({label, scaleLevel, method, closing, fillHoles, largestOnly,
-      minSize, smoothing}) {
+      minSize, smoothing, simplify}) {
     let params = {};
     if (label !== undefined && label !== null && label !== '') params.label = String(label);
     if (scaleLevel !== undefined && scaleLevel !== null && scaleLevel !== 'auto') {
@@ -182,6 +182,8 @@
     if (largestOnly) params.largest_only = true;
     if (minSize) params.min_size = minSize;
     if (smoothing) params.smoothing = smoothing;
+    // The back-end simplifies by default.
+    if (simplify === false) params.simplify = false;
     return params;
   }
 

@@ -12,6 +12,7 @@ coordinates along X and Y, section k is at stack coordinate k. Voxels are
 inside a volume if their center (i + 0.5, j + 0.5, k) is.
 """
 
+import collections
 import datetime
 import functools
 import itertools
@@ -19,7 +20,7 @@ import logging
 import math
 import os
 import shutil
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 from scipy import ndimage
@@ -676,15 +677,167 @@ def mask_convex_hull(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return np.asarray(hull.vertices), np.asarray(hull.faces)
 
 
+Vec3 = Tuple[float, float, float]
+
+
+def _sub(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a: Vec3, b: Vec3) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a: Vec3, b: Vec3) -> Vec3:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _length(a: Vec3) -> float:
+    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+
+
+def simplify_planar(vertices: np.ndarray, faces: np.ndarray, tolerance: float = 1e-6,
+                    max_valence: int = 24) -> Tuple[np.ndarray, np.ndarray]:
+    """Merge triangles in flat regions of a closed, manifold mesh without
+    changing its shape, with half-edge collapses: a vertex whose triangles
+    are all in one plane is merged into a neighbor, and a vertex on a straight
+    edge between two flat regions into a neighbor on this edge, if all its
+    other triangles stay in their plane, keep their orientation and the mesh
+    stays manifold. Vertices aren't moved. Normals can differ by about this
+    angle (radians). Vertices get at most max_valence triangles this way,
+    which keeps the work per collapse small (and avoids very thin triangles).
+    """
+    positions: List[Vec3] = [tuple(p) for p in np.asarray(vertices, dtype=np.float64).tolist()]  # type: ignore
+    face_list: List[Optional[Tuple[int, int, int]]] = \
+            [(int(a), int(b), int(c)) for a, b, c in np.asarray(faces).tolist()]
+    vertex_faces: List[Set[int]] = [set() for _ in range(len(positions))]
+    for f, face in enumerate(face_list):
+        for v in face:  # type: ignore
+            vertex_faces[v].add(f)
+    min_dot = math.cos(tolerance)
+
+    def unit_normal(a: int, b: int, c: int) -> Tuple[Vec3, float]:
+        pa = positions[a]
+        n = _cross(_sub(positions[b], pa), _sub(positions[c], pa))
+        length = _length(n)
+        if length > 0:
+            n = (n[0] / length, n[1] / length, n[2] / length)
+        return n, length
+
+    normal_list: List[Vec3] = [unit_normal(*face)[0] for face in face_list]  # type: ignore
+
+    def try_collapse(v: int) -> Optional[List[int]]:
+        ring_faces = vertex_faces[v]
+        if len(ring_faces) < 3:
+            return None
+        following: Dict[int, Tuple[int, int]] = {}
+        for f in ring_faces:
+            a, b, c = face_list[f]  # type: ignore
+            x, y = (b, c) if a == v else ((c, a) if b == v else (a, b))
+            if x in following:
+                return None
+            following[x] = (y, f)
+        # The ring around v: vertices x_i and faces (v, x_i, x_i+1)
+        start = next(iter(following))
+        ring, ring_face_order = [start], [following[start][1]]
+        while following[ring[-1]][0] != start:
+            ring.append(following[ring[-1]][0])
+            ring_face_order.append(following[ring[-1]][1])
+            if len(ring) > len(ring_faces):
+                return None
+        if len(ring) != len(ring_faces):
+            return None
+
+        normals = [normal_list[f] for f in ring_face_order]
+        clusters = [0 if _dot(n, normals[0]) >= min_dot else 1 for n in normals]
+        second = next((n for n, c in zip(normals, clusters) if c == 1), None)
+        if second is not None and any(c == 1 and _dot(n, second) < min_dot
+                                      for n, c in zip(normals, clusters)):
+            return None
+        n = len(ring)
+        if second is None:
+            # All triangles in one plane, any neighbor can be the target.
+            targets = list(range(n))
+        else:
+            # Two planes that meet along a straight line through v: collapse
+            # along this line.
+            targets = [i for i in range(n) if clusters[i] != clusters[i - 1]]
+            if len(targets) != 2:
+                return None
+            center = positions[v]
+            da = _sub(positions[ring[targets[0]]], center)
+            db = _sub(positions[ring[targets[1]]], center)
+            if _dot(da, db) >= 0 or \
+                    _length(_cross(da, db)) > tolerance * _length(da) * _length(db):
+                return None
+
+        ring_set = set(ring)
+        # Merge into the neighbor with the fewest triangles first. The target
+        # loses two triangles and gets the n - 2 others.
+        targets = [i for i in targets if len(vertex_faces[ring[i]]) + n - 4 <= max_valence]
+        targets.sort(key=lambda i: len(vertex_faces[ring[i]]))
+        for i in targets:
+            u = ring[i]
+            # Link condition: u and v only share the two vertices opposite of
+            # their edge.
+            u_neighbors = {w for f in vertex_faces[u] for w in face_list[f]}  # type: ignore
+            if (u_neighbors & ring_set) - {u} != {ring[i - 1], ring[(i + 1) % n]}:
+                continue
+            new_faces = []
+            pu = positions[u]
+            for k in range(n):
+                x, y = ring[k], ring[(k + 1) % n]
+                if u == x or u == y:
+                    continue
+                normal, length = unit_normal(u, x, y)
+                # Same plane and orientation as before, not degenerate
+                if _dot(normal, normals[k]) < min_dot or length <= tolerance * \
+                        _length(_sub(positions[x], pu)) * _length(_sub(positions[y], pu)):
+                    break
+                new_faces.append((ring_face_order[k], (u, x, y), normal))
+            else:
+                for f in ring_faces:
+                    for w in face_list[f]:  # type: ignore
+                        if w != v:
+                            vertex_faces[w].discard(f)
+                    face_list[f] = None
+                vertex_faces[v] = set()
+                for f, face, normal in new_faces:
+                    face_list[f] = face
+                    normal_list[f] = normal
+                    for w in face:
+                        vertex_faces[w].add(f)
+                return ring
+        return None
+
+    queue = collections.deque(range(len(positions)))
+    queued = [True] * len(positions)
+    while queue:
+        v = queue.popleft()
+        queued[v] = False
+        changed = try_collapse(v)
+        if changed:
+            for x in changed:
+                if not queued[x]:
+                    queued[x] = True
+                    queue.append(x)
+
+    remaining = np.array([f for f in face_list if f is not None], dtype=np.int64).reshape(-1, 3)
+    used, new_faces = np.unique(remaining, return_inverse=True)
+    return np.asarray(vertices, dtype=np.float64)[used], new_faces.reshape(-1, 3)
+
+
 class TooManyFacesError(ValueError):
     pass
 
 
 def create_mesh(mask: np.ndarray, method: str = 'surface', smoothing: int = 0,
-                max_faces: int = MAX_MESH_FACES) -> trimesh.Trimesh:
+                max_faces: int = MAX_MESH_FACES, simplify: bool = False) -> trimesh.Trimesh:
     """A surface mesh or the convex hull of the voxels of a mask, in voxels of
     the mask. Surface meshes are smoothed with this many iterations of
-    Taubin's filter, which keeps the volume.
+    Taubin's filter, which keeps the volume, and with simplify, triangles in
+    flat regions are merged afterwards (see simplify_planar()). Smoothing
+    keeps the inner parts of flat regions flat.
     """
     if method == 'surface':
         vertices, faces = mask_to_mesh(mask)
@@ -695,6 +848,9 @@ def create_mesh(mask: np.ndarray, method: str = 'surface', smoothing: int = 0,
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
         if smoothing > 0:
             trimesh.smoothing.filter_taubin(mesh, iterations=smoothing)
+        if simplify:
+            vertices, faces = simplify_planar(mesh.vertices, mesh.faces)
+            mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
         return mesh
     if method == 'convexhull':
         vertices, faces = mask_convex_hull(mask)
@@ -1069,6 +1225,7 @@ def parse_mesh_options(params, dtype: str, n_levels: int) -> Dict[str, Any]:
         'largest_only': bool(get_request_bool(params, 'largest_only', False)),
         'min_size': get_int_param(params, 'min_size', 0, 0),
         'smoothing': get_int_param(params, 'smoothing', 0, 0, 100),
+        'simplify': bool(get_request_bool(params, 'simplify', True)),
     }
 
 
@@ -1095,7 +1252,8 @@ def painting_layer_mesh(volume: LabelVolume, link: ProjectStack,
         coarser = auto and scale_level < len(volume.levels) - 1
         try:
             mesh = create_mesh(mask, options['method'], options['smoothing'],
-                               min(auto_faces, MAX_MESH_FACES) if coarser else MAX_MESH_FACES) \
+                               min(auto_faces, MAX_MESH_FACES) if coarser else MAX_MESH_FACES,
+                               options.get('simplify', False)) \
                     if mask.size else None
             break
         except TooManyFacesError:
@@ -1180,6 +1338,13 @@ def writable_stack_mesh(request:HttpRequest, project_id, writable_stack_id) -> J
     - name: smoothing
       description: Iterations of Taubin smoothing of surface meshes (default 0)
       type: integer
+      paramType: query
+      required: false
+    - name: simplify
+      description: |
+        Merge triangles of surface meshes in flat regions, without changing
+        the shape (default true).
+      type: boolean
       paramType: query
       required: false
     """

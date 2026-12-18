@@ -62,12 +62,20 @@ included in this changelog.
   stack (`stack_id`), each volume with its own label, optionally one writable
   stack per volume (`separate`). Label volumes (`type` `label`, default) get
   new labels of the label space of the stack, raw volumes labels 1, 2, ...
+  Big exports are rasterized by Celery tasks (`background` in the response),
+  the writable stacks have the `status` `rasterizing` in their metadata until
+  then, which blocks writes. The volumes, labels and voxel counts are stored as
+  `source_volumes` in the metadata.
 
 - `GET /{project_id}/writable-stacks/{writable_stack_id}/mesh`:
   A triangle mesh in project coordinates from the voxels of a writable stack,
   optionally only of one `label`, on a `scale_level`: a closed surface
   (`method` `surface`) or the convex hull (`convexhull`). Options are
   `closing`, `fill_holes`, `largest_only`, `min_size` and `smoothing`.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/mesh-volume`:
+  Create a mesh like `GET .../mesh` with a Celery task and store it as volume
+  (`name`, `comment`). The user gets a message when it is done.
 
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).

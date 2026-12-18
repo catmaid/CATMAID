@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pyn5
@@ -14,12 +15,13 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
+from catmaid.control import painting_volumes
 from catmaid.control.painting_volumes import (clean_mask, mask_convex_hull,
         mask_to_mesh)
 from catmaid.control.writable_stack import get_writable_stack_path, label_mode
 from catmaid.fields import Double3D, Integer3D
-from catmaid.models import (Project, ProjectStack, Stack, User, WritableStack,
-        WritableStackShare)
+from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
+        Stack, User, Volume, WritableStack, WritableStackShare)
 
 from .common import CatmaidApiTestCase
 from .test_writable_stacks import encode_n5_block
@@ -153,7 +155,10 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         self.assertStatus(response)
         result = json.loads(response.content.decode('utf-8'))
         self.assertEqual(1, len(result['writable_stacks']))
+        self.assertFalse(result['background'])
         ws = result['writable_stacks'][0]
+        self.assertNotIn('status', ws['metadata'])
+        self.assertEqual([96, 48], [v['n_voxels'] for v in ws['metadata']['source_volumes']])
         self.assertEqual('Export', ws['name'])
         self.assertEqual('label', ws['metadata']['type'])
         self.assertEqual('uint32', ws['metadata']['dtype'])
@@ -303,3 +308,113 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         self.assertEqual(403, response.status_code)
         WritableStackShare.objects.create(writable_stack_id=ws['id'], user=other)
         self.assertEqual(20, self.mesh(ws)['n_voxels'])
+
+    def test_background_export(self):
+        self.fake_authentication()
+        box_a = self.add_box('Box A', (108, 208, 980), (140, 224, 1100))
+        box_b = self.add_box('Box B', (132, 216, 1020), (164, 240, 1060))
+        task = painting_volumes.rasterize_writable_stack_task
+
+        # Big exports are rasterized by a Celery task.
+        with override_settings(WRITABLE_STACK_SYNC_EXPORT_VOXELS=100), \
+                mock.patch.object(task, 'apply_async') as apply_async:
+            response = self.export([box_a, box_b])
+        self.assertStatus(response)
+        result = json.loads(response.content.decode('utf-8'))
+        self.assertTrue(result['background'])
+        self.assertEqual([None, None], [v['n_voxels'] for v in result['volumes']])
+        ws = result['writable_stacks'][0]
+        self.assertEqual('rasterizing', ws['metadata']['status'])
+        apply_async.assert_called_once_with((ws['id'], self.test_user_id), retry=False)
+
+        # Until it is done, the data can't be changed.
+        response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/merge-labels',
+                                    {'source': '1', 'target': '2'})
+        self.assertEqual(400, response.status_code)
+
+        n_messages = Message.objects.filter(user_id=self.test_user_id).count()
+        task(ws['id'], self.test_user_id)
+        response = self.client.get(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/')
+        ws = json.loads(response.content.decode('utf-8'))
+        self.assertNotIn('status', ws['metadata'])
+        self.assertEqual([96, 48], [v['n_voxels'] for v in ws['metadata']['source_volumes']])
+        label_a, label_b = [int(v['label']) for v in result['volumes']]
+        expected = np.zeros((20, 12, 3), dtype=np.uint32)
+        expected[2:10, 2:6, 0:3] = label_a
+        expected[8:16, 4:10, 1] = label_b
+        np.testing.assert_array_equal(expected, self.read_level(ws, 0))
+        message = Message.objects.filter(user_id=self.test_user_id).order_by('-id').first()
+        self.assertEqual(n_messages + 1, Message.objects.filter(user_id=self.test_user_id).count())
+        self.assertEqual('Painting layer created', message.title)
+
+        # If the task fails, the painting layer and its labels are deleted.
+        with override_settings(WRITABLE_STACK_SYNC_EXPORT_VOXELS=100), \
+                mock.patch.object(task, 'apply_async'):
+            response = self.export([box_a], name='Failing')
+        failing = json.loads(response.content.decode('utf-8'))
+        ws_id = failing['writable_stacks'][0]['id']
+        failing_label = int(failing['volumes'][0]['label'])
+        root = get_writable_stack_path(failing['writable_stacks'][0]['path'])
+        self.assertTrue(os.path.isdir(root))
+        Volume.objects.filter(pk=box_a).delete()
+        task(ws_id, self.test_user_id)
+        self.assertFalse(WritableStack.objects.filter(pk=ws_id).exists())
+        self.assertFalse(ClassInstance.objects.filter(pk=failing_label).exists())
+        self.assertFalse(os.path.exists(root))
+        message = Message.objects.filter(user_id=self.test_user_id).order_by('-id').first()
+        self.assertEqual('Painting layer could not be created', message.title)
+        self.assertIn('Unknown volumes', message.text)
+
+        # Without Celery, nothing is created.
+        n_layers = WritableStack.objects.count()
+        with override_settings(WRITABLE_STACK_SYNC_EXPORT_VOXELS=10), \
+                mock.patch.object(task, 'apply_async', side_effect=OSError('No broker')):
+            response = self.export([box_b])
+        self.assertNotEqual(200, response.status_code)
+        self.assertIn('Celery', response.content.decode('utf-8'))
+        self.assertEqual(n_layers, WritableStack.objects.count())
+
+    def test_background_mesh_volume(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        self.paint_voxels(ws, {(x, y, z): 5 for x in range(1, 4) for y in range(1, 4)
+                               for z in (0, 1)})
+        task = painting_volumes.create_mesh_volume_task
+        url = f'/{self.test_project_id}/writable-stacks/{ws["id"]}/mesh-volume'
+
+        with mock.patch.object(task, 'apply_async') as apply_async:
+            response = self.client.post(url, {'name': 'From painting', 'label': '5',
+                                              'smoothing': '2', 'largest_only': 'true'})
+        self.assertStatus(response)
+        args = apply_async.call_args[0][0]
+        self.assertEqual((self.test_project_id, self.test_user_id, ws['id']), args[:3])
+        self.assertEqual(5, args[3]['label'])
+        self.assertTrue(args[3]['largest_only'])
+        self.assertEqual(('From painting', ''), args[4:])
+
+        task(*args)
+        volume = Volume.objects.get(project_id=self.test_project_id, name='From painting')
+        response = self.client.get(f'/{self.test_project_id}/volumes/{volume.id}/')
+        bbox = json.loads(response.content.decode('utf-8'))['bbox']
+        self.assertLess(abs(bbox['min']['x'] - 104), 1)
+        self.assertLess(abs(bbox['max']['z'] - 1060), 5)
+        # Saving computes area, volume and watertightness.
+        self.assertTrue(volume.watertight)
+        message = Message.objects.filter(user_id=self.test_user_id).order_by('-id').first()
+        self.assertEqual('Volume created', message.title)
+
+        # Errors are reported as message.
+        task(self.test_project_id, self.test_user_id, ws['id'], dict(args[3], label=7),
+             'Nothing', '')
+        self.assertFalse(Volume.objects.filter(name='Nothing').exists())
+        message = Message.objects.filter(user_id=self.test_user_id).order_by('-id').first()
+        self.assertEqual('Volume could not be created', message.title)
+
+        for params in ({'label': '5'}, {'name': 'x', 'method': 'other'},
+                       {'name': 'x', 'scale_level': '9'}):
+            with mock.patch.object(task, 'apply_async') as apply_async:
+                self.assertEqual(400, self.client.post(url, params).status_code, params)
+            apply_async.assert_not_called()
+        with mock.patch.object(task, 'apply_async', side_effect=OSError('No broker')):
+            response = self.client.post(url, {'name': 'x'})
+        self.assertNotEqual(200, response.status_code)

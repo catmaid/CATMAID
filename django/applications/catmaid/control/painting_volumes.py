@@ -3,17 +3,21 @@
 and painting layers (writable stacks, see catmaid.control.writable_stack).
 
 Volumes are rasterized into new painting layers, each volume with its own
-label. The other way around, the voxels of a label of a painting layer become
-a volume: a surface mesh (marching cubes) or their convex hull.
+label, big ones by Celery tasks. The other way around, the voxels of a label
+of a painting layer become a volume: a surface mesh (marching cubes) or their
+convex hull, big ones also by Celery tasks.
 
 Coordinates: voxel i of scale level zero covers [i, i + 1) in stack
 coordinates along X and Y, section k is at stack coordinate k. Voxels are
 inside a volume if their center (i + 0.5, j + 0.5, k) is.
 """
 
+import datetime
 import functools
 import itertools
+import logging
 import math
+import os
 import shutil
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -21,31 +25,46 @@ import numpy as np
 from scipy import ndimage
 import trimesh
 
+from celery import shared_task
+
 from django.conf import settings
 from django.db import transaction
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.html import escape
 
 from rest_framework.decorators import api_view
 
+from catmaid.consumers import msg_user
 from catmaid.control.authentication import requires_user_role
 from catmaid.control.common import ConfigurationError, get_request_bool, get_request_list
 from catmaid.control.label_space import add_label
-from catmaid.control.volume import get_volume_data
+from catmaid.control.message import notify_user
+from catmaid.control.volume import TriangleMeshVolume, get_volume_data
 from catmaid.control.writable_stack import (DEFAULT_DATASET,
-        DEFAULT_LABEL_COLORS, LabelVolume, create_writable_stack,
-        decode_n5_block, get_readable_writable_stack, get_writable_stack_path,
-        label_mode, n5_writing_enabled, parse_label_value, read_locked,
-        writable_stack_info)
-from catmaid.models import Project, ProjectStack, Stack, UserRole
+        DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, LabelVolume,
+        create_writable_stack, decode_n5_block, get_readable_writable_stack,
+        get_writable_stack_path, label_mode, n5_writing_enabled,
+        parse_label_value, read_locked, writable_stack_info)
+from catmaid.history import record_action
+from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
+        Stack, UserRole, WritableStack)
+
+
+logger = logging.getLogger(__name__)
 
 
 # Volumes are rasterized on scale level zero. At most this many voxels of it
-# can be in the bounding box of the exported volumes.
-DEFAULT_MAX_EXPORT_VOXELS = 2**30
+# can be in the bounding box of the exported volumes. Exports with at most
+# DEFAULT_SYNC_EXPORT_VOXELS voxels are rasterized right away, bigger ones by
+# Celery tasks.
+DEFAULT_MAX_EXPORT_VOXELS = 2**33
+DEFAULT_SYNC_EXPORT_VOXELS = 2**26
 # Meshes are created from at most this many voxels (the bounding box of the
-# painted blocks on the used scale level).
+# painted blocks on the used scale level), in the background from at most
+# DEFAULT_MAX_BACKGROUND_MESH_VOXELS.
 DEFAULT_MAX_MESH_VOXELS = 2**27
+DEFAULT_MAX_BACKGROUND_MESH_VOXELS = 2**28
 # Without explicit scale level, the finest scale level with at most this many
 # voxels is used, whose surface mesh has at most AUTO_MESH_FACES triangles.
 AUTO_MESH_VOXELS = 2**23
@@ -699,6 +718,143 @@ def get_int_param(params, name: str, default: int, min_value: int = 0,
     return value
 
 
+def send_message(user_id: int, title: str, text: str) -> None:
+    """Store a message for a user and let their clients know."""
+    message = Message.objects.create(user_id=user_id, title=title, text=text,
+                                     action='', read=False)
+    notify_user(user_id, message.id, message.title)
+
+
+def notify_writable_stack_changed(user_id: int, project_id: int,
+                                  writable_stack_id: int, deleted: bool = False) -> None:
+    """Let the clients of a user know that a writable stack changed, e.g. to
+    update their lists of painting layers.
+    """
+    try:
+        msg_user(user_id, 'writable-stack-changed', {
+            'project_id': int(project_id),
+            'writable_stack_id': int(writable_stack_id),
+            'deleted': deleted,
+        })
+    except Exception as e:
+        logger.error('Could not send async message to user')
+        logger.exception(e)
+
+
+def make_rasters(link: ProjectStack, volume_ids: Sequence[int]) -> Tuple[List[Raster], Dict[int, Any]]:
+    """Rasters (in the order of the volume IDs) and data of volumes."""
+    volumes = get_volume_data(link.project_id, list(volume_ids))
+    missing = [v for v in volume_ids if v not in volumes]
+    if missing:
+        raise ValueError(f'Unknown volumes: {", ".join(map(str, missing))}')
+    stack = link.stack
+    dims = np.array([stack.dimension.x, stack.dimension.y, stack.dimension.z])
+    rasters = []
+    for volume_id in volume_ids:
+        v = volumes[volume_id]
+        vertices = project_to_stack(link, np.array(v['vertices'], dtype=np.float64).reshape(-1, 3))
+        faces = np.array(v['faces'], dtype=np.int64).reshape(-1, 3)
+        rasters.append(Raster(vertices, faces, dims))
+    return rasters, volumes
+
+
+def raster_voxels(rasters: Sequence[Raster]) -> int:
+    """The number of voxels in the bounding box of rasters."""
+    non_empty = [r for r in rasters if not r.is_empty()]
+    if not non_empty:
+        return 0
+    lo = np.min([r.min for r in non_empty], axis=0)
+    hi = np.max([r.max for r in non_empty], axis=0)
+    return int(np.prod(hi - lo))
+
+
+def rasterize_writable_stack(writable_stack: WritableStack,
+                             rasters: Optional[List[Raster]] = None) -> List[int]:
+    """Rasterize the volumes in the "source_volumes" metadata of a new
+    writable stack into it. Returns the number of voxels of each volume.
+    """
+    sources = writable_stack.metadata['source_volumes']
+    if rasters is None:
+        link = get_xy_project_stack(writable_stack.project_id, writable_stack.stack_id)
+        rasters, _ = make_rasters(link, [s['volume_id'] for s in sources])
+    dtype = writable_stack.metadata.get('dtype', 'uint32')
+    values = [parse_label_value(s['label'], dtype) for s in sources]
+    root = get_writable_stack_path(writable_stack.path)
+    volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+    return rasterize_volumes(volume, rasters, values)
+
+
+def finish_writable_stack(writable_stack_id: int, counts: Sequence[int]) -> Optional[WritableStack]:
+    """Store the voxel counts of a rasterized writable stack and mark it as
+    complete. Returns None if it was deleted in the meantime.
+    """
+    with transaction.atomic():
+        writable_stack = WritableStack.objects.select_for_update() \
+                .filter(pk=writable_stack_id).first()
+        if writable_stack is None:
+            return None
+        for source, count in zip(writable_stack.metadata['source_volumes'], counts):
+            source['n_voxels'] = int(count)
+        writable_stack.metadata.pop('status', None)
+        writable_stack.metadata['last_update_time'] = \
+                datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
+        writable_stack.save()
+    return writable_stack
+
+
+def delete_writable_stack(writable_stack_id: int, user_id: int) -> None:
+    """Delete a writable stack that couldn't be created, with its data and
+    the labels created for it.
+    """
+    with transaction.atomic():
+        writable_stack = WritableStack.objects.filter(pk=writable_stack_id).first()
+        if writable_stack is None:
+            return
+        record_action(user_id, 'writablestacks.from_volumes', writable_stack.project_id)
+        if writable_stack.metadata.get('type') == 'label':
+            label_ids = [int(s['label']) for s in writable_stack.metadata.get('source_volumes', [])]
+            ClassInstance.objects.filter(id__in=label_ids, user_id=user_id,
+                    class_column__class_name='volumelabel').delete()
+        path = writable_stack.path
+        writable_stack.delete()
+    root = os.path.realpath(get_writable_stack_path(path))
+    base_path = os.path.realpath(get_writable_stack_path(''))
+    if path and root.startswith(base_path + os.sep):
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@shared_task()
+def rasterize_writable_stack_task(writable_stack_id: int, user_id: int) -> str:
+    """Rasterize the volumes of a writable stack that was created by
+    volumes_to_writable_stacks() as Celery task. The user gets a message when
+    it is done. If it fails, the writable stack is deleted.
+    """
+    writable_stack = WritableStack.objects.filter(pk=writable_stack_id).first()
+    if writable_stack is None:
+        return 'The painting layer was deleted'
+    project_id = writable_stack.project_id
+    name = writable_stack.name
+    try:
+        counts = rasterize_writable_stack(writable_stack)
+    except Exception as e:
+        logger.exception(e)
+        delete_writable_stack(writable_stack_id, user_id)
+        send_message(user_id, 'Painting layer could not be created',
+                     f'The painting layer "{escape(name)}" could not be created '
+                     f'from volumes: {escape(str(e))}')
+        notify_writable_stack_changed(user_id, project_id, writable_stack_id, deleted=True)
+        return f'Error: {e}'
+
+    if finish_writable_stack(writable_stack_id, counts) is None:
+        return 'The painting layer was deleted'
+    send_message(user_id, 'Painting layer created',
+                 f'{len(counts)} volume(s) are rasterized into the painting layer '
+                 f'"{escape(name)}".')
+    notify_writable_stack_changed(user_id, project_id, writable_stack_id)
+    return f'Rasterized {sum(counts)} voxels'
+
+
+@transaction.non_atomic_requests
 @api_view(['POST'])
 @requires_user_role(UserRole.Annotate)
 def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
@@ -710,11 +866,20 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
     volumes overlap, later volumes win. Label volumes get a new label in the
     label space of the stack for each volume, named after it. Raw volumes get
     labels 1, 2, ... with the names of the volumes. Volumes that aren't
-    closed (watertight) can give wrong results.
+    closed (watertight) can give wrong results. The volumes, their labels and
+    voxel counts are stored as "source_volumes" in the metadata.
 
-    Returns the new painting layers ("writable_stacks") and for each volume
-    its "label" (as string), the "writable_stack_id" and the number of voxels
-    inside it ("n_voxels").
+    If the bounding box of the volumes has more than
+    WRITABLE_STACK_SYNC_EXPORT_VOXELS voxels, the painting layers are
+    rasterized by Celery tasks ("background" is true then). Until a task is
+    done, a painting layer has the "status" "rasterizing" in its metadata and
+    its data can't be changed. The user gets a message when it is done, and
+    the painting layer is deleted if it fails.
+
+    Returns the new painting layers ("writable_stacks"), whether they are
+    rasterized in the "background" and for each volume its "label" (as
+    string), the "writable_stack_id" and the number of voxels inside it
+    ("n_voxels", null in the background).
     ---
     parameters:
     - name: project_id
@@ -774,89 +939,170 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
         raise ValueError('The type needs to be "label" or "raw"')
     separate = get_request_bool(request.POST, 'separate', False)
 
-    volumes = get_volume_data(project.id, volume_ids)
-    missing = [v for v in volume_ids if v not in volumes]
-    if missing:
-        raise ValueError(f'Unknown volumes: {", ".join(map(str, missing))}')
-
-    dims = np.array([stack.dimension.x, stack.dimension.y, stack.dimension.z])
-    rasters = []
-    for volume_id in volume_ids:
-        v = volumes[volume_id]
-        vertices = project_to_stack(link, np.array(v['vertices'], dtype=np.float64).reshape(-1, 3))
-        faces = np.array(v['faces'], dtype=np.int64).reshape(-1, 3)
-        rasters.append(Raster(vertices, faces, dims))
-
+    rasters, volumes = make_rasters(link, volume_ids)
     max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_EXPORT_VOXELS',
                          DEFAULT_MAX_EXPORT_VOXELS)
+    sync_voxels = getattr(settings, 'WRITABLE_STACK_SYNC_EXPORT_VOXELS',
+                          DEFAULT_SYNC_EXPORT_VOXELS)
     groups = [[i] for i in range(len(volume_ids))] if separate else \
             [list(range(len(volume_ids)))]
-    for group in groups:
-        non_empty = [rasters[i] for i in group if not rasters[i].is_empty()]
-        if not non_empty:
-            continue
-        lo = np.min([r.min for r in non_empty], axis=0)
-        hi = np.max([r.max for r in non_empty], axis=0)
-        n_voxels = int(np.prod(hi - lo))
+    group_voxels = [raster_voxels([rasters[i] for i in group]) for group in groups]
+    for n_voxels in group_voxels:
         if n_voxels > max_voxels:
             raise ValueError(f'The bounding box of the volumes has {n_voxels} '
                              f'voxels on scale level zero, at most {max_voxels} '
                              'can be rasterized')
+    background = sum(group_voxels) > sync_voxels
 
-    created_paths = []
-    result_volumes = []
     writable_stacks = []
-    try:
-        with transaction.atomic():
-            for group in groups:
-                if separate:
-                    layer_name = f'{name} {volumes[volume_ids[group[0]]]["name"]}'
-                else:
-                    layer_name = name
-                if volume_type == 'label':
-                    dtype = 'uint32'
-                    labels: List[Dict[str, Any]] = []
-                    values = []
-                    for i in group:
-                        label, _ = add_label(project.id, stack, request.user,
-                                             volumes[volume_ids[i]]['name'])
-                        values.append(label.id)
-                    if max(values) > np.iinfo(np.uint32).max:
-                        dtype = 'uint64'
-                else:
-                    dtype = 'uint8' if len(group) < 2**8 else 'uint16'
-                    if len(group) >= 2**16:
-                        raise ValueError('Raw volumes can have at most 65535 labels')
-                    values = list(range(1, len(group) + 1))
-                    labels = [{
-                        'value': str(value),
-                        'name': volumes[volume_ids[i]]['name'],
-                        'color': DEFAULT_LABEL_COLORS[n % len(DEFAULT_LABEL_COLORS)],
-                    } for n, (i, value) in enumerate(zip(group, values))]
+    with transaction.atomic():
+        record_action(request.user.id, 'writablestacks.from_volumes', project.id)
+        for group in groups:
+            if separate:
+                layer_name = f'{name} {volumes[volume_ids[group[0]]]["name"]}'
+            else:
+                layer_name = name
+            if volume_type == 'label':
+                labels: List[Dict[str, Any]] = []
+                values = []
+                for i in group:
+                    label, _ = add_label(project.id, stack, request.user,
+                                         volumes[volume_ids[i]]['name'])
+                    values.append(label.id)
+                dtype = 'uint64' if max(values) > np.iinfo(np.uint32).max else 'uint32'
+            else:
+                if len(group) >= 2**16:
+                    raise ValueError('Raw volumes can have at most 65535 labels')
+                dtype = 'uint8' if len(group) < 2**8 else 'uint16'
+                values = list(range(1, len(group) + 1))
+                labels = [{
+                    'value': str(value),
+                    'name': volumes[volume_ids[i]]['name'],
+                    'color': DEFAULT_LABEL_COLORS[n % len(DEFAULT_LABEL_COLORS)],
+                } for n, (i, value) in enumerate(zip(group, values))]
 
-                writable_stack = create_writable_stack(request.user, project, stack,
-                        layer_name, {'type': volume_type, 'dtype': dtype, 'labels': labels})
-                root = get_writable_stack_path(writable_stack.path)
-                created_paths.append(root)
-                volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
-                counts = rasterize_volumes(volume, [rasters[i] for i in group], values)
-                writable_stacks.append(writable_stack)
-                for i, value, count in zip(group, values, counts):
-                    result_volumes.append({
-                        'volume_id': volume_ids[i],
-                        'writable_stack_id': writable_stack.id,
-                        'label': str(value),
-                        'n_voxels': count,
-                    })
-    except BaseException:
-        for path in created_paths:
-            shutil.rmtree(path, ignore_errors=True)
+            writable_stack = create_writable_stack(request.user, project, stack,
+                    layer_name, {'type': volume_type, 'dtype': dtype, 'labels': labels})
+            writable_stack.metadata['source_volumes'] = [{
+                'volume_id': volume_ids[i],
+                'name': volumes[volume_ids[i]]['name'],
+                'label': str(value),
+            } for i, value in zip(group, values)]
+            if background:
+                writable_stack.metadata['status'] = STATUS_RASTERIZING
+            writable_stack.save()
+            writable_stacks.append((writable_stack, group))
+
+    # The painting layers exist now, also for other processes.
+    try:
+        if background:
+            for writable_stack, _ in writable_stacks:
+                # Fail right away without broker, instead of retrying.
+                rasterize_writable_stack_task.apply_async(
+                        (writable_stack.id, request.user.id), retry=False)
+        else:
+            for writable_stack, group in writable_stacks:
+                counts = rasterize_writable_stack(writable_stack, [rasters[i] for i in group])
+                finish_writable_stack(writable_stack.id, counts)
+    except BaseException as e:
+        for writable_stack, _ in writable_stacks:
+            delete_writable_stack(writable_stack.id, request.user.id)
+        if background and not isinstance(e, (KeyboardInterrupt, SystemExit)):
+            logger.exception(e)
+            raise ConfigurationError('The volumes are too big to be rasterized '
+                    'right away, but background tasks (Celery) aren\'t available: '
+                    f'{e}')
         raise
 
+    result_writable_stacks = []
+    result_volumes = []
+    for writable_stack, _ in writable_stacks:
+        writable_stack.refresh_from_db()
+        result_writable_stacks.append(writable_stack_info(writable_stack, request.user))
+        for source in writable_stack.metadata['source_volumes']:
+            result_volumes.append({
+                'volume_id': source['volume_id'],
+                'writable_stack_id': writable_stack.id,
+                'label': source['label'],
+                'n_voxels': source.get('n_voxels'),
+            })
     return JsonResponse({
-        'writable_stacks': [writable_stack_info(ws, request.user) for ws in writable_stacks],
+        'writable_stacks': result_writable_stacks,
+        'background': background,
         'volumes': result_volumes,
     })
+
+
+def parse_mesh_options(params, dtype: str, n_levels: int) -> Dict[str, Any]:
+    """The options of painting_layer_mesh() from request parameters, see
+    writable_stack_mesh().
+    """
+    label = params.get('label')
+    method = params.get('method') or 'surface'
+    if method not in MESH_METHODS:
+        raise ValueError(f'Unknown method: {method}, use one of: {", ".join(MESH_METHODS)}')
+    fill_holes = params.get('fill_holes') or 'none'
+    if fill_holes not in FILL_HOLES_MODES:
+        raise ValueError(f'Unknown hole filling mode: {fill_holes}, use one of: '
+                         f'{", ".join(FILL_HOLES_MODES)}')
+    scale_level = None if params.get('scale_level') in (None, '', 'auto') else \
+            get_int_param(params, 'scale_level', 0, 0, n_levels - 1)
+    return {
+        'label': parse_label_value(label, dtype) if label not in (None, '') else None,
+        'scale_level': scale_level,
+        'method': method,
+        'closing': get_int_param(params, 'closing', 0, 0, 20),
+        'fill_holes': fill_holes,
+        'largest_only': bool(get_request_bool(params, 'largest_only', False)),
+        'min_size': get_int_param(params, 'min_size', 0, 0),
+        'smoothing': get_int_param(params, 'smoothing', 0, 0, 100),
+    }
+
+
+def painting_layer_mesh(volume: LabelVolume, link: ProjectStack,
+                        options: Dict[str, Any], max_voxels: int, auto_voxels: int,
+                        auto_faces: int) -> Dict[str, Any]:
+    """Create a mesh from a painting layer with the options of
+    parse_mesh_options(). Without scale level, the finest one with at most
+    auto_voxels voxels whose mesh has at most auto_faces triangles is used.
+    Returns the "mesh" in project coordinates (None without voxels), the
+    "scale_level", "n_voxels", "n_objects" and "n_kept_objects".
+    """
+    scale_level = options['scale_level']
+    auto = scale_level is None
+    if auto:
+        scale_level = choose_scale_level(volume, min(auto_voxels, max_voxels))
+
+    while True:
+        mask, offset = read_label_mask(volume, scale_level, options['label'], max_voxels)
+        mask, clean_offset, stats = clean_mask(mask, options['closing'],
+                options['fill_holes'], options['largest_only'], options['min_size'])
+        offset = offset + clean_offset
+        # Automatically chosen scale levels shouldn't give huge meshes.
+        coarser = auto and scale_level < len(volume.levels) - 1
+        try:
+            mesh = create_mesh(mask, options['method'], options['smoothing'],
+                               min(auto_faces, MAX_MESH_FACES) if coarser else MAX_MESH_FACES) \
+                    if mask.size else None
+            break
+        except TooManyFacesError:
+            if not coarser:
+                raise
+            scale_level += 1
+
+    result: Dict[str, Any] = {
+        'mesh': None,
+        'scale_level': scale_level,
+        'n_voxels': int(np.count_nonzero(mask)),
+        'n_objects': stats['n_objects'],
+        'n_kept_objects': stats['n_kept_objects'],
+    }
+    if mesh is not None:
+        factors = volume.levels[scale_level].factors
+        result['mesh'] = trimesh.Trimesh(
+                vertices=stack_to_project(link, level_to_stack(mesh.vertices + offset, factors)),
+                faces=mesh.faces, process=False)
+    return result
 
 
 @api_view(['GET'])
@@ -927,65 +1173,102 @@ def writable_stack_mesh(request:HttpRequest, project_id, writable_stack_id) -> J
     writable_stack = get_readable_writable_stack(request.user, project_id,
                                                  writable_stack_id)
     link = get_xy_project_stack(project_id, writable_stack.stack_id)
-    params = request.GET
-
-    label = params.get('label')
-    dtype = writable_stack.metadata.get('dtype', 'uint32')
-    label = parse_label_value(label, dtype) if label not in (None, '') else None
-    method = params.get('method') or 'surface'
-    if method not in MESH_METHODS:
-        raise ValueError(f'Unknown method: {method}, use one of: {", ".join(MESH_METHODS)}')
-    fill_holes = params.get('fill_holes') or 'none'
-    if fill_holes not in FILL_HOLES_MODES:
-        raise ValueError(f'Unknown hole filling mode: {fill_holes}, use one of: '
-                         f'{", ".join(FILL_HOLES_MODES)}')
-    closing = get_int_param(params, 'closing', 0, 0, 20)
-    smoothing = get_int_param(params, 'smoothing', 0, 0, 100)
-    min_size = get_int_param(params, 'min_size', 0, 0)
-    largest_only = get_request_bool(params, 'largest_only', False)
-
     root = get_writable_stack_path(writable_stack.path)
     volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+    options = parse_mesh_options(request.GET, writable_stack.metadata.get('dtype', 'uint32'),
+                                 len(volume.levels))
     max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_MESH_VOXELS',
                          DEFAULT_MAX_MESH_VOXELS)
-    scale_level = params.get('scale_level')
-    auto = scale_level in (None, '', 'auto')
-    if auto:
-        scale_level = choose_scale_level(volume, min(AUTO_MESH_VOXELS, max_voxels))
-    else:
-        scale_level = get_int_param(params, 'scale_level', 0, 0, len(volume.levels) - 1)
+    result = painting_layer_mesh(volume, link, options, max_voxels,
+                                 AUTO_MESH_VOXELS, AUTO_MESH_FACES)
+    mesh = result.pop('mesh')
+    result['mesh'] = [np.asarray(mesh.vertices).tolist(), np.asarray(mesh.faces).tolist()] \
+            if mesh is not None else [[], []]
+    result['watertight'] = bool(mesh.is_watertight) if mesh is not None else False
+    return JsonResponse(result)
 
-    while True:
-        mask, offset = read_label_mask(volume, scale_level, label, max_voxels)
-        mask, clean_offset, stats = clean_mask(mask, closing, fill_holes,
-                                               largest_only, min_size)
-        offset = offset + clean_offset
-        # Automatically chosen scale levels shouldn't give huge meshes.
-        coarser = auto and scale_level < len(volume.levels) - 1
-        try:
-            mesh = create_mesh(mask, method, smoothing, AUTO_MESH_FACES if coarser
-                               else MAX_MESH_FACES) if mask.size else None
-            break
-        except TooManyFacesError:
-            if not coarser:
-                raise
-            scale_level += 1
 
-    vertices: List[List[float]] = []
-    faces: List[List[int]] = []
-    watertight = False
-    if mesh is not None:
-        factors = volume.levels[scale_level].factors
-        points = stack_to_project(link, level_to_stack(mesh.vertices + offset, factors))
-        vertices = points.tolist()
-        faces = np.asarray(mesh.faces).tolist()
-        watertight = bool(mesh.is_watertight)
+@shared_task()
+def create_mesh_volume_task(project_id: int, user_id: int, writable_stack_id: int,
+                            options: Dict[str, Any], name: str, comment: str) -> str:
+    """Create a mesh from a painting layer with the options of
+    parse_mesh_options() and store it as volume, as Celery task. The user
+    gets a message when it is done.
+    """
+    try:
+        writable_stack = WritableStack.objects.get(pk=writable_stack_id)
+        link = get_xy_project_stack(project_id, writable_stack.stack_id)
+        root = get_writable_stack_path(writable_stack.path)
+        volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+        max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS',
+                             DEFAULT_MAX_BACKGROUND_MESH_VOXELS)
+        result = painting_layer_mesh(volume, link, options, max_voxels,
+                                     max_voxels, MAX_MESH_FACES)
+        mesh = result['mesh']
+        if mesh is None:
+            raise ValueError('No painted voxels found' if result['n_objects'] == 0
+                             else 'All objects were filtered out')
+        with transaction.atomic():
+            record_action(user_id, 'volumes.create', project_id)
+            volume_id = TriangleMeshVolume(project_id, user_id, {
+                'type': 'trimesh',
+                'title': name,
+                'comment': comment,
+                'mesh': [np.asarray(mesh.vertices).tolist(), np.asarray(mesh.faces).tolist()],
+            }).save()
+    except Exception as e:
+        logger.exception(e)
+        send_message(user_id, 'Volume could not be created',
+                     f'The volume "{escape(name)}" could not be created from a '
+                     f'painting layer: {escape(str(e))}')
+        return f'Error: {e}'
 
-    return JsonResponse({
-        'mesh': [vertices, faces],
-        'scale_level': scale_level,
-        'n_voxels': int(np.count_nonzero(mask)),
-        'n_objects': stats['n_objects'],
-        'n_kept_objects': stats['n_kept_objects'],
-        'watertight': watertight,
-    })
+    send_message(user_id, 'Volume created',
+                 f'The volume "{escape(name)}" (ID {volume_id}) was created from '
+                 f'{result["n_voxels"]} voxels of scale level {result["scale_level"]} '
+                 f'of the painting layer "{escape(writable_stack.name)}", with '
+                 f'{len(mesh.faces)} triangles.')
+    return f'Created volume {volume_id}'
+
+
+@api_view(['POST'])
+@requires_user_role(UserRole.Annotate)
+def writable_stack_mesh_volume(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
+    """Create a volume from the voxels of a label of a painting layer
+    (writable stack) in the background, as Celery task. The options are the
+    ones of the mesh API (GET .../mesh), but more voxels can be used
+    (WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS) and without scale level, the
+    finest one with at most 2,000,000 triangles is used. The user gets a
+    message when the volume is created.
+    ---
+    parameters:
+    - name: name
+      description: Name of the new volume
+      type: string
+      paramType: form
+      required: true
+    - name: comment
+      description: Comment of the new volume
+      type: string
+      paramType: form
+      required: false
+    """
+    writable_stack = get_readable_writable_stack(request.user, project_id,
+                                                 writable_stack_id)
+    get_xy_project_stack(project_id, writable_stack.stack_id)
+    root = get_writable_stack_path(writable_stack.path)
+    volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+    options = parse_mesh_options(request.POST, writable_stack.metadata.get('dtype', 'uint32'),
+                                 len(volume.levels))
+    name = request.POST.get('name')
+    if not name:
+        raise ValueError('Need parameter "name"')
+    comment = request.POST.get('comment') or ''
+    try:
+        create_mesh_volume_task.apply_async((int(project_id), request.user.id,
+                writable_stack.id, options, name, comment), retry=False)
+    except Exception as e:
+        logger.exception(e)
+        raise ConfigurationError('Background tasks (Celery) aren\'t available: '
+                                 f'{e}')
+    return JsonResponse({'queued': True})

@@ -156,8 +156,10 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/export$', writable_stack.export_writable_stack),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/mesh$', painting_volumes.writable_stack_mesh),
-    re_path(r'^(?P<project_id>\d+)/writable-stacks/from-volumes$',
-            record_view("writablestacks.from_volumes")(painting_volumes.volumes_to_writable_stacks)),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/mesh-volume$',
+            record_view("volumes.create")(painting_volumes.writable_stack_mesh_volume)),
+    # Records its transactions itself, it doesn't run in a single one.
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/from-volumes$', painting_volumes.volumes_to_writable_stacks),
 ]
 
 # Label spaces

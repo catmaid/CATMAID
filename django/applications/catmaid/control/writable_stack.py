@@ -92,6 +92,11 @@ ADVISORY_LOCK_NAMESPACE = 0x4e35
 # The maximum number of blocks a single write request can contain
 MAX_BLOCKS_PER_WRITE = 64
 
+# Writable stacks that are created from volumes in the background (see
+# catmaid.control.painting_volumes) have this "status" in their metadata until
+# they are complete. Their data can't be changed until then.
+STATUS_RASTERIZING = 'rasterizing'
+
 # A block of a scale level: (level, x, y, z)
 BlockKey = Tuple[int, int, int, int]
 
@@ -714,12 +719,25 @@ def writable_stack_info(writable_stack: WritableStack, user: User,
     return info
 
 
-def get_owned_writable_stack(user: User, project_id, writable_stack_id) -> WritableStack:
-    writable_stack = get_object_or_404(WritableStack, pk=writable_stack_id,
+def get_owned_writable_stack(user: User, project_id, writable_stack_id,
+                             lock: bool = False) -> WritableStack:
+    """A writable stack of the user. With lock, its row is locked until the
+    end of the transaction, e.g. so that concurrent metadata changes don't
+    overwrite each other.
+    """
+    queryset = WritableStack.objects.select_for_update() if lock else WritableStack.objects
+    writable_stack = get_object_or_404(queryset, pk=writable_stack_id,
                                        project_id=project_id)
     if writable_stack.user_id != user.id:
         raise PermissionError('Only the owner of a writable stack can change it')
     return writable_stack
+
+
+def check_data_writable(writable_stack: WritableStack) -> None:
+    """Fail if the data of a writable stack can't be changed right now."""
+    if writable_stack.metadata.get('status') == STATUS_RASTERIZING:
+        raise ValueError('This painting layer is still being created from '
+                         'volumes and can\'t be changed until this is done')
 
 
 def get_readable_writable_stack(user: User, project_id, writable_stack_id) -> WritableStack:
@@ -961,7 +979,7 @@ class WritableStackDetail(APIView):
           required: false
         """
         writable_stack = get_owned_writable_stack(request.user, project_id,
-                                                  writable_stack_id)
+                                                  writable_stack_id, lock=True)
         name = request.data.get('name')
         if name is not None:
             if not name:
@@ -1120,6 +1138,7 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
     writable_stack = get_owned_writable_stack(request.user, project_id,
                                               writable_stack_id)
+    check_data_writable(writable_stack)
 
     scale_level = request.POST.get('scale_level')
     if scale_level is None:
@@ -1312,6 +1331,7 @@ def merge_labels(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
     writable_stack = get_owned_writable_stack(request.user, project_id,
                                               writable_stack_id)
+    check_data_writable(writable_stack)
     dtype = writable_stack.metadata.get('dtype', DEFAULT_DTYPE)
     source = parse_label_value(request.POST.get('source'), dtype)
     target = parse_label_value(request.POST.get('target'), dtype)

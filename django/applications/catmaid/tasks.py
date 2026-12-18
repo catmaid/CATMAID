@@ -6,6 +6,8 @@ from catmaid.control.cropping import cleanup as cropping_cleanup, process_crop_j
 from catmaid.control.nat.r import export_skeleton_as_nrrd_async
 from catmaid.control.treenodeexport import process_export_job
 from catmaid.control.roi import create_roi_image
+from catmaid.control.painting_volumes import (create_mesh_volume_task,
+        rasterize_writable_stack_task)
 from catmaid.control.node import update_node_query_cache as do_update_node_query_cache
 from catmaid.control.authentication import deactivate_inactive_users as \
     deactivate_inactive_users_impl

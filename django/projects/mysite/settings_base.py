@@ -259,11 +259,15 @@ MEDIA_WRITABLE_STACK_SUBDIRECTORY = 'writable_stacks'
 # other processes with their own cache take up to this long.
 WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT = 60
 # Volumes are rasterized into painting layers on scale level zero, whose
-# bounding box can have at most this many voxels.
-WRITABLE_STACK_MAX_EXPORT_VOXELS = 2**30
+# bounding box can have at most this many voxels. If it has more than
+# WRITABLE_STACK_SYNC_EXPORT_VOXELS, a Celery task rasterizes them.
+WRITABLE_STACK_MAX_EXPORT_VOXELS = 2**33
+WRITABLE_STACK_SYNC_EXPORT_VOXELS = 2**26
 # Volumes are created from at most this many voxels of a scale level of a
-# painting layer (the bounding box of its painted blocks).
+# painting layer (the bounding box of its painted blocks), by Celery tasks
+# ("Create in background") from at most WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS.
 WRITABLE_STACK_MAX_MESH_VOXELS = 2**27
+WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS = 2**28
 
 # Cropping output extension
 CROPPING_OUTPUT_FILE_EXTENSION = "tiff"

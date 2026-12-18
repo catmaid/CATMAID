@@ -258,6 +258,12 @@ MEDIA_WRITABLE_STACK_SUBDIRECTORY = 'writable_stacks'
 # process that removes them, other changes (e.g. project permissions) and
 # other processes with their own cache take up to this long.
 WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT = 60
+# Volumes are rasterized into painting layers on scale level zero, whose
+# bounding box can have at most this many voxels.
+WRITABLE_STACK_MAX_EXPORT_VOXELS = 2**30
+# Volumes are created from at most this many voxels of a scale level of a
+# painting layer (the bounding box of its painted blocks).
+WRITABLE_STACK_MAX_MESH_VOXELS = 2**27
 
 # Cropping output extension
 CROPPING_OUTPUT_FILE_EXTENSION = "tiff"

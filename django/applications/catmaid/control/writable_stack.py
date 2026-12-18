@@ -422,6 +422,17 @@ class LabelVolume:
             self._dirty.add(block_key(level, grid_position))
         return local + offset, values
 
+    def set_block(self, level: int, grid_position, data: np.ndarray):
+        """Replace a whole block (full size, values beyond the dataset
+        dimensions are ignored). Other scale levels aren't updated.
+        """
+        lvl = self.levels[level]
+        if not np.array_equal(data.shape, lvl.block_size):
+            raise ValueError(f'Blocks need to have the size {lvl.block_size.tolist()}')
+        key = block_key(level, grid_position)
+        self._blocks[key] = data.astype(np.dtype(lvl.dtype), copy=False)
+        self._dirty.add(key)
+
     def _clip(self, level: int, coords: np.ndarray, values: np.ndarray):
         inside = np.all((coords >= 0) & (coords < self.levels[level].dims), axis=1)
         return coords[inside], values[inside]
@@ -757,6 +768,72 @@ def get_readable_writable_stack_path(user: User, project_id, writable_stack_id) 
     return writable_stack.path
 
 
+def create_writable_stack(user: User, project: Project, stack: Stack, name: str,
+                          metadata: Dict[str, Any]) -> WritableStack:
+    """Create a writable stack for a reference stack with an empty N5 dataset
+    that has the dimensions and scale levels of the reference stack. The
+    metadata can define the "type", "dtype", "block_size" and "labels" (see
+    WritableStackList.post()).
+    """
+    volume_type = str(metadata.get('type') or DEFAULT_VOLUME_TYPE).lower()
+    if volume_type not in VOLUME_TYPES:
+        raise ValueError(f'Unsupported volume type: {volume_type}, use one '
+                         f'of: {", ".join(VOLUME_TYPES.keys())}')
+    allowed_dtypes = VOLUME_TYPES[volume_type]
+    dtype = str(metadata.get('dtype') or allowed_dtypes[0]).lower()
+    if dtype not in allowed_dtypes:
+        raise ValueError(f'Unsupported data type for {volume_type} volumes: '
+                         f'{dtype}, use one of: {", ".join(allowed_dtypes)}')
+
+    block_size = metadata.get('block_size') or DEFAULT_BLOCK_SIZE
+    if not isinstance(block_size, list) or len(block_size) != 3 or \
+            any(not isinstance(b, int) or b < 1 or b > 1024 for b in block_size):
+        raise ValueError('The block size needs to be three integers between 1 and 1024')
+
+    if 'labels' in metadata:
+        labels = validate_labels(metadata['labels'], dtype)
+    else:
+        labels = default_labels() if volume_type == 'raw' else []
+
+    resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
+    metadata = {
+        'dataset': DEFAULT_DATASET,
+        'type': volume_type,
+        'dtype': dtype,
+        'compression': DEFAULT_COMPRESSION,
+        'block_size': block_size,
+        'dataset_size': [stack.dimension.x, stack.dimension.y, stack.dimension.z],
+        'resolution': resolution,
+        'voxel_offset': [0, 0, 0],
+        'labels': labels,
+        'last_update_time': datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+    }
+
+    with transaction.atomic():
+        writable_stack = WritableStack.objects.create(
+                user_id=user.id,
+                project_id=project.id,
+                stack_id=stack.id,
+                name=name,
+                path='',
+                filetype='n5',
+                metadata=metadata)
+
+        # Store per project. The random part keeps the location from
+        # being guessed, in case the media folder is publicly served.
+        filename = f'{project.id}-{stack.id}-{user.id}-' \
+                   f'{writable_stack.id}-{secrets.token_hex(8)}.n5'
+        writable_stack.path = f'{project.id}/{filename}'
+        writable_stack.save()
+
+        create_label_n5(get_writable_stack_path(writable_stack.path), stack,
+                        metadata['dataset'], dtype, block_size, resolution,
+                        volume_type)
+
+    writable_stack.refresh_from_db()
+    return writable_stack
+
+
 class WritableStackList(APIView):
     """Access to writable stacks."""
 
@@ -849,62 +926,8 @@ class WritableStackList(APIView):
         if not isinstance(metadata, dict):
             raise ValueError('The metadata parameter has to be a JSON object')
 
-        volume_type = str(metadata.get('type') or DEFAULT_VOLUME_TYPE).lower()
-        if volume_type not in VOLUME_TYPES:
-            raise ValueError(f'Unsupported volume type: {volume_type}, use one '
-                             f'of: {", ".join(VOLUME_TYPES.keys())}')
-        allowed_dtypes = VOLUME_TYPES[volume_type]
-        dtype = str(metadata.get('dtype') or allowed_dtypes[0]).lower()
-        if dtype not in allowed_dtypes:
-            raise ValueError(f'Unsupported data type for {volume_type} volumes: '
-                             f'{dtype}, use one of: {", ".join(allowed_dtypes)}')
-
-        block_size = metadata.get('block_size') or DEFAULT_BLOCK_SIZE
-        if not isinstance(block_size, list) or len(block_size) != 3 or \
-                any(not isinstance(b, int) or b < 1 or b > 1024 for b in block_size):
-            raise ValueError('The block size needs to be three integers between 1 and 1024')
-
-        if 'labels' in metadata:
-            labels = validate_labels(metadata['labels'], dtype)
-        else:
-            labels = default_labels() if volume_type == 'raw' else []
-
-        resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
-        metadata = {
-            'dataset': DEFAULT_DATASET,
-            'type': volume_type,
-            'dtype': dtype,
-            'compression': DEFAULT_COMPRESSION,
-            'block_size': block_size,
-            'dataset_size': [stack.dimension.x, stack.dimension.y, stack.dimension.z],
-            'resolution': resolution,
-            'voxel_offset': [0, 0, 0],
-            'labels': labels,
-            'last_update_time': datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
-        }
-
-        with transaction.atomic():
-            writable_stack = WritableStack.objects.create(
-                    user_id=request.user.id,
-                    project_id=project.id,
-                    stack_id=stack.id,
-                    name=name,
-                    path='',
-                    filetype='n5',
-                    metadata=metadata)
-
-            # Store per project. The random part keeps the location from
-            # being guessed, in case the media folder is publicly served.
-            filename = f'{project.id}-{stack.id}-{request.user.id}-' \
-                       f'{writable_stack.id}-{secrets.token_hex(8)}.n5'
-            writable_stack.path = f'{project.id}/{filename}'
-            writable_stack.save()
-
-            create_label_n5(get_writable_stack_path(writable_stack.path), stack,
-                            metadata['dataset'], dtype, block_size, resolution,
-                            volume_type)
-
-        writable_stack.refresh_from_db()
+        writable_stack = create_writable_stack(request.user, project, stack,
+                                               name, metadata)
         return JsonResponse(writable_stack_info(writable_stack, request.user))
 
 

@@ -11,7 +11,7 @@ Labels are created by users, a label space only lists these. Label volumes
 can contain other values too, e.g. imported data.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from django.contrib.auth.models import User
 from django.db import connection, transaction
@@ -152,6 +152,27 @@ def get_volume_label(project_id, label_id) -> ClassInstance:
                              class_column__class_name='volumelabel')
 
 
+def add_label(project_id, stack: Stack, user: User, name: str = '',
+              max_value: Optional[int] = None) -> Tuple[ClassInstance, ClassInstance]:
+    """Create a new label of a user in the label space of a stack, which is
+    created if needed. Fails if the new label ID is larger than max_value.
+    Returns the label and the label space. This has to run in a transaction.
+    """
+    space = get_or_create_label_space(project_id, stack, user)
+    ontology = get_label_space_ontology(project_id)
+    assert ontology is not None
+    label = ClassInstance.objects.create(user=user, project_id=project_id,
+            class_column_id=ontology['volumelabel'], name=name)
+    if max_value is not None and label.id > max_value:
+        raise ValueError(f'The new label ID {label.id} is larger than '
+                         f'{max_value}, the largest value the label volume '
+                         'can store')
+    ClassInstanceClassInstance.objects.create(user=user, project_id=project_id,
+            relation_id=ontology['member_of'], class_instance_a=label,
+            class_instance_b=space)
+    return label, space
+
+
 class LabelSpaceDetail(APIView):
 
     @method_decorator(requires_user_role([UserRole.Browse, UserRole.Annotate]))
@@ -238,19 +259,7 @@ def create_label(request:HttpRequest, project_id, stack_id) -> JsonResponse:
     max_value = int(max_value) if max_value not in (None, '') else None
 
     with transaction.atomic():
-        space = get_or_create_label_space(project_id, stack, request.user)
-        ontology = get_label_space_ontology(project_id)
-        assert ontology is not None
-        label = ClassInstance.objects.create(user=request.user,
-                project_id=project_id, class_column_id=ontology['volumelabel'],
-                name=name)
-        if max_value is not None and label.id > max_value:
-            raise ValueError(f'The new label ID {label.id} is larger than '
-                             f'{max_value}, the largest value the label volume '
-                             'can store')
-        ClassInstanceClassInstance.objects.create(user=request.user,
-                project_id=project_id, relation_id=ontology['member_of'],
-                class_instance_a=label, class_instance_b=space)
+        label, space = add_label(project_id, stack, request.user, name, max_value)
 
     label.refresh_from_db()
     return JsonResponse(label_info(label, space.id))

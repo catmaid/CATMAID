@@ -401,6 +401,14 @@ Painting tool
   ``uwsgi_read_timeout``/``proxy_read_timeout`` can end the download early.
   Saves into a painting layer wait while it is exported.
 
+* The Volume Manager rasterizes volumes into painting layers ("Export N5") and
+  creates volumes from them in a single request. Rasterizing took about 10 s
+  per 10^8 voxels of the volumes' bounding box (on scale level zero) and
+  creating a surface mesh from 1.3 * 10^7 voxels about 15 s (measured in 2026
+  on a laptop with an Intel Core i7-6600U). ``WRITABLE_STACK_MAX_EXPORT_VOXELS``
+  (default 2^30) and ``WRITABLE_STACK_MAX_MESH_VOXELS`` (default 2^27) limit
+  these voxel counts, they should fit the uWSGI ``harakiri`` and Nginx timeouts.
+
 * Serving the blocks directly with Nginx instead of CATMAID would be much
   cheaper still. For a small block, CATMAID took about 7 ms of server CPU time
   per block and answered within 15-17 ms, while Nginx took about 0.1 ms and

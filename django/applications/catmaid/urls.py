@@ -19,7 +19,7 @@ from catmaid.control import (authentication, user, group, log, message, client,
         useranalytics, user_evaluation, search, graphexport, transaction,
         graph2, circles, analytics, review, wiringdiagram, object, sampler,
         similarity, nat, origin, point, landmarks, project_token, pointcloud, pointset,
-        writable_stack, label_space)
+        writable_stack, label_space, painting_volumes)
 
 from catmaid.history import record_request_action as record_view
 from catmaid.views import CatmaidView
@@ -155,6 +155,9 @@ urlpatterns += [
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/merge-labels$', writable_stack.merge_labels),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/n5/(?P<path>.*)$', writable_stack.serve_writable_stack_file),
     re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/export$', writable_stack.export_writable_stack),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/(?P<writable_stack_id>\d+)/mesh$', painting_volumes.writable_stack_mesh),
+    re_path(r'^(?P<project_id>\d+)/writable-stacks/from-volumes$',
+            record_view("writablestacks.from_volumes")(painting_volumes.volumes_to_writable_stacks)),
 ]
 
 # Label spaces

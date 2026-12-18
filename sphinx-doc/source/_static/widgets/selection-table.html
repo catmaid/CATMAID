@@ -15,11 +15,13 @@
     <dt><kbd>Colorize</kbd></dt><dd>Applies selected color scheme to the skeleton collection</dd>
     <dt><kbd>Measure</kbd></dt><dd>Opens the Measurement Table displaying basic metrics of selected skeletons</dd>
     <dt><kbd>Summary Info</kbd></dt><dd>Opens a window displaying tracing metrics of selected skeletons</dd>
+    <dt><kbd>Previous</kbd>, <kbd>Next</kbd></dt><dd>Go to the nearest node of the previous or next skeleton in the table and mark it as seen. The table order and filters are respected and the page follows along. Going on starts from the active skeleton, if it is listed, otherwise from the skeleton reached last. In the Tracing Tool, <kbd>J</kbd> and <kbd>Shift</kbd> + <kbd>J</kbd> do the same for the last used Selection Table, e.g. to proofread a long list of skeletons.</dd>
+    <dt><kbd>Reset seen</kbd></dt><dd>Removes all seen marks</dd>
     <dt><kbd>Append with batch color</kbd></dt><dd>Adds skeletons to the Selection table with current Batch color</dd>
     <dt><kbd>Show visibility controls</kbd></dt><dd>Displays options to control visibility of skeletons in the 3D Viewer</dd>
   </dl>
   <h3>Columns</h3>
-  <dt>name</dt><dd>Names of skeletons</dd>
+  <dt>name</dt><dd>Names of skeletons. Clicking a name goes to the nearest node of the skeleton. Skeletons reached this way or with Previous/Next are marked as seen with a check mark, which removes the mark when clicked. Save and Open keep the seen marks.</dd>
   <dt>Filter</dt><dd>Listed skeletons can be filtered by name and annotations</dd>
   <dt>Rev</dt><dd>Review status of listed skeletons. Default is Union (total) Review percentage.</dd>
   <dt>Visibility Controls</dt><dd>Show/hide pre-, post-synaptic links to/from connector node</dd>

@@ -1,5 +1,6 @@
-## Under development
+## 2026.12.18
 
+Contributors: Tom Kazimiers, Samia Mohinta, Greg Wilson
 ### Notes
 
 - The minimum supported Python Version is now 3.11. Additionally, version 3.12

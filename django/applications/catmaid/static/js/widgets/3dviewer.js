@@ -2485,6 +2485,12 @@
     var addedObjects = [];
     var self = this;
 
+    // Edges are a darker shade of the mesh color, so that they are visible,
+    // but meshes with many small triangles don't look black.
+    var edgeColor = function(meshColor) {
+      return new THREE.Color(meshColor).multiplyScalar(0.6);
+    };
+
     var renderedMeshes = Object.keys(meshes).filter(function(name) {
       var mesh = meshes[name];
       var points = mesh[0];
@@ -2516,7 +2522,7 @@
               depthWrite: opacity === 1.0,
               side: THREE.DoubleSide}));
 
-      var wfh = new THREE.WireframeHelper(mesh, 0x000000);
+      var wfh = new THREE.WireframeHelper(mesh, edgeColor(mesh.material.color));
       wfh.material.linewidth = 2;
       self.space.add(mesh);
       self.space.add(wfh);
@@ -2531,7 +2537,10 @@
 
     return {
       setColor: function(color, opacity) {
-        // Only update the color of the mesh, ignore wireframe
+        // Only update the color of the mesh and its wireframe
+        if (addedObjects.length > 1) {
+          addedObjects[1].material.color.copy(edgeColor(color));
+        }
         if (addedObjects.length > 0) {
           var o = addedObjects[0];
           o.material.color.set(color);

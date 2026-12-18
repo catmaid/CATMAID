@@ -183,8 +183,9 @@ Painting tool:
   `1` to `8` are painting shortcuts. "Paint" in the Painting layers widget
   paints in the Tracing Tool if it is active.
 
-- Volume Manager: "Export N5" in the Main tab rasterizes the selected volumes
-  into a new painting layer (or one per volume) of a stack: voxels whose
+- Volume Manager: "Export to Painting layer / N5" in the Main tab rasterizes
+  the selected volumes into a new painting layer (or one per volume, with a
+  chosen N5 block size) of a stack: voxels whose
   center is inside a volume get its label, on all scale levels. Each volume
   gets its own label, named after it: a new label of the label space for label
   volumes, labels 1, 2, ... for raw volumes. Big exports (more than
@@ -225,6 +226,10 @@ Selection widget:
   selects its node, like for tag spheres.
 
 Miscellaneous:
+
+- Volume Manager: the edges in the 3D Viewer preview of new volumes are a
+  darker shade of the preview color instead of black, so that meshes with many
+  small triangles don't look black.
 
 - Annotation dialog (e.g. `F3`): the four most recently used annotations are
   listed as quick annotations, which are added with a click right away.

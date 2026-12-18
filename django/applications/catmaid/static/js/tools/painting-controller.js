@@ -56,8 +56,9 @@
     let writableStacks = new Map();
     // The active label value (string), per writable stack.
     let activeLabels = new Map();
-    // The brush type and size picked since the controller was created. Until
-    // then, the defaults from the settings are used.
+    // The brush type, shape and size picked since the controller was created.
+    // Until then, the defaults from the settings are used. The shape is the
+    // last circle or square brush type, used again when fill is turned off.
     let brush = null;
     // Whether painting replaces other labels, null until changed. Then the
     // setting is used.
@@ -107,6 +108,18 @@
       buttonID: 'paint_button_erase',
       run: () => {
         this.setInteractionMode(PaintingController.MODES.ERASE);
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Toggle the fill brush: replace the connected area of the clicked label " +
+          "in the visible part of the section",
+      keyShortcuts: { "F": [ "f" ] },
+      buttonName: "fill",
+      buttonID: 'paint_button_fill',
+      run: () => {
+        this.toggleFill();
         return true;
       }
     }));
@@ -240,8 +253,11 @@
 
     this.getBrush = function() {
       if (!brush) {
+        let type = PaintingController.Settings.session.brush_type;
         brush = {
-          type: PaintingController.Settings.session.brush_type,
+          type: type,
+          shape: type === CATMAID.PaintingLayer.BRUSH_FILL ?
+              CATMAID.PaintingLayer.BRUSH_CIRCLE : type,
           size: PaintingController.Settings.session.brush_size,
         };
       }
@@ -261,8 +277,25 @@
 
     this.setBrushType = function(type) {
       brush = Object.assign(this.getBrush(), {type: type});
+      if (type !== CATMAID.PaintingLayer.BRUSH_FILL) {
+        brush.shape = type;
+      }
       rememberLastUsed('brush_type', type);
       this.trigger(PaintingController.EVENT_CHANGED);
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    this.isFilling = function() {
+      return this.getBrush().type === CATMAID.PaintingLayer.BRUSH_FILL;
+    };
+
+    /**
+     * Switch between the fill brush and the last circle or square brush.
+     */
+    this.toggleFill = function() {
+      this.setBrushType(this.isFilling() ? this.getBrush().shape :
+          CATMAID.PaintingLayer.BRUSH_FILL);
+      CATMAID.status(this.isFilling() ? 'Fill brush' : 'Fill brush off');
     };
 
     this.setBrushSize = function(size) {

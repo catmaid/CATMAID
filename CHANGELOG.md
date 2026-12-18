@@ -131,9 +131,10 @@ Painting tool:
   bar moves the view to the closest painted location of this layer.
 
 - Brushes can be circles or squares of a configurable size (in voxels of the
-  shown scale level, up to 400, `[` and `]` change it in steps of 10) or a
-  fill, which replaces the connected area of the clicked label in the visible
-  part of a section. Only areas enclosed by visible labels are filled: areas
+  shown scale level, up to 400, `[` and `]` change it in steps of 10). The fill
+  brush (bucket button in the tool bar or `F`) replaces the connected area of
+  the clicked label in the visible part of a section. Only areas enclosed by
+  visible labels are filled: areas
   that reach the edge of the visible part of the section (e.g. after a click
   into empty space or if their boundary isn't fully visible) aren't filled, and
   neither are areas of hidden painting layers. Erase mode (O) paints the

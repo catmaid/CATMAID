@@ -28,7 +28,7 @@
 
     // Painting is done by the controller.
     for (let name of ['setInteractionMode', 'isPainting', 'getBrush',
-        'setBrushType', 'setBrushSize', 'reloadDefaults', 'getEditor',
+        'setBrushType', 'setBrushSize', 'isFilling', 'toggleFill', 'reloadDefaults', 'getEditor',
         'getActiveWritableStackId', 'getActiveWritableStack', 'getActiveLabel',
         'setActiveLabel', 'getPaintValue', 'getPaintOptions', 'getCursorColor',
         'activateWritableStack', 'closeEditor', 'addWritableStack',
@@ -205,14 +205,13 @@
           p.appendChild(editLabels);
         }
 
-        // Brush
+        // Brush shape, the fill brush is toggled with its own button.
         let currentBrush = this.getBrush();
         p.appendChild(CATMAID.DOM.createSelectElement('Brush', [
             {title: 'Circle', value: CATMAID.PaintingLayer.BRUSH_CIRCLE},
             {title: 'Square', value: CATMAID.PaintingLayer.BRUSH_SQUARE},
-            {title: 'Fill', value: CATMAID.PaintingLayer.BRUSH_FILL},
-          ], "Brush type. Fill replaces the connected area of the clicked label in the visible part of the section.",
-          currentBrush.type, event => this.setBrushType(event.target.value)));
+          ], "Brush shape. Choosing one turns the fill brush off.",
+          currentBrush.shape, event => this.setBrushType(event.target.value)));
 
         let sizeField = CATMAID.DOM.createNumericField('paint-brush-size', 'Size',
             'Brush diameter in voxels of the shown scale level ([ and ] change it by 10)',
@@ -300,6 +299,10 @@
         if (button) {
           button.className = Number(mode) === currentMode ? 'button_active' : 'button';
         }
+      }
+      let fillButton = document.getElementById('paint_button_fill');
+      if (fillButton) {
+        fillButton.className = this.isFilling() ? 'button_active' : 'button';
       }
     };
 

@@ -481,7 +481,8 @@
         }
       });
 
-      if (!filterBasedAlpha) this.batchContainer.alpha = val;
+      // Filters that apply the opacity themselves get unchanged input.
+      this.batchContainer.alpha = filterBasedAlpha ? 1 : val;
       this.batchContainer.visible = this.visible;
     }
   };
@@ -1185,10 +1186,17 @@
 
   /**
    * This filter reserves two special labels, 'unknown' and 'background', with user-defined Colors, and then
-   * selects random Colors (seeded on the label) for all other pixel values.
+   * selects colors for all other labels like painting layers do for labels without a defined color (see
+   * hashColorPacked() in painting-layer.js), so that the same labels have the same colors in both.
    *
-   * It expects labels to be 32-bit unsigned integers packed into 4x8bit unsigned integers, whose first byte is the
-   * least significant. See the int2arr function for packing numbers in this way.
+   * Labels are read from the four 8 bit channels of the layer, the first byte being the least significant:
+   * 32 bit labels (e.g. uint32 N5 data) use all four bytes, unless the alpha byte is 255: then the label is
+   * the 24 bit value of the color channels (e.g. RGB label tiles, see the int2arr function). Data types with
+   * more or fewer bits per channel reach filters as grayscale images and get the colors of these gray values.
+   * Pixels without any data (all channels zero) stay transparent. With a seed other than 0.5, the low 16 bits
+   * of labels are shifted before colors are chosen, giving other colors.
+   *
+   * The filter applies the layer opacity itself, so that labels are read unchanged.
    *
    * @constructor
    */
@@ -1199,10 +1207,14 @@
       unknownColor: {type: '4f', value: [0.2, 0.0, 0.0, 0.2]},
       backgroundColor: {type: '4f', value: [0.0, 0.0, 0.0, 0.0]},
       foregroundAlpha: {type: 'f', value: 0.5},
-      seed: {type: 'f', value: 0.5}
+      seed: {type: 'f', value: 0.5},
+      containerAlpha: {type: 'f', value: 1.0}
     };
 
-    var fragmentSrc = `
+    // Filters use GLSL ES 1.00 without integers: all integer math is done with
+    // floats below 2^24, which are exact. Divisions are corrected, because
+    // GPUs may compute them approximately.
+    var fragmentSrc = `precision highp float;
       uniform vec4 unknownLabel;
       uniform vec4 unknownColor;
 
@@ -1211,6 +1223,7 @@
 
       uniform float foregroundAlpha;
       uniform float seed;
+      uniform float containerAlpha;
 
       varying vec2 vTextureCoord;
       uniform sampler2D uSampler;
@@ -1219,24 +1232,66 @@
           return 1.0 - sign(distance(x, y));
       }
 
-      vec4 hashToColor(vec4 label) {
-          const float SCALE = 33452.5859; // Some large constant to make the truncation interesting.
-          label = fract(label * SCALE); // Truncate some information.
-          label += dot(label, label.wzyx + 100.0 * seed); // Mix channels and add the salt.
-          return vec4(fract((label.xzy + label.ywz) * label.zyw), 1.0) * foregroundAlpha;
+      // Integer division of non-negative integers.
+      float idiv(float a, float b) {
+          float q = floor(a / b);
+          float r = a - q * b;
+          if (r < 0.0) return q - 1.0;
+          if (r >= b) return q + 1.0;
+          return q;
+      }
+
+      // One color channel (0-255) of a hue in [0, 49152), like hueChannel()
+      // in painting-layer.js (numbers divided by 240).
+      float hueChannel(float h) {
+          if (h < 8192.0) return idiv(992256.0 + 459.0 * h, 20480.0);
+          if (h < 24576.0) return 232.0;
+          if (h < 32768.0) return idiv(992256.0 + 459.0 * (32768.0 - h), 20480.0);
+          return 48.0;
+      }
+
+      vec4 hashToColor(vec4 bytes) {
+          // 24 bit labels with an opaque alpha channel, otherwise 32 bit.
+          float b3 = bytes.a == 255.0 ? 0.0 : bytes.a;
+          // A seed other than 0.5 shifts the low 16 bits of the label.
+          float low = mod(bytes.r + 256.0 * bytes.g + floor(seed * 65536.0) + 32768.0, 65536.0);
+          float b1 = idiv(low, 256.0);
+          float b0 = low - 256.0 * b1;
+          float b2 = bytes.b;
+          // The label times 0x9E3779B9 (mod 2^32), byte by byte with carries:
+          // Fibonacci hashing, the top 14 bits are the hue.
+          float p0 = b0 * 185.0;
+          float p1 = b0 * 121.0 + b1 * 185.0;
+          float p2 = b0 * 55.0 + b1 * 121.0 + b2 * 185.0;
+          float p3 = b0 * 158.0 + b1 * 55.0 + b2 * 121.0 + b3 * 185.0;
+          p1 += idiv(p0, 256.0);
+          p2 += idiv(p1, 256.0);
+          float c = idiv(p2, 256.0);
+          float r2 = p2 - c * 256.0;
+          p3 += c;
+          float r3 = p3 - idiv(p3, 256.0) * 256.0;
+          float h = (r3 * 64.0 + idiv(r2, 4.0)) * 3.0;
+          float hr = h + 16384.0;
+          if (hr >= 49152.0) hr -= 49152.0;
+          float hb = h + 32768.0;
+          if (hb >= 49152.0) hb -= 49152.0;
+          vec3 color = vec3(hueChannel(hr), hueChannel(h), hueChannel(hb)) / 255.0;
+          return vec4(color, 1.0) * foregroundAlpha;
       }
 
       void main(void){
           vec4 current = texture2D(uSampler, vTextureCoord);
+          vec4 bytes = floor(current * 255.0 + 0.5);
 
           float isUnknown = whenEq(current, unknownLabel);
           float isBackground = whenEq(current, backgroundLabel);
+          float isEmpty = whenEq(bytes, vec4(0.0));
 
           vec4 final = unknownColor * isUnknown;
           final += backgroundColor * isBackground;
-          final += hashToColor(current) * (1.0 - min(isUnknown + isBackground, 1.0));
+          final += hashToColor(bytes) * (1.0 - min(isUnknown + isBackground + isEmpty, 1.0));
 
-          gl_FragColor.rgba = final;
+          gl_FragColor.rgba = final * containerAlpha;
       }
     `;
 
@@ -1246,7 +1301,8 @@
   PixiLayer.Filters.ObjectLabelColorMap.prototype = Object.create(PIXI.Filter.prototype);
   PixiLayer.Filters.ObjectLabelColorMap.prototype.constructor = PixiLayer.Filters.ObjectLabelColorMap;
 
-  ['unknownLabel', 'unknownColor', 'backgroundLabel', 'backgroundColor', 'foregroundAlpha', 'seed'].forEach(function (prop) {
+  ['unknownLabel', 'unknownColor', 'backgroundLabel', 'backgroundColor', 'foregroundAlpha', 'seed',
+      'containerAlpha'].forEach(function (prop) {
     Object.defineProperty(PixiLayer.Filters.ObjectLabelColorMap.prototype, prop, {
       get: function () {
         return this.uniforms[prop];

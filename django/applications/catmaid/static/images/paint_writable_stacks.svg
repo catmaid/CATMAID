@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 23 23">
+  <!-- Stacked painting layers -->
+  <path d="M 11.5 3 L 21 7.5 L 11.5 12 L 2 7.5 Z" fill="#000000"/>
+  <path d="M 2 11.5 L 11.5 16 L 21 11.5" fill="none" stroke="#000000" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M 2 15.5 L 11.5 20 L 21 15.5" fill="none" stroke="#000000" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

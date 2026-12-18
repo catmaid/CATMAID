@@ -94,6 +94,74 @@ connection pooling and communicates efficiently with Nginx.
    same as the uWSGI location block in the Nginx configuration in step 5,
    including whether there is an ending slash character.
 
+.. _nginx-painting-blocks:
+
+Separate uWSGI workers for painting layers
+------------------------------------------
+
+Painting layers (writable stacks) are N5 datasets that CATMAID serves itself,
+because it has to check permissions and send the state identifier of each block
+(its ETag). The front-end loads them block by block: each block is a request
+that occupies a uWSGI worker thread, and a single view can need dozens of
+blocks. With only a few workers and threads, other requests like loading tracing
+data have to wait while painting layers load.
+
+To keep this from slowing down everything else, block requests can be handled
+by a second uWSGI instance with its own workers. It runs the same CATMAID code
+with the same settings, only on a different socket. For instance, a file
+``catmaid-uwsgi-blocks.ini`` next to ``catmaid-uwsgi.ini`` from step 3::
+
+   ; uWSGI instance for N5 blocks of painting layers
+   [uwsgi]
+   virtualenv = <path-to-virtual-env>
+   chdir = <catmaid-path>/django
+   socket = /var/run/catmaid/uwsgi-blocks.socket
+   mount = /<catmaid-relative-url>=<catmaid-path>/django/projects/mysite/django.wsgi
+   manage-script-name = true
+   master = true
+   workers = 2
+   threads = 4
+   disable-logging = true
+
+The ``mount`` line has to be the same as the one of the main instance. Nginx
+then sends block requests of painting layers to this socket with a regular
+expression ``location``, which takes precedence over the main CATMAID
+``location`` (here with ``<catmaid-relative-url> = /catmaid``)::
+
+   # N5 blocks of painting layers
+   location ~ ^/catmaid/\d+/writable-stacks/\d+/n5/ {
+     include uwsgi_params;
+     uwsgi_pass unix:///var/run/catmaid/uwsgi-blocks.socket;
+   }
+
+   location /catmaid/ {
+     include uwsgi_params;
+     uwsgi_pass unix:///var/run/catmaid/uwsgi.socket;
+   }
+
+CATMAID sets the caching headers of blocks itself (``Cache-Control: private,
+no-cache`` with an ``ETag``), so the block ``location`` shouldn't add any.
+Blocks are compressed already and don't need to be compressed by Nginx either.
+Each thread of the second instance has its own database connection, so
+``max_connections`` (and memory, see step 3) in ``postgresql.conf`` have to
+allow for the additional workers * threads connections. The second instance
+needs to be started like the first one, e.g. with Supervisor (see
+:ref:`supervisord`).
+
+To keep block requests cheap, CATMAID caches the read access of a user to a
+painting layer for ``WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT`` seconds (60 by
+default, 0 turns caching off). Django's default cache keeps entries per process,
+so a removed share or permission can still allow reading blocks in other uWSGI
+workers until the entry expires. A shared cache (e.g. Redis, configured with
+``CACHES``) makes removed shares take effect right away everywhere.
+
+As an example of the effect, on a laptop with four cores and both instances
+using two workers with two threads, eight clients loading blocks in parallel
+increased the median time of a small API request from 17 ms to 91 ms when
+blocks were served by the main instance and to 38 ms with the separate instance.
+The remaining delay came from the shared CPU and database, which a separate
+instance can't avoid.
+
 .. _nginx-cors:
 
 CORS
@@ -224,7 +292,8 @@ program or program group a new configuration file has to be created::
 
 Such a configuration file can contain information about individual programs and
 groups of them (to manage them together). Below you will find an example of
-a typical setup with a uWSGI start script and a Celery start script, both
+a typical setup with a uWSGI start script, a second uWSGI instance for painting
+layer blocks (see :ref:`nginx-painting-blocks`) and a Celery start script, all
 grouped under the name "catmaid"::
 
   [program:catmaid-app]
@@ -241,8 +310,15 @@ grouped under the name "catmaid"::
   stdout_logfile = /home/catmaid/catmaid-server/django/projects/mysite/celery.log
   redirect_stderr = true
 
+  [program:catmaid-blocks]
+  command = /home/catmaid/catmaid-server/django/env/bin/uwsgi --ini /opt/catmaid/django/projects/mysite/catmaid-uwsgi-blocks.ini
+  user = www-data
+  stdout_logfile = /home/catmaid/catmaid-server/django/projects/mysite/uwsgi-blocks.log
+  redirect_stderr = true
+  stopsignal = INT
+
   [group:catmaid]
-  programs=catmaid-app,catmaid-celery
+  programs=catmaid-app,catmaid-blocks,catmaid-celery
 
 This of course expects a CATMAID instance installed in the folder
 ``/opt/catmaid/``. The ``stopsignal = INT`` directive is needed for ``uwsgi``,
@@ -342,6 +418,15 @@ block, e.g. in a file in ``/etc/nginx/conf.d/``)::
       proxy_set_header   X-Real-IP $remote_addr;
       proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header   X-Forwarded-Host $server_name;
+    }
+    # N5 blocks of painting layers are served by a separate uWSGI instance,
+    # see above. CATMAID sets their caching headers and they are compressed
+    # already.
+    location ~ ^/path/to/catmaid/\d+/writable-stacks/\d+/n5/ {
+      error_page 502 503 504 @maintenance;
+      include uwsgi_params;
+      uwsgi_pass unix:///var/run/catmaid/uwsgi-blocks.socket;
+      include snippets/cors.conf;
     }
     location /path/to/catmaid/ {
       error_page 502 503 504 @maintenance;

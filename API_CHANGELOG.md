@@ -6,6 +6,48 @@ included in this changelog.
 
 ### Additions
 
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/`,
+  `POST /{project_id}/writable-stacks/{writable_stack_id}/`,
+  `DELETE /{project_id}/writable-stacks/{writable_stack_id}/`:
+  Get, rename/change the labels of, and delete a writable stack (painting
+  layer). Only owners can change and delete writable stacks.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/shares`:
+  Set the users a writable stack is shared with.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`:
+  Write N5 blocks of one scale level of a writable stack, with a mask of the
+  voxels to write and the state identifier (ETag) of each block. Other scale
+  levels are updated. Fails with status 409 if a block changed in the meantime.
+
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/n5/{path}`:
+  The N5 container of a writable stack, for its owner and users it is shared
+  with. The ETag of a block is its state identifier.
+
+- `GET /{project_id}/writable-stacks/{writable_stack_id}/nearest-label`:
+  Find the labeled (non-background) voxel of a writable stack that is closest
+  to a location (`x`, `y`, `z` in voxels of the reference stack), e.g. to move
+  the view to painted data.
+
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/merge-labels`:
+  Merge one label (`source`) into another one (`target`) in the whole writable
+  stack, on all scale levels. Only owners can merge labels.
+
+- `GET /{project_id}/stacks/{stack_id}/label-space`,
+  `POST /{project_id}/stacks/{stack_id}/label-space`:
+  Get the label space of a stack with all its labels (class instances of class
+  "volumelabel"). POST creates the label space first if the stack has none yet.
+  Label volumes of the stack paint these labels, a label's ID is its value.
+
+- `POST /{project_id}/stacks/{stack_id}/label-space/labels`:
+  Create a new label (optional `name`) of the current user in the label space
+  of a stack, which is created if needed. With `max_value`, nothing is created
+  if the new label ID would be larger.
+
+- `POST /{project_id}/volume-labels/{label_id}`,
+  `DELETE /{project_id}/volume-labels/{label_id}`:
+  Rename or remove a label of a label space. Label volumes keep the value.
+
 - `POST /{project_id}/skeletons/{skeleton_id}/delete`:
   Delete a skeleton along with its neuron (like calling /delete on the neuron).
   The neuron is by default only deleted if the skeleton was the only model of
@@ -13,6 +55,19 @@ included in this changelog.
   neurons are also deleted, if they are modeled by multiple skeletons.
 
 ### Modifications
+
+- `GET /{project_id}/writable-stacks/`:
+  Also lists writable stacks other users shared with the current user (instead
+  of all writable stacks of the project), optionally only for one stack
+  (`stack_id`). New fields: `owner`, `is_owner`, `shared_with` (only for
+  owners) and the creation and edition time.
+
+- `POST /{project_id}/writable-stacks/`:
+  Writable stacks have a volume type (`type` in `metadata` and in the root
+  `attributes.json` of the N5 container): "label" (default, data type uint32
+  (default) or uint64, labels from the label space of the stack) or "raw"
+  (data type uint8 (default), uint16 or float32, with default labels). Blocks
+  are gzip compressed.
 
 - `GET /apis/schema/`:
   The API is now described by an OpenAPI 3 schema (YAML, or JSON with the
@@ -43,7 +98,8 @@ None.
 
 ### Removals
 
-None.
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/write-block`:
+  Replaced by `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`.
 
 
 ## 2026.05.06

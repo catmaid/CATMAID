@@ -1,0 +1,88 @@
+<p>
+Painting layers (writable stacks) store labels that are painted with the
+painting tool. Each painting layer belongs to a stack and is an N5 dataset on
+the server with the dimensions and scale levels of this stack. This widget
+lists your own painting layers and the ones other users shared with you.
+</p>
+
+<p>
+Painting layers have one of two volume types, which are chosen when they are
+created. <em>Label</em> volumes (the default, e.g. for segmentations) have the
+data type uint32 or uint64 and paint labels of the label space of their stack
+(see the <em>Label space</em> widget), which all label volumes of the stack
+share. Painting without active label creates a new label. <em>Raw</em> volumes
+(e.g. for sensor data) have the data type uint8, uint16 or float32 and paint
+values from their own list of labels with names and colors. Without active
+label, nothing is painted.
+</p>
+
+<p>
+<em>Show</em> adds a painting layer to all open stack viewers of its stack,
+<em>Hide</em> removes it again. Painting layers are reloaded from the server
+when they are shown. To see changes others made in the meantime, use
+<em>Reload</em>. A double click on a painting layer moves the view to the
+painted location closest to the current one (and shows the painting layer if
+needed).
+</p>
+
+<p>
+For your own painting layers, <em>Paint</em> paints into them, in the tracing
+tool if it is active, otherwise with the painting tool. <em>Share</em> selects the users who can display them (but not change them),
+and <em>Rename</em> and <em>Delete</em> change or remove them. Deleting a
+painting layer also deletes its painted data.
+</p>
+
+<h3>Painting</h3>
+
+<p>
+In the painting tool, select a painting layer and a label in the tool bar, and
+paint with the left mouse button in painting mode (<kbd>P</kbd>) or erase in
+erase mode (<kbd>O</kbd>). A right click or <kbd>A</kbd> selects the label
+under the cursor, <kbd>1</kbd> to <kbd>8</kbd> select the first eight
+predefined labels and <kbd>D</kbd> selects none. While painting, modifier keys
+change what a stroke does: <kbd>Ctrl</kbd> paints over other labels (also if
+<em>Overwrite</em> is unchecked), <kbd>Alt</kbd> erases only the active label
+and <kbd>Ctrl</kbd>+<kbd>Alt</kbd> erases any label. <kbd>Shift</kbd>+click
+merges the active label into the clicked label in the whole painting layer,
+after a confirmation. The brush can be a circle or a square. Its size is the
+diameter in voxels of the shown scale level (up to 400) and can be changed in
+steps of 10 with <kbd>[</kbd> and <kbd>]</kbd>. The fill brush (bucket button
+or <kbd>F</kbd>, again to turn it off) replaces the connected area of the
+clicked label in the visible part of the section. Only areas enclosed by
+visible labels are filled: an area that reaches the edge of the visible part of
+the section (e.g. after a click into empty space or if its boundary isn't fully
+in view) isn't filled, and neither is anything in a hidden painting layer. If <em>Overwrite</em> is unchecked
+(<kbd>I</kbd> toggles it), only unlabeled voxels are painted. The labels to choose
+from are the labels of the label space of the stack for label volumes (<em>New</em>
+creates a new one, <em>Labels…</em> opens the <em>Label space</em> widget) and
+labels with names and colors defined per painting layer for raw volumes. Other
+label values can be entered in the tool bar. The
+crosshair button next to the painting layer moves the view to the painted
+location of this layer closest to the current one.
+</p>
+
+<p>
+The tracing tool can paint as well: the brush button after the distance
+measurement button turns painting on and off and opens a menu to select the
+painting layer, the label, the brush type and size and to switch erase and
+overwrite mode on and off.
+<em>Closest location</em> in this menu moves the view to the painted location of
+the painting layer closest to the current one.
+A right click on the button only opens the menu. While painting is on, the left
+mouse button paints instead of tracing and <kbd>P</kbd>, <kbd>O</kbd>,
+<kbd>I</kbd>, <kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd> to <kbd>8</kbd> are
+painting shortcuts. Brush, size and label are the
+same as in the painting tool.
+</p>
+
+<p>
+Painting happens on the scale level that is shown, the server updates all other
+scale levels: finer levels get the painted label in the whole area of a painted
+voxel, coarser levels use the most frequent label of the voxels they cover.
+</p>
+
+<p>
+Painted blocks are saved shortly after painting. If somebody else changed a
+block in the meantime (e.g. in another browser tab), saving this block fails and
+your changes in it are reset.
+</p>

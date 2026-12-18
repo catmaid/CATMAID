@@ -19,6 +19,24 @@
   with WebGL layers. Users who switched WebGL layers off themselves keep their
   setting.
 
+- Painting layers (writable stacks) are now served by CATMAID itself, with
+  permission checks, from `/<project-id>/writable-stacks/<id>/n5/`. Web servers
+  don't need to serve the `writable_stacks` folder in `MEDIA_ROOT` anymore and
+  shouldn't, so that painting layers that aren't shared stay private. Writing
+  painting layers needs the optional pyn5 dependency
+  (`django/requirements-optional.txt`).
+
+- Each block of a painting layer is a request to CATMAID. To keep block loading
+  from delaying other requests, block requests can be handled by a separate
+  uWSGI instance, see "Separate uWSGI workers for painting layers" in the Nginx
+  documentation.
+
+- Read access to painting layer blocks is cached for
+  `WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT` seconds (default 60, 0 disables
+  it), so that loading blocks doesn't check permissions for every block. With
+  the default per-process cache, removed shares and permissions can take that
+  long to take effect in other processes.
+
 ### Features and enhancements
 
 Graph Widget 2:
@@ -80,6 +98,85 @@ Graph Widget 2:
 - Node filters: the neuron arbors loaded for node filters are kept until the
   neurons are loaded again (e.g. with Refresh). Changing filter rules doesn't
   load them again, unless a rule needs data that wasn't loaded yet.
+
+
+Painting tool:
+
+- Painting layers are label volumes (default, e.g. for segmentations, data
+  type uint32 or uint64) or raw volumes (e.g. for sensor data, data type
+  uint8, uint16 or float32), chosen when they are created.
+
+- Label volumes paint labels of the label space of their stack, which all
+  label volumes of the stack share, so that labels are unique across users.
+  Labels are class instances (class "volumelabel") whose ID is the painted
+  value, without name by default. Painting without active label creates a new
+  label and paints with it right away ("New" in the tool bar does the same).
+  The label space of a stack is created when painting into one of its label
+  volumes starts.
+
+- The new Label space widget lists the labels of the label space of the stack
+  in the focused stack viewer. Labels can be added, renamed, removed and
+  selected for painting.
+
+- The active label of a label painting layer is also the active label of label
+  stacks shown in the same stack viewer (labels up to 32 bit). Painting layers
+  on label stacks don't get the label stack's color filter anymore, they color
+  their labels themselves.
+
+- Raw volumes have predefined labels with names and colors (Labels… in the
+  tool bar). Without active label, nothing is painted. In both volume types,
+  any other label value can be entered. A right click or `A` picks the label
+  under the cursor, keys `1` to `8` select the first eight labels and `D`
+  selects none. The crosshair button next to the painting layer in the tool
+  bar moves the view to the closest painted location of this layer.
+
+- Brushes can be circles or squares of a configurable size (in voxels of the
+  shown scale level, up to 400, `[` and `]` change it in steps of 10). The fill
+  brush (bucket button in the tool bar or `F`) replaces the connected area of
+  the clicked label in the visible part of a section. Only areas enclosed by
+  visible labels are filled: areas
+  that reach the edge of the visible part of the section (e.g. after a click
+  into empty space or if their boundary isn't fully visible) aren't filled, and
+  neither are areas of hidden painting layers. Erase mode (O) paints the
+  background.
+  If "Overwrite" is unchecked (`I` toggles it), only unlabeled voxels are
+  painted.
+
+- In painting mode, modifier keys change what a stroke does while they are
+  held: `Ctrl` paints over other labels also if "Overwrite" is unchecked, `Alt`
+  erases only the active label and `Ctrl` + `Alt` erases any label.
+  `Shift`+click merges the active label into the clicked label in the whole
+  painting layer (after a confirmation), on all scale levels.
+
+- The last used brush, brush size and label are stored as defaults for the
+  next time the painting tool is used. The Settings widget has a new "Painting
+  tool" section to change these defaults, also for whole projects, and to turn
+  off storing the last used values.
+
+- Painting works on the scale level that is shown. Painted blocks are encoded
+  by n5-wasm and saved shortly after painting. The back-end writes them with
+  rust-n5 (pyn5) and updates all other scale levels: finer levels get the label
+  in the whole area of a painted voxel, coarser levels use the most frequent
+  label of the voxels they cover. The front-end shows these changes right away.
+
+- Each block has a state identifier (a hash of its data, sent as ETag). Writes
+  fail if a block was changed elsewhere in the meantime (e.g. in another
+  browser tab), and the local changes of this block are reset.
+
+- The new Painting layers widget lists your painting layers and the ones others
+  shared with you. Painting layers can be shown in stack viewers of their stack,
+  shared with other users (who can display, but not change them), renamed and
+  deleted. A double click on a painting layer moves the view to its painted
+  location closest to the current one.
+
+- The Tracing Tool can paint as well: a brush button after the distance
+  measurement button turns painting on and off and opens a menu for the
+  painting layer, label, brush type and size, erase and overwrite mode. Its
+  entry "Closest location" moves the view to the closest painted location of
+  the painting layer. A right click only opens the menu. While painting is on,
+  the left mouse button paints and `P`, `O`, `I`, `N`, `A`, `D`, `[`, `]` and
+  `1` to `8` are painting shortcuts. "Paint" in the Painting layers widget
+  paints in the Tracing Tool if it is active.
 
 Selection widget:
 
@@ -209,6 +306,17 @@ Miscellaneous:
   venn.js, which is built for current d3 versions.
 
 ### Bug fixes
+
+- Image block stacks (e.g. N5): blocks that don't exist, i.e. have no data, are
+  no longer requested again whenever the view is redrawn.
+
+- Clicking or dragging in a stack viewer takes the focus away from input fields
+  again, e.g. the X or Z field in the tool bar. Before, the field kept the
+  focus and received key presses, so that e.g. `+` and `-` didn't zoom.
+
+- Settings changed at the same time, e.g. by a tool that changes several
+  settings at once, are now all stored. Before, only the last one was kept if
+  no setting of the same group had been stored in that scope yet.
 
 - Neuron Dendrogram: the SVG export shows the dendrogram again. In current
   browsers, all nodes and links were drawn on top of each other. Each node and

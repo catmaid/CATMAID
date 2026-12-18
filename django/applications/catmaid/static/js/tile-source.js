@@ -734,7 +734,8 @@
     _findRoot(n5wasm) {
       return detectFetchOptions(this.getCanaryUrl())
         .then(options => {
-          this.fetchOptions = options;
+          this.fetchOptions = Object.assign({}, this.baseFetchOptions(), options);
+          options = this.fetchOptions;
           return n5wasm.N5HTTPFetch.open(this.rootURL, options);
         })
         .then(r => {
@@ -752,6 +753,14 @@
           this.rootURL = this.rootURL.substring(0, nextDir);
           return this._findRoot(n5wasm);
         });
+    }
+
+    /**
+     * Fetch options that all requests of this source use, in addition to
+     * detected credentials.
+     */
+    baseFetchOptions() {
+      return {};
     }
 
     getTileURL(project, stack, slicePixelPosition, col, row, zoomLevel) {
@@ -964,6 +973,29 @@
               }
             });
       });
+    }
+  };
+
+  /**
+   * Image block source for the N5 data of writable stacks (painting layers),
+   * which the CATMAID back-end serves. Blocks can change at any time, so
+   * cached responses are always revalidated. The ETag of a block is its state
+   * identifier, which writes have to provide.
+   *
+   * Source type: writable-n5 (front-end only)
+   */
+  CATMAID.WritableN5ImageBlockSource = class WritableN5ImageBlockSource extends CATMAID.N5ImageBlockWorkerSource {
+    constructor(...args) {
+      super(...args);
+      // The N5 root is known: the URL of the container ends with "/n5".
+      let rootEnd = this.baseURL.lastIndexOf('/n5/');
+      if (rootEnd !== -1) {
+        this.rootURL = this.baseURL.substring(0, rootEnd + 3);
+      }
+    }
+
+    baseFetchOptions() {
+      return {cache: 'no-cache'};
     }
   };
 
@@ -1685,6 +1717,8 @@
     '12': { id: '12', type: CATMAID.BossTileSource, name: 'JHU/APL Boss tiles' },
     '13': { id: '13', type: CATMAID.CloudVolumeTileSource, name: 'Cloudvolume (CATMAID back-end)' },
     '14': { id: '14', type: CATMAID.NeuroglancerPrecomputedImageBlockWorkerSource, name: 'Neuroglancer Precomputed' },
+    // Internal types can't be selected for custom mirrors.
+    'writable-n5': { id: 'writable-n5', type: CATMAID.WritableN5ImageBlockSource, name: 'Writable N5', internal: true },
   };
 
 })(CATMAID);

@@ -283,6 +283,23 @@ class WritableStack(models.Model):
         db_table = "catmaid_writable_stack"
 
 
+class WritableStackShare(models.Model):
+    """Read access to a writable stack for a user other than its owner.
+    """
+    id = models.AutoField(primary_key=True)
+    writable_stack = models.ForeignKey(WritableStack, on_delete=models.CASCADE,
+                                       related_name='shares')
+    # The user the writable stack is shared with
+    user = models.ForeignKey(User, on_delete=models.CASCADE,
+                             related_name='shared_writable_stacks')
+    creation_time = DbDefaultDateTimeField()
+    edition_time = DbDefaultDateTimeField()
+
+    class Meta:
+        db_table = "catmaid_writable_stack_share"
+        unique_together = (('writable_stack', 'user'),)
+
+
 class Concept(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     project = models.ForeignKey(Project, on_delete=models.CASCADE)

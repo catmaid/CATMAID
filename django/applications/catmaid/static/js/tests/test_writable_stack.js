@@ -1,0 +1,150 @@
+QUnit.test('Writable stack label helpers', function(assert) {
+  let WS = CATMAID.WritableStack;
+
+  // The same downsampling rules as the back-end (label_mode()).
+  assert.strictEqual(WS.labelMode([1, 1, 2, 3], [true, true, true, true]), 1,
+      'most frequent label wins');
+  assert.strictEqual(WS.labelMode([0, 0, 5, 5], [true, true, true, true]), 5,
+      'ties prefer non-background labels');
+  assert.strictEqual(WS.labelMode([7, 0, 3, 0], [true, true, true, true]), 0,
+      'background can be the most frequent');
+  assert.strictEqual(WS.labelMode([7, 3, 3, 7], [true, true, true, true]), 3,
+      'ties prefer the smaller label');
+  assert.strictEqual(WS.labelMode([0, 9, 9, 4], [true, false, false, true]), 4,
+      'invalid values are ignored');
+  assert.strictEqual(WS.labelMode([BigInt(0), BigInt(5), BigInt(5), BigInt('9223372036854775808')],
+      [true, true, true, true]), BigInt(5), 'works with 64 bit labels');
+
+  assert.strictEqual(WS.parseLabelValue('12', 'uint32'), 12, 'parses 32 bit labels as numbers');
+  assert.strictEqual(WS.parseLabelValue('1152921504606846979', 'uint64'),
+      BigInt('1152921504606846979'), 'parses 64 bit labels as BigInt');
+  assert.throws(() => WS.parseLabelValue('-1', 'uint32'), 'rejects negative labels');
+  assert.strictEqual(WS.maxLabelValue('uint32'), BigInt(4294967295), 'max uint32 label');
+  assert.strictEqual(WS.maxLabelValue('uint64'), BigInt('18446744073709551615'), 'max uint64 label');
+
+  // Float values are rounded to float32 and written as short as possible.
+  assert.strictEqual(WS.parseLabelValue('0.1', 'float32'), Math.fround(0.1), 'parses float32 values');
+  assert.strictEqual(WS.parseLabelValue('-2.5', 'float32'), -2.5, 'negative float values');
+  assert.throws(() => WS.parseLabelValue('a', 'float32'), 'rejects invalid float values');
+  assert.throws(() => WS.parseLabelValue('', 'float32'), 'rejects empty float values');
+  assert.strictEqual(WS.formatLabelValue(Math.fround(0.1), 'float32'), '0.1', 'short float32 values');
+  assert.strictEqual(WS.formatLabelValue(Math.fround(1 / 3), 'float32'), '0.33333334',
+      'float32 values with full precision');
+  assert.strictEqual(WS.formatLabelValue(7, 'uint32'), '7', 'integer values');
+  assert.strictEqual(WS.formatLabelValue(BigInt('18446744073709551615'), 'uint64'),
+      '18446744073709551615', '64 bit values');
+
+  assert.ok(WS.isValidLabelValue('4294967295', 'uint32'), 'largest uint32 label');
+  assert.notOk(WS.isValidLabelValue('4294967296', 'uint32'), 'too large for uint32');
+  assert.ok(WS.isValidLabelValue('4294967296', 'uint64'), 'fits into uint64');
+  assert.notOk(WS.isValidLabelValue('0', 'uint8'), 'background is no label');
+  assert.notOk(WS.isValidLabelValue('1.5', 'uint16'), 'integer data needs integer labels');
+  assert.ok(WS.isValidLabelValue('1.5', 'float32'), 'float label');
+  assert.notOk(WS.isValidLabelValue('0', 'float32'), 'float background is no label');
+  assert.notOk(WS.isValidLabelValue('Infinity', 'float32'), 'float labels are finite');
+});
+
+QUnit.test('Writable stack volume types', function(assert) {
+  let WS = CATMAID.WritableStack;
+  let ws = metadata => ({metadata});
+  assert.deepEqual(Array.from(WS.VOLUME_TYPES.label), ['uint32', 'uint64'], 'label data types');
+  assert.deepEqual(Array.from(WS.VOLUME_TYPES.raw), ['uint8', 'uint16', 'float32'], 'raw data types');
+  assert.strictEqual(WS.volumeType(ws({type: 'raw', dtype: 'uint8'})), 'raw', 'explicit raw');
+  assert.strictEqual(WS.volumeType(ws({type: 'label', dtype: 'uint64'})), 'label', 'explicit label');
+  assert.strictEqual(WS.volumeType(ws({dtype: 'uint32'})), 'label', 'uint32 without type is a label volume');
+  assert.strictEqual(WS.volumeType(ws({dtype: 'uint16'})), 'raw', 'uint16 without type is a raw volume');
+  assert.ok(WS.isLabelVolume(ws({})), 'uint32 is the default data type');
+});
+
+QUnit.test('Painting brush sizes', function(assert) {
+  let PC = CATMAID.PaintingController;
+  assert.strictEqual(PC.clampBrushSize(0), 1, 'at least 1');
+  assert.strictEqual(PC.clampBrushSize(12.4), 12, 'rounded');
+  assert.strictEqual(PC.clampBrushSize(999), PC.MAX_BRUSH_SIZE, 'at most the maximum');
+  assert.strictEqual(PC.MAX_BRUSH_SIZE, 400, 'maximum of 400');
+
+  let next = (size, direction) => PC.clampBrushSize(PC.nextBrushSize(size, direction));
+  assert.deepEqual([1, 5, 10, 15, 395, 400].map(s => next(s, 1)), [10, 10, 20, 20, 400, 400],
+      'larger: next multiple of 10, up to the maximum');
+  assert.deepEqual([400, 20, 15, 10, 5, 1].map(s => next(s, -1)), [390, 10, 10, 1, 1, 1],
+      'smaller: previous multiple of 10, at least 1');
+});
+
+QUnit.test('Painting brush voxels', function(assert) {
+  let voxels = (x, y, size, type) => Array.from(
+      CATMAID.PaintingLayer.brushVoxels(x, y, 0, size, type, new Map()).values());
+
+  assert.deepEqual(voxels(10.5, 10.5, 1, 'circle'), [[10, 10, 0]], 'size one covers one voxel');
+  assert.deepEqual(voxels(10.01, 10.01, 1, 'circle'), [[10, 10, 0]],
+      'the voxel at the brush position is always covered');
+  assert.strictEqual(voxels(10.5, 10.5, 3, 'circle').length, 9, 'circle of size three');
+  assert.strictEqual(voxels(10.5, 10.5, 5, 'circle').length, 21, 'circle of size five');
+  assert.strictEqual(voxels(10.5, 10.5, 5, 'square').length, 25, 'square of size five');
+});
+
+QUnit.test('Painting fill area bounds', function(assert) {
+  // A 100x50 view at scale 2 (two screen pixels per voxel) whose left edge
+  // is at stack x 10 and top edge at stack y 20.
+  let view = document.createElement('div');
+  let stackViewer = {
+    s: 0,
+    z: 3,
+    scale: 2,
+    getView: () => view,
+    screenPosition: () => ({left: 10, top: 20}),
+    primaryStack: {
+      minZoomLevel: 0,
+      MAX_S: 0,
+      downsample_factors: [{x: 1, y: 1, z: 1}],
+      anisotropy: () => ({x: 1, y: 1, z: 1}),
+    },
+  };
+  let tool = {getEditor: () => null, getPaintValue: () => 1};
+  let layer = new CATMAID.PaintingLayer(stackViewer, tool, null);
+  layer.view.width = 100;
+  layer.view.height = 50;
+  let area = layer.fillArea(20, 10);
+  assert.deepEqual(area.seed, [20, 25, 3], 'seed voxel');
+  assert.deepEqual(area.min, [10, 20], 'first visible voxels');
+  // The view ends exactly at stack x 60 and y 45, voxels 60 and 45 aren't
+  // visible.
+  assert.deepEqual(area.max, [59, 44], 'last visible voxels');
+
+  layer.view.width = 101;
+  assert.deepEqual(layer.fillArea(20, 10).max, [60, 44], 'partly visible voxels count');
+});
+
+QUnit.test('Painting label hash colors', function(assert) {
+  let WS = CATMAID.WritableStack;
+  // Hash colors are computed with integer math, so that the shader of
+  // painting layers gives the same colors. These are the expected values.
+  assert.deepEqual([1, 2, 3, 1000, 4294967295].map(v => WS.hashColor(v)),
+      ['#3066e8', '#9be830', '#e830d1', '#e85530', '#30e866'], '32 bit labels');
+  assert.deepEqual(['9007199254740993', '1152921504606846979', '18446744073709551615']
+      .map(v => WS.hashColor(BigInt(v))), ['#e830e8', '#30e88c', '#e83030'], '64 bit labels');
+  assert.strictEqual(WS.hashColor(BigInt(1000)), WS.hashColor(1000),
+      'small 64 bit labels have the color of the same 32 bit label');
+
+  // Like HSL colors with saturation 0.8 and lightness 0.55: each channel is
+  // 48 (0.19), 232 (0.91) or in between.
+  let channels = [];
+  for (let v = 1; v <= 1000; ++v) {
+    let c = WS.hashColor(v);
+    channels.push(parseInt(c.substr(1, 2), 16), parseInt(c.substr(3, 2), 16),
+        parseInt(c.substr(5, 2), 16));
+  }
+  assert.ok(channels.every(c => c >= 48 && c <= 232), 'channels between 48 and 232');
+
+  let sameAsNext = 0;
+  for (let v = 1; v < 1000; ++v) {
+    if (WS.hashColor(v) === WS.hashColor(v + 1)) ++sameAsNext;
+  }
+  assert.strictEqual(sameAsNext, 0, 'neighboring labels have different colors');
+
+  // Float values are colored by their float32 bit pattern.
+  let bits = value => new Uint32Array(new Float32Array([value]).buffer)[0];
+  assert.strictEqual(CATMAID.WritableStack.hashColor(0.5, 'float32'),
+      CATMAID.WritableStack.hashColor(bits(0.5)), 'float colors from bit patterns');
+  assert.notStrictEqual(CATMAID.WritableStack.hashColor(0.5, 'float32'),
+      CATMAID.WritableStack.hashColor(0.25, 'float32'), 'different floats, different colors');
+});

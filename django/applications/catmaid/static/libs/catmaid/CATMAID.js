@@ -476,6 +476,8 @@ var requestQueue = new CATMAID.RequestQueue();
     error = error || {};
     if ('ValueError' === error.type) {
       return new CATMAID.ValueError(error.error, error.detail);
+    } else if ('BlockStateMatchingError' === error.type) {
+      return new CATMAID.BlockStateMatchingError(error.error, error.detail, error.meta);
     } else if ('StateMatchingError' === error.type) {
       return new CATMAID.StateMatchingError(error.error, error.detail);
     } else if ('LocationLookupError' === error.type) {

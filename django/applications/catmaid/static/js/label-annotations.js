@@ -137,6 +137,9 @@
 
     registerStackLayer(stackLayer, stackViewer) {
       if (!this.stackIDs.has(stackLayer.stack.id)) return;
+      // Layers that color labels themselves (e.g. painting layers) don't get
+      // the label filter.
+      if (stackLayer.colorsLabels) return;
 
       let layerFilters = stackLayer.getAvailableFilters ? stackLayer.getAvailableFilters() : [];
       if (LABEL_FILTER_KEY in layerFilters && !this.stackLayerFilters.has(stackLayer)) {

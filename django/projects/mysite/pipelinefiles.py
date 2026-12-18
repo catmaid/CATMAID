@@ -190,6 +190,7 @@ JAVASCRIPT['catmaid'] = {
         'js/layers/tile-layer.js',
         'js/layers/pixi-layer.js',
         'js/layers/pixi-tile-layer.js',
+        'js/layers/pixi-image-block-layer.js',
         'js/layers/*.js',
         'js/widgets/detail-dialog.js',
         'js/widgets/options-dialog.js',

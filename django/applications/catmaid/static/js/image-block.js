@@ -29,6 +29,9 @@
       this._cache = new CATMAID.LRUCache(capacity);
       this._stateIDs = new Map();
       this._dirty = new Set();
+      // Blocks that must not be evicted, e.g. because they contain changes
+      // that haven't been stored yet, by block key.
+      this._pinned = new Map();
 
       // Running block requests (`BlockRequest`), by block key. A combined
       // request for multiple blocks is listed under each of its blocks.
@@ -79,7 +82,7 @@
       let readers = [];
       for (let coord of blockCoords) {
         let blockKey = [coord[0], coord[1], coord[2], coord[3]].join('/');
-        if (this._cache.has(blockKey)) continue;
+        if (this._cache.has(blockKey) || this._pinned.has(blockKey)) continue;
         let request = this._requests.get(blockKey);
         if (request) {
           request.priority = Math.max(request.priority, priority);
@@ -134,9 +137,15 @@
      */
     readBlock(zoomLevel, x, y, z, {priority = ImageBlock.Cache.PRIORITY_VIEW, signal} = {}) {
       let blockKey = [zoomLevel, x, y, z].join('/');
-      let block = this._cache.get(blockKey);
+      let block = this._pinned.get(blockKey) || this._cache.get(blockKey);
 
       if (block) {
+        return Promise.resolve(block);
+      }
+
+      // Blocks that don't exist in the source are cached as undefined, so that
+      // they aren't requested again.
+      if (this._cache.has(blockKey)) {
         return Promise.resolve(block);
       }
 
@@ -196,7 +205,28 @@
      * Whether a block is cached.
      */
     has(zoomLevel, x, y, z) {
-      return this._cache.has([zoomLevel, x, y, z].join('/'));
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      return this._pinned.has(blockKey) || this._cache.has(blockKey);
+    }
+
+    /**
+     * Get a block if it is cached, without loading it.
+     */
+    getCached(zoomLevel, x, y, z) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      return this._pinned.get(blockKey) || this._cache.get(blockKey);
+    }
+
+    /**
+     * The state identifier (e.g. ETag) of the cached version of a block.
+     * Undefined if the block isn't cached or doesn't exist in the source.
+     */
+    getStateID(zoomLevel, x, y, z) {
+      return this._stateIDs.get([zoomLevel, x, y, z].join('/'));
+    }
+
+    setStateID(zoomLevel, x, y, z, stateID) {
+      this._stateIDs.set([zoomLevel, x, y, z].join('/'), stateID);
     }
 
     /**
@@ -207,15 +237,66 @@
       return this._requests.has(blockKey);
     }
 
-    setBlock(zoomLevel, x, y, z, block) {
+    /**
+     * Replace a block in the cache and redraw it in all layers that show it.
+     *
+     * @param {Object} options (optional) If `pin` is true (default), the block
+     *                         isn't evicted until it is unpinned.
+     */
+    setBlock(zoomLevel, x, y, z, block, {pin = true} = {}) {
       let blockKey = [zoomLevel, x, y, z].join('/');
 
-      this._dirty.add(blockKey);
+      if (pin) {
+        this._dirty.add(blockKey);
+        this._pinned.set(blockKey, block);
+      }
       this._cache.set(blockKey, block);
 
+      this.blockChanged(zoomLevel, x, y, z);
+    }
+
+    /**
+     * Let layers know that a cached block changed, e.g. after it was edited
+     * in place.
+     */
+    blockChanged(zoomLevel, x, y, z) {
+      let block = this.getCached(zoomLevel, x, y, z);
       this.trigger(
           ImageBlock.Cache.EVENT_BLOCK_CHANGED,
           {zoomLevel, x, y, z, block});
+    }
+
+    /**
+     * Keys ("zoomLevel/x/y/z") of all cached blocks.
+     */
+    cachedBlockKeys() {
+      let keys = new Set(this._pinned.keys());
+      this._cache.forEachEntry(entry => keys.add(entry.key));
+      return keys;
+    }
+
+    /**
+     * Allow a pinned block to be evicted again.
+     */
+    unpin(zoomLevel, x, y, z) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      this._dirty.delete(blockKey);
+      this._pinned.delete(blockKey);
+    }
+
+    /**
+     * Remove a block from the cache, so that it is loaded again from the
+     * source next time it is needed. Layers showing it are updated.
+     */
+    evict(zoomLevel, x, y, z) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      this._dirty.delete(blockKey);
+      this._pinned.delete(blockKey);
+      this._stateIDs.delete(blockKey);
+      this._cache.delete(blockKey);
+      this.trigger(
+          ImageBlock.Cache.EVENT_BLOCK_CHANGED,
+          {zoomLevel, x, y, z, block: undefined});
     }
 
     evictAll() {
@@ -223,6 +304,9 @@
     }
 
     _onBlockEviction(key, block) {
+      // Pinned blocks stay available, and so does their state.
+      if (this._pinned.has(key)) return;
+
       let stateID = this._stateIDs.get(key);
       this._stateIDs.delete(key);
 

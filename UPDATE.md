@@ -20,6 +20,10 @@ and other administration related changes are listed in order.
 - If your settings.py includes a line like STATICFILES_STORAGE = ..., you need
   to update this to STORAGES['staticfiles']['BACKEND'] = ...
 
+- If Painting layers should be used, it is helpful for performance to maintain a
+  seperate image block worker pool. The documentation on an nginx setup has an
+  expample.
+
 ## 2026.05.06
 
 - This version requires Python 3.8+.

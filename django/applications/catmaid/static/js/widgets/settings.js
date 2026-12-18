@@ -2376,6 +2376,140 @@
       dsTracingWarnings.append(skeletonLengthWarning);
     };
 
+    /**
+     * Adds painting tool settings to the given container.
+     */
+    var addPaintingToolSettings = function(container)
+    {
+      var ds = CATMAID.DOM.addSettingsContainer(container, "Painting tool");
+      var settings = CATMAID.PaintingTool.Settings;
+
+      // Let the active tool use changed defaults, if it paints.
+      var updateTool = function() {
+        return settings.load().then(function() {
+          var tool = project ? project.getTool() : null;
+          var controller = tool && CATMAID.tools.isFn(tool.getPaintingController) ?
+              tool.getPaintingController() : null;
+          if (controller) {
+            controller.reloadDefaults();
+          }
+        });
+      };
+      var set = function(key, value) {
+        return settings.set(key, value, SETTINGS_SCOPE)
+          .then(updateTool)
+          .catch(CATMAID.handleError);
+      };
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Default brush",
+              {'Circle': CATMAID.PaintingLayer.BRUSH_CIRCLE,
+               'Square': CATMAID.PaintingLayer.BRUSH_SQUARE,
+               'Fill': CATMAID.PaintingLayer.BRUSH_FILL},
+              "The brush the painting tool starts with.",
+              function() {
+                set('brush_type', this.value);
+              },
+              settings[SETTINGS_SCOPE].brush_type),
+          settings,
+          'brush_type',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createNumericInputSetting(
+              "Default brush size",
+              settings[SETTINGS_SCOPE].brush_size,
+              1,
+              "The brush diameter in voxels of the shown scale level the " +
+              "painting tool starts with.",
+              function() {
+                var size = CATMAID.PaintingTool.clampBrushSize(Number(this.value));
+                if (Number.isNaN(size)) {
+                  CATMAID.warn("No valid number");
+                  return;
+                }
+                this.value = size;
+                set('brush_size', size);
+              },
+              1),
+          settings,
+          'brush_size',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createInputSetting(
+              "Default label",
+              settings[SETTINGS_SCOPE].label,
+              "The label value the painting tool starts with on painting " +
+              "layers you didn't paint on yet. For raw painting layers, their " +
+              "first predefined label is used if it is empty or invalid for " +
+              "their data type. Label painting layers use it only if it is " +
+              "a label of their label space, otherwise no label is active " +
+              "and painting creates a new label.",
+              function() {
+                var value = this.value.trim();
+                if (!CATMAID.PaintingTool.isValidDefaultLabel(value)) {
+                  CATMAID.warn("Labels need to be positive integers (up to 2^64 - 1) " +
+                      "or non-zero numbers for float data");
+                  return;
+                }
+                set('label', value);
+              },
+              "First label of the layer"),
+          settings,
+          'label',
+          SETTINGS_SCOPE,
+          updateTool));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createCheckboxSetting(
+              "Save last brush, size and label as default",
+              settings[SETTINGS_SCOPE].remember_last_used,
+              "If enabled, the brush, brush size and label you last used in " +
+              "the painting tool are stored as your defaults for this project.",
+              function() {
+                set('remember_last_used', this.checked);
+              }),
+          settings,
+          'remember_last_used',
+          SETTINGS_SCOPE));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Default volume type",
+              {'Label': 'label', 'Raw': 'raw'},
+              "The volume type new painting layers have by default. Label " +
+              "volumes (e.g. segmentations) paint labels of the label space " +
+              "of their stack, raw volumes (e.g. sensor data) values from " +
+              "their own list of labels.",
+              function() {
+                set('default_volume_type', this.value);
+              },
+              settings[SETTINGS_SCOPE].default_volume_type),
+          settings,
+          'default_volume_type',
+          SETTINGS_SCOPE));
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createSelectSetting(
+              "Label coloring",
+              {'CPU': 'cpu', 'GPU (WebGL 2)': 'gpu'},
+              "Painting layers shown from now on color their labels on the " +
+              "CPU before blocks are shown or on the GPU while they are " +
+              "drawn. Both give the same colors. Layers already shown can be " +
+              "switched in their layer settings.",
+              function() {
+                set('label_coloring', this.value);
+              },
+              settings[SETTINGS_SCOPE].label_coloring),
+          settings,
+          'label_coloring',
+          SETTINGS_SCOPE));
+    };
+
     var addPublicationSettings = function(container) {
       var ds = CATMAID.DOM.addSettingsContainer(container, "Publication");
       var defaultPublicationAnnotationsChange = function() {
@@ -2758,6 +2892,7 @@
       addStackLayerSettings(space);
       addGridSettings(space);
       addTracingSettings(space);
+      addPaintingToolSettings(space);
       if (CATMAID.hasPermission(project.id, 'can_administer')) {
         addPublicationSettings(space);
       }

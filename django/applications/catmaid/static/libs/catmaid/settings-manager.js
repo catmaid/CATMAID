@@ -105,6 +105,9 @@
     this.settingsStore = store ? store : CATMAID.DataStoreManager.get(Settings.DATA_STORE_NAME);
     this._boundLoad = this.load.bind(this, undefined);
     this._storeThrottleTimeout = null;
+    // Changes of stored values run one after the other, so that each change
+    // sees the stored values of the previous one.
+    this._updateQueue = Promise.resolve();
     this.settingsStore.on(CATMAID.DataStore.EVENT_LOADED, this._boundLoad);
     if (load) {
       CATMAID.ready().then(() => this.load());
@@ -125,6 +128,20 @@
 
   Settings.DATA_STORE_NAME = 'settings';
   Settings.STORE_THROTTLE_INTERVAL = 1*1000;
+
+  /**
+   * Run a function that changes stored settings values after all previously
+   * queued changes are done.
+   *
+   * @param  {function} fn Function returning a promise or a value.
+   * @return {Promise}     Promise resolving with the result of fn.
+   */
+  Settings.prototype._queueUpdate = function (fn) {
+    let update = this._updateQueue.then(fn);
+    // Later changes run also if this one fails.
+    this._updateQueue = update.catch(() => {});
+    return update;
+  };
 
   Settings.prototype.destroy = function () {
     this.settingsStore.off(CATMAID.DataStore.EVENT_LOADED, this._boundLoad);
@@ -263,7 +280,7 @@
    */
   Settings.prototype.set = function (key, value, scope) {
     var self = this;
-    return this.settingsStore
+    return this._queueUpdate(() => this.settingsStore
         .get(this.name)
         .then(function (stored) {
           var datastoreScope = Settings.SCOPES[scope];
@@ -298,7 +315,7 @@
               .then(function () {
                 self.load();
               });
-        });
+        }));
   };
 
   /**
@@ -312,7 +329,7 @@
    */
   Settings.prototype.unset = function (key, scope) {
     var self = this;
-    return this.settingsStore
+    return this._queueUpdate(() => this.settingsStore
         .get(this.name)
         .then(function (stored) {
           var datastoreScope = Settings.SCOPES[scope];
@@ -328,7 +345,7 @@
                 CATMAID.msg('Success', 'User profile updated successfully.');
                 self.load();
               });
-        });
+        }));
   };
   /**
    * Set a settings value for the specified settings name key and scope.
@@ -343,7 +360,7 @@
    */
   Settings.prototype.setOverridable = function (key, overridable, scope) {
     var self = this;
-    return this.settingsStore
+    return this._queueUpdate(() => this.settingsStore
         .get(this.name)
         .then(function (stored) {
           var datastoreScope = Settings.SCOPES[scope];
@@ -365,7 +382,7 @@
                 CATMAID.msg('Success', 'User profile updated successfully.');
                 self.load();
               });
-        });
+        }));
   };
 
   CATMAID.Settings = Settings;

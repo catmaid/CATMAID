@@ -49,6 +49,7 @@ class HistoryTableTests(TransactionTestCase):
         'catmaid_userprofile',
         'catmaid_volume',
         'catmaid_writable_stack',
+        'catmaid_writable_stack_share',
         'change_request',
         'class',
         'class_class',
@@ -201,6 +202,7 @@ class HistoryTableTests(TransactionTestCase):
         'treenode_connector__history',
         'volume_class_instance__history',
         'catmaid_writable_stack__history',
+        'catmaid_writable_stack_share__history',
 
         # History tables of versioned non-CATMAID tables
         'auth_group__history',

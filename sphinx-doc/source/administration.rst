@@ -383,6 +383,46 @@ CATMAID
   make sure to set ``SPATIAL_UPDATE_NOTIFICATIONS = False`` if you deal with
   large skeletons (>50k nodes) to make operations like joins faster.
 
+Painting tool
+^^^^^^^^^^^^^
+
+* Painting layers (writable stacks) are N5 datasets that CATMAID serves block
+  by block itself, so that it can check permissions and send the state
+  identifier (ETag) of each block. A view can need dozens of blocks. To keep
+  these requests from blocking other requests, they can be handled by separate
+  uWSGI workers, see :ref:`nginx-painting-blocks`. Read access to a painting
+  layer is cached for ``WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT`` seconds (60
+  by default) to make block requests cheaper.
+
+* Serving the blocks directly with Nginx instead of CATMAID would be much
+  cheaper still. For a small block, CATMAID took about 7 ms of server CPU time
+  per block and answered within 15-17 ms, while Nginx took about 0.1 ms and
+  answered within about 1 ms, with or without a ``secure_link`` check (measured
+  in 2026 on a laptop with an Intel Core i7-6600U). Nginx's `secure_link
+  <https://nginx.org/en/docs/http/ngx_http_secure_link_module.html>`_ module
+  could replace CATMAID's permission check with a signed, expiring token. This
+  is a possible future optimization; CATMAID doesn't support it yet. It would
+  need:
+
+  - A token per painting layer that CATMAID hands out to users who can read
+    it, e.g. as a cookie limited to the layer's ``/n5/`` path, because the
+    front-end builds block URLs itself and can't add a token to them. Such a
+    token can't be revoked, only expire, so it would have to be short-lived
+    and renewed by the client. ``secure_link_md5`` uses MD5 with a secret
+    rather than an HMAC, which is fine for short-lived links, but
+    cryptographically weak.
+
+  - The same state identifiers in Nginx and CATMAID. CATMAID uses a hash of
+    the block content as ETag and compares it when blocks are written, Nginx
+    sends one made of modification time and size.
+
+  - Atomic block writes (to a temporary file, then renamed), because Nginx
+    reads block files without the file locks CATMAID uses.
+
+  Don't serve the painting layer folder (``MEDIA_WRITABLE_STACK_SUBDIRECTORY``
+  in ``MEDIA_ROOT``) with Nginx without such a check, because every user could
+  then read every painting layer.
+
 Making CATMAID available through SSL
 ------------------------------------
 

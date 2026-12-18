@@ -34,11 +34,13 @@
     document.body.appendChild( eventCatcher );
 
     /* The focus catcher is used as a focus target when the active element should
-     * be un-focused. It is required to have a 'href' attribute. Otherwise, a
-     * focus() call will not succeed. */
+     * be un-focused. Without a 'href' attribute (which would show a link
+     * preview), an anchor needs a tab index for a focus() call to succeed. */
     var focusCatcher = document.createElement( "a" );
     focusCatcher.id = "focusCatcher";
     focusCatcher.setAttribute('draggable', 'false');
+    focusCatcher.tabIndex = -1;
+    focusCatcher.style.outline = 'none';
     document.body.appendChild( focusCatcher );
 
     /**
@@ -538,7 +540,7 @@
      */
     this.catchFocus = function()
     {
-      focusCatcher.focus();
+      focusCatcher.focus({preventScroll: true});
     };
 
 

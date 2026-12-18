@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 
-import datetime
 import enum
 import glob
 import json
@@ -9,7 +8,6 @@ from math import cos, sin, radians
 import os
 import os.path
 import math
-import msgpack
 import numpy as np
 from PIL import Image as PILImage, TiffImagePlugin
 import requests
@@ -24,13 +22,11 @@ from django.contrib.auth.decorators import login_required
 
 from catmaid.apps import get_system_user
 from catmaid.models import (Stack, Project, ProjectStack, Message, User,
-        UserRole, StackMirror, WritableStack)
-from catmaid.control.authentication import requires_user_role
+        StackMirror)
 from catmaid.control.common import (id_generator, get_request_bool,
         get_request_list)
 from catmaid.control.tile import get_tile_source
 from catmaid.control.message import notify_user
-from catmaid.control.stack import get_writable_stack_path
 
 from celery import shared_task
 from io import BytesIO
@@ -956,83 +952,3 @@ def export_images_to_n5(project_id, stack_id, cropped_stack,
     logger.info(f'Done exporting to {export_path}')
 
     return n5
-
-
-@requires_user_role([UserRole.Annotate])
-def write_block(request:HttpRequest, project_id=None, writable_stack_id=None) -> JsonResponse:
-    """ Store block-wise voxel data.
-    """
-
-    if not n5_writing_enabled:
-        raise ValueError('N5 file writing is not enabled on the server')
-
-    # Get writable stack for local path info
-    writable_stack = WritableStack.objects.get(id=writable_stack_id,
-                                               project_id=project_id,
-                                               user=request.user)
-
-    dataset_size = writable_stack.metadata.get('dataset_size')
-    if not dataset_size:
-        raise ValueError('Need parameter "dataset_size" in writable stack metadata')
-
-    compressed_data = request.POST.get('data')
-    if not compressed_data:
-        raise ValueError('Need parameter "data"')
-
-    scale_level = request.POST.get('scale_level')
-    if scale_level is None:
-        raise ValueError('Need parameter "scale_level"')
-
-    data_bounds = get_request_list(request.POST, "data_bounds", map_fn=int)
-    if not data_bounds:
-        raise ValueError('Need data_bounds paramaeter')
-    if not isinstance(data_bounds, list) or len(data_bounds) != 2:
-        raise ValueError('The data_bounds parameter needs to be a list of two lists')
-    if not isinstance(data_bounds[0], list) or len(data_bounds[0]) != len(dataset_size):
-        raise ValueError('The first data_bounds list needs to be a list with the correct dimensionality')
-    if not isinstance(data_bounds[1], list) or len(data_bounds[1]) != len(dataset_size):
-        raise ValueError('The first data_bounds list needs to be a list with the correct dimensionality')
-
-    dataset = writable_stack.metadata.get('dataset', '')
-    dtype = writable_stack.metadata.get('dtype', 'float64')
-    compression_name = writable_stack.metadata.get('compression', 'GZIP')
-    compression = getattr(pyn5.CompressionType, compression_name)
-    compression_opts = writable_stack.metadata.get('compression_opts', -1)
-    block_size = writable_stack.metadata.get('block_size', [1, 1, 1])
-
-    compression = request.POST.get('compression')
-    if not compression or compression == 'raw':
-        block_data = json.loads(f'[{compressed_data}]')
-    elif compression == 'msgpack':
-        byte_list = bytes(json.loads(f'[{compressed_data}]'))
-        block_data = msgpack.unpackb(byte_list)
-    else:
-        raise ValueError(f'Unsupported compression: {compression}')
-
-    # We expect data to be a list of lists of lists, where X is the outer list,
-    # Y the second level and Z the last level.
-    data = np.array(block_data).reshape(block_size)
-    dataset += f"{'/' if len(dataset) else ''}s{scale_level}"
-
-    # TODO: Try to create only if not yet present
-    full_path = get_writable_stack_path(writable_stack.path)
-    dataset_path = os.path.join(full_path, dataset)
-    try:
-        pyn5.create_dataset(full_path, dataset, dataset_size,
-                            block_size, dtype.upper())
-    except ValueError as e:
-        # TODO: Assume the dataset exists already
-        pass
-
-    n5 = pyn5.open(full_path, dataset, dtype.lower(), False)
-    pyn5.write(n5, (np.array(data_bounds[0]), np.array(data_bounds[1]) + 1), data, dtype)
-
-    writable_stack.metadata['last_update_time'] = datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
-    writable_stack.metadata['last_update_bounds'] = data_bounds
-    writable_stack.save()
-
-    return JsonResponse({
-        'update': True,
-        'last_update_time': writable_stack.metadata.get('last_update_time'),
-        'last_update_bounds': writable_stack.metadata.get('last_update_bounds'),
-    })

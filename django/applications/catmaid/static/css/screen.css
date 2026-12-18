@@ -2057,8 +2057,16 @@ canvas.paintinglayer {
   position: absolute;
   top: 0;
   left: 0;
+  /* Like tracing layers, so that it can be on top of them while painting. */
+  z-index: 5;
   cursor: crosshair;
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* While painting, the brush outline is drawn instead. Important, because the
+ * navigator sets the cursor of its mouse catcher. */
+canvas.paintinglayer.painting {
+  cursor: none !important;
 }

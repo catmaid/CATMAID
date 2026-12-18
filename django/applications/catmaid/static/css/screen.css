@@ -940,6 +940,39 @@ table.neuron_annotations_query_fields {
   min-width: 3em;
 }
 
+/* Collapsed borders don't move with sticky header cells. Use separate borders
+ * that look like collapsed ones instead. */
+.connectivity_matrix .partner_table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: none;
+  padding: 0;
+}
+
+.connectivity_matrix .partner_table td,
+.connectivity_matrix .partner_table th {
+  border-width: 0 1px 1px 0;
+}
+
+.connectivity_matrix .partner_table tr:first-child > * {
+  border-top-width: 1px;
+}
+
+.connectivity_matrix .partner_table tr > :first-child {
+  border-left-width: 1px;
+}
+
+.connectivity_matrix .partner_table th.sticky-top,
+.connectivity_matrix .partner_table th.sticky-left {
+  position: sticky;
+  z-index: 1;
+  background: white;
+}
+
+.connectivity_matrix .partner_table th.sticky-top.sticky-left {
+  z-index: 2;
+}
+
 .connectivity_matrix .partner_table tr:hover td,
 .connectivity_matrix .partner_table tr:hover th,
 .connectivity_matrix .partner_table td.highlight,

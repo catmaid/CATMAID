@@ -73,6 +73,7 @@
    */
   ConnectivityMatrixWidget.prototype.destroy = function() {
     CATMAID.NeuronNameService.getInstance().unregister(this);
+    this.disconnectHeaderObserver();
     this.content = null;
     this.rowDimension.destroy();
     this.colDimension.destroy();
@@ -887,6 +888,69 @@
   }
 
   /**
+   * Make the first <nHeaders> rows and columns of the passed in table stick to
+   * the top and left of the passed in scroll container. Header rows or columns
+   * that would cover more than half of the visible height or width scroll
+   * normally, so that cells remain visible. A ResizeObserver is returned, which
+   * updates this and the header offsets when the table or container change size.
+   */
+  function makeHeadersSticky(table, nHeaders, container) {
+    let update = () => updateStickyHeaders(table, nHeaders, container);
+    update();
+    let observer = new ResizeObserver(update);
+    observer.observe(table);
+    observer.observe(container);
+    return observer;
+  }
+
+  function updateStickyHeaders(table, nHeaders, container) {
+    let rows = table.rows;
+    if (0 === rows.length) return;
+    // Sticky cells stop at the padding edge of the scroll container. Move them
+    // into the padding, so that no scrolled cells are visible above or left of
+    // the headers. Additional header rows and columns are offset by the size of
+    // the ones before them.
+    let containerStyle = window.getComputedStyle(container);
+    let tops = [], top = -parseFloat(containerStyle.paddingTop);
+    for (let r=0; r<nHeaders && r<rows.length; ++r) {
+      tops.push(top);
+      top += rows[r].getBoundingClientRect().height;
+    }
+    let lefts = [], left = -parseFloat(containerStyle.paddingLeft);
+    for (let c=0; c<nHeaders && c<rows[0].cells.length; ++c) {
+      lefts.push(left);
+      left += rows[0].cells[c].getBoundingClientRect().width;
+    }
+
+    let stickTop = top < container.clientHeight / 2;
+    for (let r=0; r<tops.length; ++r) {
+      let cells = rows[r].cells;
+      for (let c=0; c<cells.length; ++c) {
+        cells[c].classList.toggle('sticky-top', stickTop);
+        cells[c].style.top = stickTop ? tops[r] + 'px' : '';
+      }
+    }
+    let stickLeft = left < container.clientWidth / 2;
+    for (let r=0; r<rows.length; ++r) {
+      let cells = rows[r].cells;
+      for (let c=0; c<lefts.length && c<cells.length; ++c) {
+        cells[c].classList.toggle('sticky-left', stickLeft);
+        cells[c].style.left = stickLeft ? lefts[c] + 'px' : '';
+      }
+    }
+  }
+
+  /**
+   * Stop updating the sticky header cells of the current table.
+   */
+  ConnectivityMatrixWidget.prototype.disconnectHeaderObserver = function() {
+    if (this.headerObserver) {
+      this.headerObserver.disconnect();
+      this.headerObserver = null;
+    }
+  };
+
+  /**
    * Add a tabular representation of the connectivity matrix to the given DOM
    * element.
    *
@@ -897,6 +961,8 @@
    */
   ConnectivityMatrixWidget.prototype.addConnectivityMatrixTable = function(
       matrix, content, synThreshold, rotateColumns) {
+    // Stop updating sticky header cells of a previous table
+    this.disconnectHeaderObserver();
     // Don't try to create a table if there are no neurons added.
     if (this.matrix.getNumberOfRows() === 0 || this.matrix.getNumberOfColumns() === 0) {
       return;
@@ -1014,8 +1080,11 @@
             'If there are no connections, no number is shown.'));
       content.appendChild(infoBox);
 
-      // Append matrix to content
+      // Append matrix to content and keep the header rows and columns visible
+      // while scrolling. With order fields, there are two of each.
       content.appendChild(table);
+      this.headerObserver = makeHeadersSticky(table,
+          this.displayOrderFields ? 2 : 1, content);
 
       // Add a handler for openening connector selections for individual partners
       $('a[partnerIDs]', table).click(function () {
@@ -1044,6 +1113,8 @@
       var buttons = document.createElement('div');
       buttons.style.display = 'none';
       buttons.style.position = 'absolute';
+      // Show buttons above sticky header cells
+      buttons.style.zIndex = 3;
 
       // Create a removal button
       var removalButton = appendHoverButton(buttons, 'close',
@@ -1066,6 +1137,12 @@
           'select', 'Select this neuron and move view to it');
 
       content.appendChild(buttons);
+
+      // Sticky header cells don't move when scrolling, but the buttons do. Hide
+      // them, they are shown again when a header cell is hovered.
+      $(content).off('scroll.matrixButtons').on('scroll.matrixButtons', function() {
+        $(buttons).hide();
+      });
 
       var moveButtons = [moveUpButton, moveDownButton, moveLeftButton,
           moveRightButton];

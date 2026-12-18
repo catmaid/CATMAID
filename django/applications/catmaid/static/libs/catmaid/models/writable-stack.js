@@ -113,8 +113,10 @@
    * volume with its own label: a new label of the label space of the stack
    * for label volumes (`type` 'label', default), labels 1, 2, ... for raw
    * volumes. With `separate`, each volume gets its own writable stack.
-   * Resolves with the new "writable_stacks" and, for each volume, its
-   * "label", "writable_stack_id" and number of voxels ("n_voxels").
+   * Resolves with the new "writable_stacks", whether they are rasterized in
+   * the "background" (big volumes, the user gets a message when done) and,
+   * for each volume, its "label", "writable_stack_id" and number of voxels
+   * ("n_voxels", null in the background).
    */
   WritableStack.fromVolumes = function(projectId, stackId, volumeIds, name,
       {type = 'label', separate = false} = {}) {
@@ -143,8 +145,28 @@
    * "scale_level", "n_voxels", "n_objects", "n_kept_objects" and
    * "watertight".
    */
-  WritableStack.mesh = function(projectId, writableStackId, {label, scaleLevel,
-      method, closing, fillHoles, largestOnly, minSize, smoothing} = {}) {
+  WritableStack.mesh = function(projectId, writableStackId, options = {}) {
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/mesh`,
+        'GET', meshParams(options));
+  };
+
+  /**
+   * Create a volume from the voxels of a writable stack in the background
+   * (a Celery task on the server), with the options of mesh(). Without scale
+   * level, the finest one with a mesh of at most 2,000,000 triangles is used.
+   * The user gets a message when the volume is created.
+   */
+  WritableStack.createMeshVolume = function(projectId, writableStackId, name,
+      comment, options = {}) {
+    let params = meshParams(options);
+    params.name = name;
+    if (comment) params.comment = comment;
+    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/mesh-volume`,
+        'POST', params);
+  };
+
+  function meshParams({label, scaleLevel, method, closing, fillHoles, largestOnly,
+      minSize, smoothing}) {
     let params = {};
     if (label !== undefined && label !== null && label !== '') params.label = String(label);
     if (scaleLevel !== undefined && scaleLevel !== null && scaleLevel !== 'auto') {
@@ -156,8 +178,15 @@
     if (largestOnly) params.largest_only = true;
     if (minSize) params.min_size = minSize;
     if (smoothing) params.smoothing = smoothing;
-    return CATMAID.fetch(`${projectId}/writable-stacks/${writableStackId}/mesh`,
-        'GET', params);
+    return params;
+  }
+
+  /**
+   * Whether a writable stack is still being created from volumes in the
+   * background. Its data can't be changed until then.
+   */
+  WritableStack.isBusy = function(writableStack) {
+    return !!(writableStack.metadata && writableStack.metadata.status === 'rasterizing');
   };
 
   /**

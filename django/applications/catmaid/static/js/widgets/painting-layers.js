@@ -106,6 +106,9 @@
             render: (data, type, row) => {
               let volumeType = CATMAID.WritableStack.volumeType(row);
               let text = `${volumeType === 'label' ? 'Label' : 'Raw'}, ${data.dtype || ''}`;
+              if (CATMAID.WritableStack.isBusy(row)) {
+                text += ' (rasterizing volumes…)';
+              }
               // Label volumes use the labels of the label space of their stack.
               let labels = volumeType === 'raw' ? (data.labels || []) : [];
               if (type !== 'display') return `${text} ${labels.map(l => l.name).join(' ')}`;

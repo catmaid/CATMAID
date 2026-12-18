@@ -276,16 +276,8 @@
     if (!this.writableStackId) {
       return Promise.reject(new CATMAID.Warning("Please select a painting layer"));
     }
-    return CATMAID.WritableStack.mesh(project.id, this.writableStackId, {
-        label: this.label,
-        scaleLevel: this.scaleLevel,
-        method: this.method,
-        closing: this.closing,
-        fillHoles: this.fillHoles,
-        largestOnly: this.largestOnly,
-        minSize: this.minSize,
-        smoothing: this.smoothing,
-      })
+    return CATMAID.WritableStack.mesh(project.id, this.writableStackId,
+        this.getMeshOptions())
       .then(result => {
         this.meshInfo = result;
         if (result.mesh[1].length > 0) {
@@ -299,6 +291,28 @@
         }
         return result.mesh;
       });
+  };
+
+  CATMAID.PaintingLayerVolume.prototype.getMeshOptions = function() {
+    return {
+      label: this.label,
+      scaleLevel: this.scaleLevel,
+      method: this.method,
+      closing: this.closing,
+      fillHoles: this.fillHoles,
+      largestOnly: this.largestOnly,
+      minSize: this.minSize,
+      smoothing: this.smoothing,
+    };
+  };
+
+  /**
+   * Create and save this volume on the server in the background, with more
+   * voxels than for a preview (see CATMAID.WritableStack.createMeshVolume()).
+   */
+  CATMAID.PaintingLayerVolume.prototype.createInBackground = function() {
+    return CATMAID.WritableStack.createMeshVolume(project.id, this.writableStackId,
+        this.title, this.comment, this.getMeshOptions());
   };
 
   /**

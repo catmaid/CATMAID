@@ -738,6 +738,21 @@
             });
 
       return load
+        .then(() => {
+          let writableStack = writableStackId === null ? null : writableStacks.get(writableStackId);
+          if (!writableStack || !CATMAID.WritableStack.isBusy(writableStack)) {
+            return;
+          }
+          // The cached state can be outdated.
+          return CATMAID.WritableStack.get(project.id, writableStackId)
+            .then(current => {
+              writableStacks.set(current.id, current);
+              if (CATMAID.WritableStack.isBusy(current)) {
+                throw new CATMAID.Warning('This painting layer is still being ' +
+                    'created from volumes, it can be painted into when this is done');
+              }
+            });
+        })
         .then(() => this.closeEditor())
         .then(() => {
           activeWritableStackId = writableStackId;

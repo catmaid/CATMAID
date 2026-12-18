@@ -187,9 +187,12 @@ Painting tool:
   into a new painting layer (or one per volume) of a stack: voxels whose
   center is inside a volume get its label, on all scale levels. Each volume
   gets its own label, named after it: a new label of the label space for label
-  volumes, labels 1, 2, ... for raw volumes. At most
-  `WRITABLE_STACK_MAX_EXPORT_VOXELS` (default 2^30) voxels of scale level zero
-  can be in the bounding box of the volumes.
+  volumes, labels 1, 2, ... for raw volumes. Big exports (more than
+  `WRITABLE_STACK_SYNC_EXPORT_VOXELS`, default 2^26, voxels of scale level
+  zero in the bounding box of the volumes) are rasterized by a Celery task.
+  Until it is done, the painting layer is marked as "rasterizing volumes" and
+  can't be painted into, and a message tells when it is done. At most
+  `WRITABLE_STACK_MAX_EXPORT_VOXELS` (default 2^33) voxels can be exported.
 
 - Volume Manager: the new volume type "Painting layer / N5" creates a volume
   from the voxels of a painting layer: from all labels or one, on a chosen or
@@ -197,7 +200,11 @@ Painting tool:
   always watertight, optionally smoothed) or as convex hull. Options keep only
   the largest object or objects of a minimum size, fill holes (enclosed in 3D
   or in each section) and close gaps. At most `WRITABLE_STACK_MAX_MESH_VOXELS`
-  (default 2^27) voxels of a scale level are used.
+  (default 2^27) voxels of a scale level are used. "Create in background"
+  creates and saves the volume with a Celery task instead, from up to
+  `WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS` (default 2^28) voxels and
+  without scale level from the finest one with a mesh of at most 2,000,000
+  triangles. A message tells when the volume is created.
 
 Selection widget:
 

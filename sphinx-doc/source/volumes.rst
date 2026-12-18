@@ -122,9 +122,13 @@ level zero, and the coarser scale levels are computed like for painting. Each
 volume gets its own label, named after it. For label volumes this is a new
 label of the label space of the stack, raw volumes get the labels 1, 2, and so
 on. Where volumes overlap, volumes later in the table win. Volumes should be
-watertight, otherwise the result can be wrong. The bounding box of the volumes
-can have at most ``WRITABLE_STACK_MAX_EXPORT_VOXELS`` voxels on scale level zero
-(default 2^30).
+watertight, otherwise the result can be wrong. If the bounding box of the
+volumes has more than ``WRITABLE_STACK_SYNC_EXPORT_VOXELS`` voxels on scale
+level zero (default 2^26), they are rasterized in the background by a Celery
+task (see :ref:`celery`). The painting layer is listed right away, marked as
+"rasterizing volumes", and can't be painted into until a message tells that it
+is done. If this fails, the painting layer is removed again. The bounding box
+can have at most ``WRITABLE_STACK_MAX_EXPORT_VOXELS`` voxels (default 2^33).
 
 The other way around, the volume type "Painting layer / N5" creates a volume
 from the voxels of a painting layer. Its settings select the painting layer
@@ -141,6 +145,13 @@ can be smoothed (Taubin's filter, which keeps the volume). "Convex hull"
 creates the convex hull of the voxels. At most
 ``WRITABLE_STACK_MAX_MESH_VOXELS`` voxels of a scale level can be used (default
 2^27).
+
+For bigger volumes or finer scale levels, "Create in background" creates and
+saves the volume with a Celery task instead of "Save". It can use up to
+``WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS`` voxels (default 2^28, the task
+needs a few bytes of memory per voxel) and with automatic scale level, it uses
+the finest scale level with a mesh of at most 2,000,000 triangles. A message
+tells when the volume is created.
 
 API
 ^^^

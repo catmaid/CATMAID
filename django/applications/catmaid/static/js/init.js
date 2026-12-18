@@ -1583,6 +1583,23 @@ var project;
           client.check_messages(true);
         }
       ], [
+        'writable-stack-changed',
+        function(client, payload) {
+          // E.g. a painting layer that was rasterized in the background
+          if (typeof project === 'undefined' || !project || project.id !== payload.project_id) {
+            return;
+          }
+          if (payload.deleted) {
+            CATMAID.WritableStack.trigger(CATMAID.WritableStack.EVENT_WRITABLE_STACK_DELETED,
+                payload.writable_stack_id);
+          } else {
+            CATMAID.WritableStack.get(payload.project_id, payload.writable_stack_id)
+              .then(writableStack => CATMAID.WritableStack.trigger(
+                  CATMAID.WritableStack.EVENT_WRITABLE_STACK_CHANGED, writableStack))
+              .catch(CATMAID.handleError);
+          }
+        }
+      ], [
         'grid-cache-update',
         function (client, payload) {
           // Ignore for now

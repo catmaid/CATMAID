@@ -408,6 +408,10 @@
             }
             setTimeout(save, 100);
           }));
+    // Volume types can have their own actions for new volumes.
+    if (createNewVolume && CATMAID.tools.isFn(volumeHelper.createButtons)) {
+      buttons.append(volumeHelper.createButtons(volume, onClose));
+    }
     $addContent.append(buttons);
 
     $(target).append($addContent);
@@ -751,10 +755,16 @@
               })
             .then(result => {
               let layerNames = result.writable_stacks.map(w => `"${w.name}"`);
-              let nVoxels = result.volumes.reduce((n, v) => n + v.n_voxels, 0);
-              CATMAID.msg("Success", `Created painting layer(s) ${layerNames.join(', ')} ` +
-                  `with ${nVoxels} voxels on scale level 0. The Painting layers ` +
-                  `widget can show them.`);
+              if (result.background) {
+                CATMAID.msg("Rasterizing in the background", `Created painting ` +
+                    `layer(s) ${layerNames.join(', ')}. The volumes are big and ` +
+                    `are rasterized in the background, you get a message when ` +
+                    `this is done.`);
+                return;
+              }
+              CATMAID.msg("Success", `Rasterized ${result.volumes.length} volume(s) ` +
+                  `into the painting layer(s) ${layerNames.join(', ')}. The Painting ` +
+                  `layers widget can show them.`);
               let empty = result.volumes.filter(v => v.n_voxels === 0);
               if (empty.length > 0) {
                 CATMAID.warn(`${empty.length} volume(s) contain no voxel centers ` +
@@ -2717,6 +2727,28 @@
       },
       createVolume: function(options) {
         return new CATMAID.PaintingLayerVolume(options);
+      },
+      /**
+       * Big volumes can be created in the background.
+       */
+      createButtons: function(volume, onClose) {
+        return $('<button>Create in background</button>')
+          .attr('title', 'Create and save the volume in the background, which ' +
+              'allows to use more voxels and finer scale levels. Without ' +
+              'scale level, the finest one with a mesh of at most 2,000,000 ' +
+              'triangles is used. You get a message when the volume is created.')
+          .on('click', function() {
+            if (!volume.writableStackId) {
+              CATMAID.warn("Please select a painting layer");
+              return;
+            }
+            volume.createInBackground()
+              .then(() => {
+                CATMAID.msg("Creating volume", `The volume "${volume.title}" is ` +
+                    `created in the background, you get a message when it is done.`);
+              })
+              .catch(CATMAID.handleError);
+          });
       },
       /**
        * Create an array of handlers: [onVolumeUpdate, onVolumeClose]

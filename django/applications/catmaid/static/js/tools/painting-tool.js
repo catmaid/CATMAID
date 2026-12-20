@@ -111,10 +111,16 @@
         existingContainer.parentElement.removeChild(existingContainer);
       }
 
+      // Controls are grouped in boxes, so that the toolbar can wrap between them.
       const container = document.createElement('div');
-      container.classList.add('box', 'painting-tool-controls');
+      container.classList.add('toolbar_group');
       container.id = 'paintingbuttons_extra';
-      const p = container.appendChild(document.createElement('p'));
+      let addBox = () => {
+        let box = container.appendChild(document.createElement('div'));
+        box.classList.add('box', 'toolbar_item', 'painting-tool-controls');
+        return box.appendChild(document.createElement('p'));
+      };
+      let p = addBox();
 
       // Writable stack selection
       let activeWritableStackId = controller.getActiveWritableStackId();
@@ -144,6 +150,7 @@
         p.appendChild(goTo);
 
         // Label selection
+        p = addBox();
         let activeLabel = this.getActiveLabel();
         let labels = controller.getLabels();
         let isLabelVolume = CATMAID.WritableStack.isLabelVolume(ws);
@@ -206,6 +213,7 @@
         }
 
         // Brush shape, the fill brush is toggled with its own button.
+        p = addBox();
         let currentBrush = this.getBrush();
         p.appendChild(CATMAID.DOM.createSelectElement('Brush', [
             {title: 'Circle', value: CATMAID.PaintingLayer.BRUSH_CIRCLE},

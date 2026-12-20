@@ -366,7 +366,7 @@
     this.box_roi_r.onchange = this.changeCropBoxRByInput.bind(this);
     this.addMousewheelListener( this.box_roi_r, this.cropBoxMouseWheel );
 
-    document.getElementById( "toolbar_roi" ).style.display = "block";
+    document.getElementById( "toolbar_roi" ).style.display = "";
 
     this.updateControls();
   };

@@ -18,8 +18,30 @@ div.toolbar {
   background-image: url(../images/bar32_bg.svg), none;
 }
 
+/* Tool toolbars wrap into more lines if needed. If more than two lines are
+ * needed, the toolbar_compact class is added (CATMAID.UI) to shrink sliders and
+ * selects first. */
+div.toolbar.toolbar_wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+div.toolbar.toolbar_wrap div.box_right {
+  margin-left: auto;
+}
+
+/* Contents are laid out as if they were direct children of the toolbar. */
+div.toolbar .toolbar_group {
+  display: contents;
+}
+
 div.toolbar .toolbar_item {
   flex: 0 0 auto;
+}
+
+/* Keep items after the fill item right aligned when they wrap. */
+div.toolbar .toolbar_fill_item + .toolbar_item {
+  margin-left: auto;
 }
 
 div.toolbar .toolbar_fill_item {
@@ -48,7 +70,19 @@ div.toolbar .toolbar_slider_item .hSliderView .hSliderBarBottom {
 }
 
 div.toolbar #zoom_level_box {
-  min-width: 14em;
+  min-width: 16em;
+}
+
+div.toolbar.toolbar_compact .toolbar_slider_item {
+  flex-basis: 0;
+}
+
+div.toolbar.toolbar_compact > .toolbar_slider_item {
+  min-width: 13em;
+}
+
+div.toolbar.toolbar_compact div.box select {
+  max-width: 10em;
 }
 
 div.toolbar div.toolbar_fill {
@@ -347,10 +381,6 @@ div#message_box {
 
 .catmaid .external-login-option {
 	margin-left: 2em;
-}
-
-#toolbar_nav {
-  display: flex;
 }
 
 #toolbar_login {

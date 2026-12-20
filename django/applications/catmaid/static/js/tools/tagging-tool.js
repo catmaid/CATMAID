@@ -258,7 +258,7 @@ function TaggingTool()
 
         // enable button and toolbar
         document.getElementById( "edit_button_tags" ).className = "button_active";
-        document.getElementById( "toolbar_tags" ).style.display = "block";
+        document.getElementById( "toolbar_tags" ).style.display = "";
 
         // disable inputs while the tags are retrieved
         self.input_project_tags.disabled = true;

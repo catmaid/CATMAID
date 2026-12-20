@@ -147,7 +147,7 @@
       <!-- Navigation
       *******************************************************************
       -->
-      <div id="toolbar_nav" class="toolbar" style="display:none">
+      <div id="toolbar_nav" class="toolbar toolbar_wrap" style="display:none">
         <div class="box toolbar_item"><p>x&nbsp;</p><p><input type="search" id="x" name="x" size="5" /><img src="{{ STATIC_URL }}images/input_topdown.svg" onerror="this.onerror = null; this.src = '{{ STATIC_URL }}images/input_topdown.gif'" alt="" usemap="#xmap" /></p></div>
         <div class="box toolbar_item"><p>y&nbsp;</p><p><input type="search" id="y" name="y" size="5" /><img src="{{ STATIC_URL }}images/input_topdown.svg" onerror="this.onerror = null; this.src = '{{ STATIC_URL }}images/input_topdown.gif'" alt="" usemap="#ymap" /></p></div>
         <div class="toolbar_slider_item" id="sliders_box"></div>
@@ -185,7 +185,7 @@
       <!-- Textlabels
       *******************************************************************
       -->
-      <div id="toolbar_text" class="toolbar" style="display:none">
+      <div id="toolbar_text" class="toolbar toolbar_wrap" style="display:none">
         <div class="box"><p>size&nbsp;</p><p id="input_fontsize"></p></div>
         <div class="box"><p>bold&nbsp;</p><p><input type="checkbox" id="fontstylebold" name="fontstylebold" checked="checked" /></p></div>
         <div class="box"><p>colour&nbsp;</p><p>&nbsp;red&nbsp;</p><p id="input_fontcolourred"></p><p>&nbsp;green&nbsp;</p><p id="input_fontcolourgreen"></p><p>&nbsp;blue&nbsp;</p><p id="input_fontcolourblue"></p></div>
@@ -201,7 +201,7 @@
       <!-- Tagging
       *******************************************************************
       -->
-      <div id="toolbar_tags" class="toolbar" style="display:none">
+      <div id="toolbar_tags" class="toolbar toolbar_wrap" style="display:none">
         <div class="box"><p>project tags&nbsp;</p><p><input type="text" id="project_tags" name="project_tags" size="35" /></p></div>
         <div class="box"><p>stack tags&nbsp;</p><p><input type="text" id="stack_tags" name="stack_tags" size="35" /></p></div>
         <div class="box_right"><a href="#" class="button" id="button_tags_apply" onclick="return false;"><img src="{{ STATIC_URL }}images/apply.gif" alt="apply" title="apply" /></a></div>
@@ -214,7 +214,7 @@
       <!-- Region of interest
       *******************************************************************
       -->
-      <div id="toolbar_roi" class="toolbar" style="display:none">
+      <div id="toolbar_roi" class="toolbar toolbar_wrap" style="display:none">
         <div class="box"><p>x&nbsp;</p><p><input type="text" id="box_roi_x" name="box_roi_x" size="5" /><img src="{{ STATIC_URL }}images/input_topdown.gif" alt="" usemap="#box_roi_xmap" /></p></div>
         <div class="box"><p>y&nbsp;</p><p><input type="text" id="box_roi_y" name="box_roi_y" size="5" /><img src="{{ STATIC_URL }}images/input_topdown.gif" alt="" usemap="#box_roi_ymap" /></p></div>
         <div class="box"><p>w&nbsp;</p><p><input type="text" id="box_roi_w" name="box_roi_w" size="5" /><img src="{{ STATIC_URL }}images/input_topdown.gif" alt="" usemap="#box_roi_wmap" /></p></div>
@@ -230,7 +230,7 @@
       <!-- Ontology
       *******************************************************************
       -->
-      <div id="toolbar_ontology" class="toolbar" style="display:none">
+      <div id="toolbar_ontology" class="toolbar toolbar_wrap" style="display:none">
         <div id="ontology_workspace" class="box">
           <p>Work space:&nbsp;</p>
           <p><input type="radio" id="ontology_workspace_project_specific" name="ontology_space" value="project" checked /></p>

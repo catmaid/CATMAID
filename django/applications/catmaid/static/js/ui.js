@@ -346,6 +346,12 @@
       }
       catch ( exception ) {}
 
+      // Handlers read the toolbar height, which depends on the compact mode.
+      fitToolbars();
+      if (toolbarContainer) {
+        toolbarHeight = toolbarContainer.offsetHeight;
+      }
+
       var r = true;
 
       for ( var i = 0; i < events[ "onresize" ].length; ++i )
@@ -580,6 +586,47 @@
     };
 
     this.setContextMenuEnabled(contextMenuEnabled);
+
+    // Toolbars of tools wrap into more lines if they are too long. If two lines
+    // aren't enough, they become compact (sliders and selects shrink).
+    var toolbarContainer = document.getElementById('toolbar_container');
+    var toolbarHeight = null;
+    var toolbarUpdatePending = false;
+    var TOOLBAR_LINE_HEIGHT = 32;
+
+    function fitToolbars() {
+      if (!toolbarContainer) return;
+      let toolbars = toolbarContainer.querySelectorAll(':scope > .toolbar_wrap');
+      for (let toolbar of toolbars) {
+        toolbar.classList.remove('toolbar_compact');
+        if (toolbar.offsetHeight > 2 * TOOLBAR_LINE_HEIGHT) {
+          toolbar.classList.add('toolbar_compact');
+        }
+      }
+    }
+
+    // Toolbar contents can change without a resize event, e.g. when a tool
+    // adds controls. The update is done in the next animation frame, which
+    // avoids ResizeObserver loop errors.
+    function scheduleToolbarUpdate() {
+      if (toolbarUpdatePending) return;
+      toolbarUpdatePending = true;
+      window.requestAnimationFrame(() => {
+        toolbarUpdatePending = false;
+        fitToolbars();
+        if (toolbarContainer.offsetHeight !== toolbarHeight) {
+          self.onresize();
+        }
+      });
+    }
+
+    if (toolbarContainer) {
+      new ResizeObserver(scheduleToolbarUpdate).observe(toolbarContainer);
+      let mutationObserver = new MutationObserver(scheduleToolbarUpdate);
+      for (let toolbar of toolbarContainer.querySelectorAll(':scope > .toolbar_wrap')) {
+        mutationObserver.observe(toolbar, {childList: true});
+      }
+    }
 
     window.onblur = this.onblur;
     window.onresize = this.onresize;

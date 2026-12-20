@@ -69,10 +69,42 @@ var project;
   var EDIT_DOMAIN_TIMEOUT_INTERVAL = 5*60*1000;
 
   /**
-   * Length (in milliseconds) of the message lookup interval.
+   * Length (in milliseconds) of the message lookup interval, used only if no
+   * WebSockets connection is available.
    * @type {Number}
    */
   var MSG_TIMEOUT_INTERVAL = 60000;
+
+  /**
+   * Maximum length (in milliseconds) of the message lookup interval, which
+   * grows after failed requests.
+   * @type {Number}
+   */
+  var MSG_TIMEOUT_MAX_INTERVAL = 15*60*1000;
+
+  /**
+   * Length (in milliseconds) of the keep-alive ping interval for WebSockets
+   * connections. Must be below the idle timeout of proxies, e.g. 60s with
+   * Nginx's default proxy_read_timeout.
+   * @type {Number}
+   */
+  var WEBSOCKET_PING_INTERVAL = 25000;
+
+  /**
+   * Minimum and maximum delay (in milliseconds) before an attempt to re-open a
+   * closed WebSockets connection. The delay doubles with every attempt.
+   * @type {Number}
+   */
+  var WEBSOCKET_RECONNECT_MIN_DELAY = 2000;
+  var WEBSOCKET_RECONNECT_MAX_DELAY = 5*60*1000;
+
+  /**
+   * Randomize a delay by +/- 25%, so that many clients don't send requests at
+   * the same time.
+   */
+  function jitter(delay) {
+    return delay * (0.75 + 0.5 * Math.random());
+  }
 
   // Height of status bar
   var global_bottom = 29;
@@ -118,12 +150,32 @@ var project;
 
     // Timeout reference for message updates if no websockets are available
     this._messageTimeout = undefined;
+    // Whether long polling for messages is active
+    this._messagePolling = false;
+    // The number of failed message checks in a row
+    this._messagePollFailures = 0;
+    // Whether a message check was skipped, because the page was hidden
+    this._messageCheckPending = false;
+    // The date of the last unread message
+    this._latestMessageDate = null;
+
+    // Whether WebSockets connection or long polling should be used
+    this._backChannelActive = false;
 
     // General update WebSockets connection reference (if available)
     this._updateSocket = undefined;
 
     // The number of attempts of re-opening a closed socket
     this._updateSocketRetries = 0;
+    // Timeout reference for re-opening a closed socket
+    this._updateSocketReconnectTimeout = undefined;
+    // Interval reference for keep-alive pings
+    this._updateSocketPingInterval = undefined;
+    // The time of the last message received through the socket
+    this._updateSocketLastMessage = 0;
+
+    document.addEventListener('visibilitychange',
+        this._handleVisibilityChange.bind(this));
 
     // A reference to the container, this CATMAID client is initialized in.
     this._container = undefined;
@@ -1524,40 +1576,32 @@ var project;
   }
 
   /**
-   * Check if there are new messages for the current user.
+   * Check once if there are new messages for the current user and update the
+   * message menu if so.
+   *
+   * @returns {Promise} Resolves to true if the check was successful, false
+   *                    otherwise.
    */
-  Client.prototype.check_messages = (function() {
-
-    // The date of the last unread message
-    var latest_message_date = null;
-
-    return function(singleRequest) {
-      CATMAID.fetch('messages/latestunreaddate')
-        .then(function(data) {
-          // If there is a newer latest message than we know of, get all
-          // messages to display them in the message menu and widget.
-          if (data.latest_unread_date) {
-            if (!latest_message_date || latest_message_date < data.latest_unread_date) {
-              // Save the date and get all messages
-              latest_message_date = data.latest_unread_date;
-              CATMAID.client.get_messages()
-                .then(handle_message);
-              return;
-            }
+  Client.prototype.check_messages = function() {
+    return CATMAID.fetch('messages/latestunreaddate')
+      .then(data => {
+        // If there is a newer latest message than we know of, get all
+        // messages to display them in the message menu and widget.
+        if (data.latest_unread_date) {
+          if (!this._latestMessageDate || this._latestMessageDate < data.latest_unread_date) {
+            // Save the date and get all messages
+            this._latestMessageDate = data.latest_unread_date;
+            return this.get_messages()
+              .then(handle_message);
           }
-        })
-        .catch(function(error) {
-          CATMAID.statusBar.replaceLast('Unable to check for messages (network may be disconnected).');
-        })
-        .then((function() {
-          if (!singleRequest) {
-            // Check again later
-            this._messageTimeout = window.setTimeout(CATMAID.client.check_messages,
-                MSG_TIMEOUT_INTERVAL);
-          }
-        }).bind(this));
-    };
-  })();
+        }
+      })
+      .then(() => true)
+      .catch(error => {
+        CATMAID.statusBar.replaceLast('Unable to check for messages (network may be disconnected).');
+        return false;
+      });
+  };
 
   /**
    * Parse WebSockets messages and take appropriate action.
@@ -1580,7 +1624,12 @@ var project;
         'new-message',
         function(client, payload) {
           CATMAID.msg("New message", payload.message_title);
-          client.check_messages(true);
+          client.check_messages();
+        }
+      ], [
+        'pong',
+        function(client, payload) {
+          // Answer to a keep-alive ping, nothing to do.
         }
       ], [
         'writable-stack-changed',
@@ -1615,82 +1664,200 @@ var project;
       ]]);
 
   /**
-   * Try to setup WebSockets channels to the back-end server to avoid long
-   * polling for message updates and more. If this is not possible, resort to
-   * long polling.
+   * Set up a WebSockets channel to the back-end server, which tells the client
+   * about new messages and other updates. Only if this isn't possible, the
+   * client asks the server regularly for new messages (long polling). The
+   * WebSockets connection is re-opened with growing delays until it works
+   * again. Without login, there are no messages and no back channel is used.
    */
   Client.prototype.refreshBackChannel = function() {
-    if ('WebSocket' in window) {
-      // Close existing socket, if any
-      if (this._updateSocket) {
-        this._updateSocket.close();
-      }
-      // Create new socket
-      var url = (window.location.protocol.startsWith('https') ? 'wss://' : 'ws://') +
-          window.location.host + CATMAID.makeURL('/channels/updates/');
-      this._updateSocket = new WebSocket(url);
+    this.closeBackChannel();
+    this._latestMessageDate = null;
 
-      this._updateSocket.onopen = (function() {
-        console.log('WebSockets connection established.');
-        this._updateSocketRetries = 0;
-      }).bind(this);
-
-      // If errors happen (e.g. the back-end doesn't support WebSockets), fall
-      // back to long polling.
-      this._updateSocket.onerror = (function() {
-        console.log('There was an error establishing WebSockets connections. ' +
-            'Falling back to long polling.');
-        this.refreshLongPolling();
-        // Don't call clone handler after error, if the is still a socket around.
-        if (this._updateSocket) {
-          this._updateSocket.onclose = null;
-        }
-      }).bind(this);
-
-      // When a WebSockets connection is closed, try to re-open it three times
-      // before falling back to long polling.
-      this._updateSocket.onclose = (function() {
-        let maxRetries = 3;
-        if (this._updateSocketRetries >= maxRetries) {
-          console.log('WebSockets connection closed and maximum number of ' +
-            'retries reached, falling back to long polling.');
-          this.refreshLongPolling();
-        } else {
-          this._updateSocket = undefined;
-          ++this._updateSocketRetries;
-          console.log('WebSockets connection closed. Trying to re-open it in 3 second, retry ' +
-              this._updateSocketRetries + '/' + maxRetries + '.');
-          setTimeout(this.refreshBackChannel.bind(this), 3000);
-        }
-
-      }).bind(this);
-
-      this._updateSocket.onmessage = this._handleWebsockMessage.bind(this);
-
-      // Initial message update without long polling
-      this.check_messages(true);
-
-      // In case the socket was opened before the event listener was registered.
-      if (this._updateSocket.readyState == WebSocket.OPEN) {
-        this._updateSocket.onopen();
-      }
-    } else {
-      this.refreshLongPolling();
+    if (!CATMAID.session || !CATMAID.session.is_authenticated) {
+      return;
     }
+    this._backChannelActive = true;
+
+    // Initial message update
+    this.check_messages();
+
+    if ('WebSocket' in window) {
+      this._updateSocketRetries = 0;
+      this._openUpdateSocket();
+    } else {
+      this._startMessagePolling();
+    }
+  };
+
+  /**
+   * Open a new WebSockets connection to the back-end server.
+   */
+  Client.prototype._openUpdateSocket = function() {
+    this._updateSocketReconnectTimeout = undefined;
+    var url = (window.location.protocol.startsWith('https') ? 'wss://' : 'ws://') +
+        window.location.host + CATMAID.makeURL('/channels/updates/');
+    let socket;
+    try {
+      socket = new WebSocket(url);
+    } catch (error) {
+      console.log('Could not open WebSockets connection, using long polling: ' + error);
+      this._startMessagePolling();
+      return;
+    }
+    this._updateSocket = socket;
+
+    socket.onopen = () => {
+      if (socket !== this._updateSocket) return;
+      console.log('WebSockets connection established.');
+      // Messages that arrived while there was no connection are only known,
+      // if the last long polling request found them.
+      if (this._updateSocketRetries > 0) {
+        this.check_messages();
+      }
+      this._updateSocketRetries = 0;
+      this._stopMessagePolling();
+      this._updateSocketLastMessage = Date.now();
+      this._updateSocketPingInterval = window.setInterval(
+          this._pingUpdateSocket.bind(this), WEBSOCKET_PING_INTERVAL);
+    };
+
+    socket.onmessage = (message) => {
+      if (socket !== this._updateSocket) return;
+      this._updateSocketLastMessage = Date.now();
+      this._handleWebsockMessage(message);
+    };
+
+    // Errors, e.g. if the back-end doesn't support WebSockets, are always
+    // followed by a close event.
+    socket.onclose = () => this._handleUpdateSocketClosed(socket);
+  };
+
+  /**
+   * Use long polling until the WebSockets connection could be re-opened. To
+   * not have all clients reconnect at the same time, e.g. after a server
+   * restart, the delays between attempts are randomized.
+   */
+  Client.prototype._handleUpdateSocketClosed = function(socket) {
+    if (socket !== this._updateSocket) return;
+    this._updateSocket = undefined;
+    if (this._updateSocketPingInterval) {
+      window.clearInterval(this._updateSocketPingInterval);
+      this._updateSocketPingInterval = undefined;
+    }
+    if (!this._backChannelActive) return;
+
+    this._startMessagePolling();
+
+    let delay = Math.min(WEBSOCKET_RECONNECT_MAX_DELAY,
+        WEBSOCKET_RECONNECT_MIN_DELAY * Math.pow(2, this._updateSocketRetries));
+    ++this._updateSocketRetries;
+    delay = jitter(delay);
+    console.log('WebSockets connection closed, using long polling. Trying to ' +
+        're-open it in ' + Math.round(delay / 1000) + 's (attempt ' +
+        this._updateSocketRetries + ').');
+    this._updateSocketReconnectTimeout = window.setTimeout(
+        this._openUpdateSocket.bind(this), delay);
+  };
+
+  /**
+   * Keep the WebSockets connection alive: proxies like Nginx close idle
+   * connections. If the server didn't answer the last pings, the connection
+   * is considered dead and re-opened.
+   */
+  Client.prototype._pingUpdateSocket = function() {
+    let socket = this._updateSocket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - this._updateSocketLastMessage > 3 * WEBSOCKET_PING_INTERVAL) {
+      console.log('WebSockets connection doesn\'t respond.');
+      socket.close();
+      this._handleUpdateSocketClosed(socket);
+      return;
+    }
+    socket.send(JSON.stringify({event: 'ping'}));
   };
 
   /**
    * Close any existing back-end server connections.
    */
   Client.prototype.closeBackChannel = function() {
-    if (this._messageTimeout) window.clearTimeout(this._messageTimeout);
+    this._backChannelActive = false;
+    this._stopMessagePolling();
+    if (this._updateSocketReconnectTimeout) {
+      window.clearTimeout(this._updateSocketReconnectTimeout);
+      this._updateSocketReconnectTimeout = undefined;
+    }
+    if (this._updateSocket) {
+      let socket = this._updateSocket;
+      this._handleUpdateSocketClosed(socket);
+      socket.close();
+    }
   };
 
   /**
-   * Enable long polling update functions.
+   * Check regularly for new messages, if not done already. The interval is
+   * randomized, so that clients don't send their requests at the same time,
+   * and it grows after failed requests. Hidden pages don't check, they do it
+   * once they become visible again.
+   *
+   * @param {Boolean} checkNow Whether to check immediately or after the
+   *                           regular interval.
    */
-  Client.prototype.refreshLongPolling = function() {
-    this.check_messages();
+  Client.prototype._startMessagePolling = function(checkNow) {
+    if (this._messagePolling) return;
+    this._messagePolling = true;
+    this._messagePollFailures = 0;
+    this._scheduleMessageCheck(checkNow ? 0 : jitter(MSG_TIMEOUT_INTERVAL));
+  };
+
+  Client.prototype._stopMessagePolling = function() {
+    this._messagePolling = false;
+    this._messageCheckPending = false;
+    if (this._messageTimeout) {
+      window.clearTimeout(this._messageTimeout);
+      this._messageTimeout = undefined;
+    }
+  };
+
+  Client.prototype._scheduleMessageCheck = function(delay) {
+    if (this._messageTimeout) {
+      window.clearTimeout(this._messageTimeout);
+    }
+    this._messageTimeout = window.setTimeout(this._pollMessages.bind(this), delay);
+  };
+
+  Client.prototype._pollMessages = function() {
+    this._messageTimeout = undefined;
+    if (!this._messagePolling) return;
+    if (document.hidden) {
+      this._messageCheckPending = true;
+      return;
+    }
+    this.check_messages()
+      .then(success => {
+        // Polling may have been stopped or restarted in the meantime.
+        if (!this._messagePolling || this._messageTimeout) return;
+        this._messagePollFailures = success ? 0 : this._messagePollFailures + 1;
+        let interval = Math.min(MSG_TIMEOUT_MAX_INTERVAL,
+            MSG_TIMEOUT_INTERVAL * Math.pow(2, this._messagePollFailures));
+        this._scheduleMessageCheck(jitter(interval));
+      });
+  };
+
+  /**
+   * Catch up on checks that were skipped while the page was hidden and
+   * reconnect right away, if a WebSockets connection was lost.
+   */
+  Client.prototype._handleVisibilityChange = function() {
+    if (document.hidden || !this._backChannelActive) return;
+    if (this._messagePolling && this._messageCheckPending) {
+      this._messageCheckPending = false;
+      this._scheduleMessageCheck(0);
+    }
+    if (this._updateSocketReconnectTimeout) {
+      window.clearTimeout(this._updateSocketReconnectTimeout);
+      this._openUpdateSocket();
+    }
   };
 
   /**

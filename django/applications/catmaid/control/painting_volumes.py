@@ -40,7 +40,6 @@ from catmaid.consumers import msg_user
 from catmaid.control.authentication import requires_user_role
 from catmaid.control.common import ConfigurationError, get_request_bool, get_request_list
 from catmaid.control.label_space import add_label
-from catmaid.control.message import notify_user
 from catmaid.control.volume import TriangleMeshVolume, get_volume_data
 from catmaid.control.writable_stack import (DEFAULT_DATASET,
         DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, LabelVolume,
@@ -875,10 +874,9 @@ def get_int_param(params, name: str, default: int, min_value: int = 0,
 
 
 def send_message(user_id: int, title: str, text: str) -> None:
-    """Store a message for a user and let their clients know."""
-    message = Message.objects.create(user_id=user_id, title=title, text=text,
-                                     action='', read=False)
-    notify_user(user_id, message.id, message.title)
+    """Store a message for a user. Their clients are notified on save."""
+    Message.objects.create(user_id=user_id, title=title, text=text,
+                           action='', read=False)
 
 
 def notify_writable_stack_changed(user_id: int, project_id: int,

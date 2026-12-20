@@ -6,13 +6,14 @@ from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
 from catmaid.consumers import (UpdateConsumer, RABBITMQ_CHANNEL_LAYER,
         broadcast_group_name, get_user_group_name, msg_all, msg_user)
-from catmaid.models import User
+from catmaid.models import Message, User
 from .common import CatmaidTestCase, CatmaidTransactionTestCase
 import functools
 import importlib.util
 import json
 from unittest import mock, skipUnless
 from asgiref.sync import sync_to_async
+from django.contrib.auth.models import AnonymousUser
 
 
 @database_sync_to_async
@@ -56,6 +57,79 @@ class TestWebsockets(CatmaidTransactionTestCase):
         assert connected
 
         await communicator.disconnect()
+
+    async def connect(self, user):
+        headers = [(b'origin', b'http://localhost:80')] # Bypass AllowedHostsOriginValidator
+        communicator = AuthWebsocketCommunicator(UpdateConsumer.as_asgi(),
+                                                 '/channels/updates', user,
+                                                 headers=headers)
+        connected, subprotocol = await communicator.connect()
+        return communicator, connected
+
+    async def test_anonymous_connection(self):
+        # Anonymous users get no messages and don't need a connection.
+        communicator, connected = await self.connect(AnonymousUser())
+        assert not connected
+
+    async def test_ping(self):
+        user = await get_catmaid_user('temporary')
+        communicator, connected = await self.connect(user)
+        assert connected
+
+        await communicator.send_json_to({'event': 'ping'})
+        response = await communicator.receive_json_from()
+        self.assertEqual({'event': 'pong', 'payload': None}, response)
+
+        await communicator.disconnect()
+
+    async def test_malformed_message(self):
+        user = await get_catmaid_user('temporary')
+        communicator, connected = await self.connect(user)
+        assert connected
+
+        # Malformed messages are ignored and don't close the connection.
+        await communicator.send_to(text_data='not json')
+        await communicator.send_json_to(['no', 'dict'])
+        await communicator.send_json_to({'event': 'unknown'})
+        await communicator.send_json_to({'event': 'ping'})
+        response = await communicator.receive_json_from()
+        self.assertEqual('pong', response['event'])
+
+        await communicator.disconnect()
+
+    async def test_user_message(self):
+        user = await get_catmaid_user('temporary')
+        communicator, connected = await self.connect(user)
+        assert connected
+
+        await sync_to_async(msg_user)(user.id, 'test-event', {'a': 1})
+        response = await communicator.receive_json_from()
+        self.assertEqual({'event': 'test-event', 'payload': {'a': 1}}, response)
+
+        await communicator.disconnect()
+
+
+class TestMessageNotification(CatmaidTestCase):
+
+    def test_notify_on_create(self):
+        user = User.objects.get(username='temporary')
+        with mock.patch('catmaid.control.message.msg_user') as msg_user_mock:
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                message = Message.objects.create(user=user, title='Test')
+                # Clients are notified only after the message is committed.
+                msg_user_mock.assert_not_called()
+            self.assertEqual(1, len(callbacks))
+            msg_user_mock.assert_called_once_with(user.id, 'new-message', {
+                'message_id': message.id,
+                'message_title': 'Test',
+            })
+
+            # Updates, like marking a message read, don't notify.
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                message.read = True
+                message.save()
+            self.assertEqual(0, len(callbacks))
+            msg_user_mock.assert_called_once()
 
 
 def expected_message(event_name, data):

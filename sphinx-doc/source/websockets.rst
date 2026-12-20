@@ -9,8 +9,25 @@ on the server. An example is the notification about new messages, created e.g.
 by cropping a sub-volume out of the image data.
 
 Without WebSockets, the CATMAID web front-end will ask the server for updates
-every minute. Avoiding these requests especially with many clients lowers the
-resource requirements of CATMAID. ASGI is the protocol used for this
+every minute (long polling). Avoiding these requests especially with many
+clients lowers the resource requirements of CATMAID. Clients without login
+don't do either, because only logged in users get messages.
+
+Long polling is only a fallback: if a WebSockets connection can't be opened or
+is lost, the client uses long polling and tries to re-open the connection with
+growing delays (from a few seconds to about five minutes). To keep many clients
+from sending their requests at the same time, e.g. after a server restart, all
+intervals are randomized, failed message checks make the interval grow (to about
+15 minutes), and hidden browser tabs don't check for messages until they are
+visible again.
+
+Clients send a ping over the WebSockets connection every 25 seconds, which the
+server answers. This keeps proxies from closing the connection as idle, and
+lets the client notice connections that stopped working. Proxies in front of
+the ASGI server therefore need to have an idle timeout longer than 25 seconds,
+Nginx's default ``proxy_read_timeout`` of 60 seconds works.
+
+ASGI is the protocol used for this
 bi-directional communication and a separate ASGI server (the asynchronous
 sibling of WSGI). A common choice for this server is
 `Daphne <https://github.com/django/daphne>`_. It is used below for an example

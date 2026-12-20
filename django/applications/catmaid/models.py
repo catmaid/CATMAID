@@ -19,7 +19,7 @@ from django.contrib.auth.models import Group
 from django.contrib.gis.db import models as spatial_models
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import RegexValidator
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.db.models import JSONField, Q
 from django.db.models.signals import pre_save, post_save
 from django.dispatch import receiver
@@ -553,6 +553,24 @@ class Message(models.Model):
 
     class Meta:
         db_table = "message"
+        indexes = [
+            # Clients without WebSockets connection ask regularly for the
+            # latest unread message of their user.
+            models.Index(fields=['user', '-time'], condition=Q(read=False),
+                    name='message_unread_user_time_idx'),
+        ]
+
+
+def notify_message_recipient(sender, instance, created, raw=False, **kwargs) -> None:
+    """Tell the clients of a message's recipient about a new message, once it
+    can be read from the database. Messages loaded from fixtures are ignored.
+    """
+    if created and not raw and not instance.read:
+        from catmaid.control.message import notify_user
+        user_id, message_id, title = instance.user_id, instance.id, instance.title
+        transaction.on_commit(lambda: notify_user(user_id, message_id, title))
+
+post_save.connect(notify_message_recipient, sender=Message)
 
 
 class ClientDatastore(models.Model):

@@ -1,12 +1,33 @@
 ## Under development
 
+### Notes
 
+- A database migration adds an index for unread messages, which keeps message
+  checks of clients without WebSockets connection cheap.
+
+- Clients keep their WebSockets connection alive with a ping every 25 seconds,
+  which is below Nginx's default `proxy_read_timeout` (60s). Proxies with a
+  shorter idle timeout for the `/channels/` location need a longer one.
 
 ### Features and enhancements
 
-
+- WebSockets: lost connections are re-opened with growing, randomized delays
+  (to about 5 minutes) for as long as the page is open, and right away when a
+  hidden browser tab becomes visible again. Asking the server every minute
+  for new messages (long polling) is only a fallback while there is no
+  connection. Its interval is randomized and grows after failed requests,
+  hidden browser tabs don't ask, and clients without login use neither, so
+  that many clients don't put load on the server.
 
 ### Bug fixes
+
+- WebSockets: idle connections were closed after 60 seconds behind Nginx with
+  default settings, and after three failed attempts to re-open them, clients
+  used long polling for the rest of the session.
+
+- Messages from treenode exports and NRRD exports are now announced to the
+  recipient's open clients over WebSockets. Before, these clients showed them
+  only after a reload.
 
 
 

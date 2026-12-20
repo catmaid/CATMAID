@@ -26,7 +26,6 @@ from catmaid.models import (Stack, Project, ProjectStack, Message, User,
 from catmaid.control.common import (id_generator, get_request_bool,
         get_request_list)
 from catmaid.control.tile import get_tile_source
-from catmaid.control.message import notify_user
 
 from celery import shared_task
 from io import BytesIO
@@ -665,8 +664,6 @@ def process_crop_job(job: CropJob, create_message=True) -> str:
                     (bb_text, error_message)
             msg.action = ""
         msg.save()
-
-        notify_user(user.id, msg.id, msg.title)
 
     return job.output_path if no_error_occurred else error_message
 

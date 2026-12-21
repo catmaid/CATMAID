@@ -794,7 +794,7 @@
         return Promise.resolve();
       }
       if (!layer.cursor) {
-        CATMAID.status('Move the pointer over a label in a nearby section to copy-match it');
+        CATMAID.warn('Copy-match: move the pointer to where a nearby section has a label');
         return Promise.resolve();
       }
       if (!CATMAID.PaintingCopyMatch.imageLayer(activeStackViewer)) {
@@ -827,7 +827,7 @@
           if (!result) {
             copyMatch = null;
             layer.drawCursor();
-            CATMAID.status(repeated ? 'Copy-match: no other nearby section has a label here' :
+            CATMAID.warn(repeated ? 'Copy-match: no other nearby section has a label here' :
                 'Copy-match: no label at this location in the nearby sections');
             return;
           }
@@ -836,6 +836,9 @@
           copyMatch = result;
           layer.drawCursor();
           CATMAID.status(copyMatch.describe());
+          if (copyMatch.unmatched) {
+            CATMAID.warn('Copy-match: the image doesn\'t match the copied label, it is shown unchanged');
+          }
         }));
     };
 

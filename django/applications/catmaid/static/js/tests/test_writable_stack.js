@@ -259,6 +259,17 @@ QUnit.test('Painting copy-match', function(assert) {
   let ring = disc(40, 40, 10).map((v, i) => v && !disc(40, 40, 5)[i] ? 1 : 0);
   assert.deepEqual(C.fillHoles(ring, width, height), disc(40, 40, 10), 'holes are filled');
   assert.deepEqual(C.smoothedAxes([1, 10]), [true, false], 'no smoothing along coarse axes');
+  let noisy = image(disc(40, 40, 20), 60, 180);
+  let estimate = C.noise(noisy, width, height, [false, false]);
+  assert.ok(estimate > 8 && estimate < 12, `noise estimate (${estimate.toFixed(1)} for 10)`);
+  assert.ok(Math.abs(C.noise(noisy, width, height) - estimate / 3) < 1e-6,
+      'noise after smoothing 3x3 voxels');
+
+  // A single copied voxel: the spread is at least the noise of the image.
+  let single = new Uint8Array(width * height);
+  single[40 + width * 40] = 1;
+  let singleModel = C.model({width, height, mask: single, image: noisy, reference: noisy});
+  assert.ok(singleModel.sigma >= C.noise(noisy, width, height) - 1e-6, 'spread of small shapes');
 
   // The label grows and moves between sections.
   let source = disc(35, 38, 15), target = disc(38, 40, 19);

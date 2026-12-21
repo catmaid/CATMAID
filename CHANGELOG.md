@@ -27,7 +27,9 @@
   membranes. The result is shown until `Enter` paints it (with its label, which
   becomes the active label) or `Esc` cancels it. The mouse wheel changes the
   intensity tolerance, `Shift` + mouse wheel how far the shape can grow. `Y`
-  again copies from the next section with a label at this location. Voxels of
+  again copies from the next section with a label at this location. Without a
+  label right under the cursor, the closest one within 10 screen pixels is
+  copied. If nothing matches the image, the copy is shown unchanged. Voxels of
   the label next to the shape that don't match anymore are erased. The image
   is read from the first visible image layer of the stack (tiles or image
   blocks), and copy-match works in orthogonal views as well. It is also

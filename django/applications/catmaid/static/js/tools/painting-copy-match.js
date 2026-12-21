@@ -302,6 +302,24 @@
   };
 
   /**
+   * Estimate the noise (standard deviation) of an image after smoothing (see
+   * blur()), from the differences of neighboring voxels along x: their median
+   * absolute value is robust to edges. Smoothing averages 3 or 9 voxels.
+   */
+  PaintingCopyMatch.noise = function(image, width, height, axes = [true, true]) {
+    if (width < 2) return 0;
+    let differences = new Float32Array((width - 1) * height);
+    for (let y = 0, k = 0; y < height; ++y) {
+      for (let x = 0; x < width - 1; ++x) {
+        differences[k++] = Math.abs(image[x + 1 + width * y] - image[x + width * y]);
+      }
+    }
+    let sigma = median(sample(differences)) * 1.4826 / Math.SQRT2;
+    let averaged = (axes[0] ? 3 : 1) * (axes[1] ? 3 : 1);
+    return sigma / Math.sqrt(averaged);
+  };
+
+  /**
    * Learn the intensity model of a copied shape and prepare matching it in
    * the image of the target section.
    *
@@ -338,12 +356,14 @@
 
     // The label's intensity: the median inside the shape, away from its
     // boundary if possible. The spread (sigma) is estimated from the median
-    // absolute deviation.
+    // absolute deviation, but it is at least the noise of the image: small
+    // shapes have too few voxels for an estimate.
     let coreDistance = Math.min(2, maxDistIn);
     let inside = sample(reference2, i => mask[i] && distIn[i] >= coreDistance);
     let ring = sample(reference2, i => !mask[i] && distOut[i] <= 2.5);
     let center = median(inside);
-    let sigma = Math.max(1, 1.4826 * median(inside.map(v => Math.abs(v - center))));
+    let noise = PaintingCopyMatch.noise(reference || image, width, height, axes);
+    let sigma = Math.max(1, noise, 1.4826 * median(inside.map(v => Math.abs(v - center))));
 
     // Images of different sections can differ in brightness: the typical
     // difference of voxels, most of them don't change.
@@ -586,6 +606,8 @@
 
   // Shapes can grow by at most this many voxels.
   PaintingCopyMatch.MAX_GROWTH = 64;
+  // Labels at most this many screen pixels away from the cursor are copied.
+  PaintingCopyMatch.SEARCH_RADIUS = 10;
   // How far from the current section labels are copied from.
   PaintingCopyMatch.MAX_SECTION_DISTANCE = 10;
   // Mouse wheel steps change the tolerance by this factor.
@@ -618,14 +640,25 @@
       this.editor = this.layer.paintingTool.getEditor();
       this.tolerance = this.model ? this.model.tolerance : null;
       this.growth = this.model ? this.model.growth : 0;
+      // Whether nothing matched the image, the copy is shown unchanged then.
+      this.unmatched = false;
       this.update();
+      // If nothing matches, the tolerance is raised, up to about 16 times.
+      for (let i = 0; i < 20 && this.model && this.area === 0; ++i) {
+        this.changeTolerance(1);
+      }
+      if (this.model && this.area === 0) {
+        this.tolerance = this.model.tolerance;
+        this.unmatched = true;
+        this.update();
+      }
     }
 
     /**
      * Fit the shape with the current tolerance and growth.
      */
     update() {
-      this.shape = this.model ?
+      this.shape = this.model && !this.unmatched ?
           PaintingCopyMatch.shape(this.model, this.tolerance, this.growth, this.seed) : this.mask;
       this.area = this.shape.reduce((sum, v) => sum + v, 0);
       this._image = null;
@@ -636,12 +669,14 @@
      */
     changeTolerance(steps) {
       if (!this.model) return;
+      this.unmatched = false;
       this.tolerance = Math.max(0.5, this.tolerance * Math.pow(PaintingCopyMatch.TOLERANCE_STEP, steps));
       this.update();
     }
 
     changeGrowth(steps) {
       if (!this.model) return;
+      this.unmatched = false;
       this.growth = Math.max(0, Math.min(this.maxGrowth, this.growth + steps));
       this.update();
     }
@@ -653,7 +688,9 @@
       let sourceArea = this.mask.reduce((sum, v) => sum + v, 0);
       let text = `Copy-match: label ${this.label} from section ${this.sourceZ}, ` +
           `${sourceArea} → ${this.area} voxels`;
-      if (this.model) {
+      if (this.unmatched) {
+        text += ' (the image doesn\'t match, copied unchanged; the mouse wheel changes the tolerance)';
+      } else if (this.model) {
         text += `, tolerance ±${this.tolerance.toFixed(1)} around ` +
             `${this.model.center.toFixed(1)} (mouse wheel), growth ${this.growth} ` +
             `(${Math.round(this.growth * this.model.unit)} nm, Shift + mouse wheel)`;
@@ -758,20 +795,37 @@
 
   /**
    * Find the label to copy for a voxel (view coordinates) of a painting
-   * layer: the label at this position in the nearest section that has one,
-   * preferring a section. Resolves with {label, sourceZ}, or null.
+   * layer: the label at this position, or the closest one at most `radius`
+   * voxels away, in the first of the passed in sections that has one.
+   * Resolves with {label, sourceZ, seed}, seed being the voxel of the label
+   * ([x, y]), or null.
    *
    * @param {Array} sections Section offsets to check, in this order.
    */
-  PaintingCopyMatch.findSource = function(layer, level, x, y, z, sections) {
+  PaintingCopyMatch.findSource = function(layer, level, x, y, z, sections, radius = 0) {
     let dims = layer.viewDims(level);
     let candidates = sections.filter(dz => dz !== 0 && z + dz >= 0 && z + dz < dims[2]);
+    let x0 = Math.max(0, x - radius), y0 = Math.max(0, y - radius);
+    let x1 = Math.min(dims[0] - 1, x + radius), y1 = Math.min(dims[1] - 1, y + radius);
+    let width = x1 - x0 + 1, height = y1 - y0 + 1;
     let check = i => {
       if (i >= candidates.length) return Promise.resolve(null);
       let sourceZ = z + candidates[i];
-      return layer.labelAtVoxel({level, coords: layer.toData([x, y, sourceZ])})
-        .then(label => (label !== undefined && label != 0) ?
-            {label, sourceZ, index: i} : check(i + 1));
+      return layer.readLabels(level, x0, y0, width, height, sourceZ)
+        .then(labels => {
+          let best = null, bestDistance = Infinity;
+          for (let yy = y0; yy <= y1; ++yy) {
+            for (let xx = x0; xx <= x1; ++xx) {
+              let label = labels[(xx - x0) + width * (yy - y0)];
+              let distance = (xx - x) * (xx - x) + (yy - y) * (yy - y);
+              if (label != 0 && distance <= radius * radius && distance < bestDistance) {
+                best = {label, sourceZ, index: i, seed: [xx, yy]};
+                bestDistance = distance;
+              }
+            }
+          }
+          return best || check(i + 1);
+        });
     };
     return check(0);
   };
@@ -784,10 +838,13 @@
    * @param {Object} options
    *   sections: Section offsets to copy from, in order of preference
    *   color:    Function returning the display color of a label
+   *   radius:   (optional) Labels this many screen pixels away from the
+   *             position are copied, too. Default: SEARCH_RADIUS.
    * @returns {Promise} Resolves with a CopyMatch, or null if there is no
    *                    label to copy.
    */
-  PaintingCopyMatch.create = function(layer, viewX, viewY, {sections, color}) {
+  PaintingCopyMatch.create = function(layer, viewX, viewY, {sections, color,
+      radius = PaintingCopyMatch.SEARCH_RADIUS}) {
     let stackViewer = layer.stackViewer;
     let stackZ = stackViewer.z;
     let level = layer.getPaintLevel();
@@ -798,8 +855,9 @@
       return Promise.resolve(null);
     }
     let location = layer.locationAt(viewX, viewY);
+    let voxelRadius = Math.ceil(radius / Math.min(...layer.voxelScreenSize(level)));
 
-    return PaintingCopyMatch.findSource(layer, level, x, y, z, sections)
+    return PaintingCopyMatch.findSource(layer, level, x, y, z, sections, voxelRadius)
       .then(source => {
         if (!source) return null;
         // The area of the label is searched in the visible part of the view
@@ -807,14 +865,15 @@
         let [vx0, vy0] = layer.viewToVoxel(0, 0, level);
         let [vx1, vy1] = layer.viewToVoxel(layer.view.width, layer.view.height, level);
         let mx = (vx1 - vx0) / 4, my = (vy1 - vy0) / 4;
-        let bx0 = Math.max(0, Math.floor(Math.min(vx0 - mx, x)));
-        let by0 = Math.max(0, Math.floor(Math.min(vy0 - my, y)));
-        let bx1 = Math.min(dims[0] - 1, Math.ceil(Math.max(vx1 + mx, x)));
-        let by1 = Math.min(dims[1] - 1, Math.ceil(Math.max(vy1 + my, y)));
+        let [sx, sy] = source.seed;
+        let bx0 = Math.max(0, Math.floor(Math.min(vx0 - mx, sx)));
+        let by0 = Math.max(0, Math.floor(Math.min(vy0 - my, sy)));
+        let bx1 = Math.min(dims[0] - 1, Math.ceil(Math.max(vx1 + mx, sx)));
+        let by1 = Math.min(dims[1] - 1, Math.ceil(Math.max(vy1 + my, sy)));
         let bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
         return layer.readLabels(level, bx0, by0, bw, bh, source.sourceZ)
           .then(labels => {
-            let area = PaintingCopyMatch.labelArea(labels, bw, bh, x - bx0, y - by0, source.label);
+            let area = PaintingCopyMatch.labelArea(labels, bw, bh, sx - bx0, sy - by0, source.label);
             // The region: the area and the voxels it can grow into.
             let pad = PaintingCopyMatch.MAX_GROWTH + 2;
             let x0 = Math.max(0, bx0 + area.min[0] - pad);
@@ -822,6 +881,9 @@
             let x1 = Math.min(dims[0] - 1, bx0 + area.max[0] + pad);
             let y1 = Math.min(dims[1] - 1, by0 + area.max[1] + pad);
             let width = x1 - x0 + 1, height = y1 - y0 + 1;
+            // The fitted shape contains the voxel under the cursor, if it
+            // matches.
+            let seed = (x >= x0 && x <= x1 && y >= y0 && y <= y1) ? (x - x0) + width * (y - y0) : null;
             let mask = new Uint8Array(width * height);
             for (let yy = area.min[1]; yy <= area.max[1]; ++yy) {
               for (let xx = area.min[0]; xx <= area.max[0]; ++xx) {
@@ -850,7 +912,7 @@
               }
               return new CopyMatch({layer, level, z, stackZ, sourceZ: source.sourceZ,
                   sourceIndex: source.index, label: source.label, x0, y0, width, height,
-                  mask, seed: (x - x0) + width * (y - y0), model, location, maxGrowth: PaintingCopyMatch.MAX_GROWTH,
+                  mask, seed, model, location, maxGrowth: PaintingCopyMatch.MAX_GROWTH,
                   color: color(source.label)});
             });
           });

@@ -221,3 +221,76 @@ QUnit.test('Painting in orthogonal views', function(assert) {
   assert.deepEqual(layer.locationAt(5, 3), {x: 15, y: 7, z: 23, s: 0},
       'locations in data coordinates');
 });
+
+QUnit.test('Painting copy-match', function(assert) {
+  let C = CATMAID.PaintingCopyMatch;
+  let width = 80, height = 80;
+  let disc = (cx, cy, r) => {
+    let mask = new Uint8Array(width * height);
+    for (let y = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x) {
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) mask[x + width * y] = 1;
+      }
+    }
+    return mask;
+  };
+  // Seeded noise, about normally distributed with a standard deviation of 10
+  let seed = 1;
+  let random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let noise = () => 10 * (random() + random() + random() + random() - 2) * Math.sqrt(3);
+  let image = (mask, fg, bg) => Float32Array.from(mask, v => (v ? fg : bg) + noise());
+  let sum = a => a.reduce((s, v) => s + v, 0);
+  let iou = (a, b) => {
+    let i = 0, u = 0;
+    for (let k = 0; k < a.length; ++k) {
+      i += a[k] && b[k];
+      u += a[k] || b[k];
+    }
+    return i / u;
+  };
+
+  let square = new Uint8Array(25).fill(1);
+  assert.deepEqual(Array.from(C.distance(square, 5, 5, 1)).slice(10, 15), [1, 2, 3, 2, 1],
+      'distances inside, to the region border');
+  let line = Uint8Array.from([0, 1, 1, 0, 0, 0]);
+  assert.deepEqual(Array.from(C.distance(line, 6, 1, 0)), [1, 0, 0, 1, 2, 3], 'distances outside');
+  assert.deepEqual(Array.from(C.distance(Uint8Array.from([1, 0, 0]), 1, 3, 0, [1, 10])),
+      [0, 10, 20], 'distances with anisotropic voxels');
+  let ring = disc(40, 40, 10).map((v, i) => v && !disc(40, 40, 5)[i] ? 1 : 0);
+  assert.deepEqual(C.fillHoles(ring, width, height), disc(40, 40, 10), 'holes are filled');
+  assert.deepEqual(C.smoothedAxes([1, 10]), [true, false], 'no smoothing along coarse axes');
+
+  // The label grows and moves between sections.
+  let source = disc(35, 38, 15), target = disc(38, 40, 19);
+  let model = C.model({width, height, mask: source, image: image(target, 60, 180),
+      reference: image(source, 60, 180)});
+  assert.ok(Math.abs(model.center - 60) < 3, 'intensity of the label');
+  let shape = C.shape(model, model.tolerance, model.growth, 38 + width * 40);
+  assert.ok(iou(shape, target) > 0.9, `fitted shape (IoU ${iou(shape, target).toFixed(3)}, ` +
+      `copy ${iou(source, target).toFixed(3)})`);
+  assert.ok(C.shape(model, model.tolerance, 0).every((v, i) => !v || source[i]),
+      'without growth, the copied shape only shrinks');
+  assert.ok(sum(C.shape(model, 0.1, model.growth)) < 0.05 * sum(source),
+      'almost nothing matches without tolerance');
+
+  // Brightness differences between sections are compensated.
+  model = C.model({width, height, mask: source, image: image(target, 90, 210),
+      reference: image(source, 60, 180)});
+  assert.ok(Math.abs(model.center - 90) < 3, 'intensity of the label, brighter section');
+  shape = C.shape(model, model.tolerance, model.growth);
+  assert.ok(iou(shape, target) > 0.9, `different brightness (IoU ${iou(shape, target).toFixed(3)})`);
+
+  // Cells with dark boundaries: a new boundary splits the copied shape, the
+  // part with the cursor is kept.
+  let cell = disc(40, 40, 20);
+  let boundaryOf = mask => C.distance(mask, width, height, 0).map(d => d > 0 && d <= 2 ? 1 : 0);
+  let reference = image(boundaryOf(cell), 40, 180);
+  let split = image(boundaryOf(cell).map((v, i) => v || (i % width === 45) ? 1 : 0), 40, 180);
+  let truth = cell.map((v, i) => v && i % width < 45 ? 1 : 0);
+  model = C.model({width, height, mask: cell, image: split, reference});
+  shape = C.shape(model, model.tolerance, model.growth, 30 + width * 40);
+  assert.ok(iou(shape, truth) > 0.9, `the part behind the new boundary is left out ` +
+      `(IoU ${iou(shape, truth).toFixed(3)})`);
+  shape = C.shape(model, model.tolerance, model.growth, 55 + width * 40);
+  assert.ok(sum(shape) < sum(truth), 'the cursor selects the part');
+});

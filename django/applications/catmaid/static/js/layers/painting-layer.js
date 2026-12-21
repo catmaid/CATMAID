@@ -1020,6 +1020,46 @@ vec4 labelColor(uvec4 s) {
     return this.labelAtVoxel(this.voxelAt(x, y));
   };
 
+  /**
+   * Read the labels of a rectangle of a section in view coordinates (see
+   * viewDims()) into a typed array of the data type, row by row. Voxels
+   * without data are background.
+   */
+  PaintingLayer.prototype.readLabels = function(level, x0, y0, width, height, z) {
+    let editor = this.paintingTool.getEditor();
+    let dtype = editor.dataType();
+    let labels = new (CATMAID.WritableStack.typedArrayForDtype(dtype))(width * height);
+    let bigLabels = dtype.endsWith('64');
+    let [bw, bh, bd] = this.toView(editor.levelInfo(level).blockSize);
+    let x1 = x0 + width - 1, y1 = y0 + height - 1;
+    let reoriented = this.stack instanceof CATMAID.ReorientedStack;
+    return editor.loadBlocks(level, this.toData([x0, y0, z]), this.toData([x1, y1, z]))
+      .then(() => {
+        let bz = Math.floor(z / bd), lz = z - bz * bd;
+        for (let by = Math.floor(y0 / bh); by * bh <= y1; ++by) {
+          for (let bx = Math.floor(x0 / bw); bx * bw <= x1; ++bx) {
+            let block = editor.cache.getCached(level, ...this.toData([bx, by, bz]));
+            if (!block) continue;
+            if (reoriented) block = block.transpose(...this.stack.baseToSelfPerm);
+            let [sx, sy, sz] = block.shape;
+            if (lz >= sz) continue;
+            let ox = bx * bw, oy = by * bh;
+            let fromX = Math.max(x0, ox), toX = Math.min(x1, ox + sx - 1);
+            let fromY = Math.max(y0, oy), toY = Math.min(y1, oy + sy - 1);
+            for (let y = fromY; y <= toY; ++y) {
+              let row = width * (y - y0) - x0;
+              for (let x = fromX; x <= toX; ++x) {
+                let v = block.get(x - ox, y - oy, lz);
+                // Empty slices of 64 bit data can contain Numbers.
+                labels[row + x] = bigLabels && typeof v === 'number' ? BigInt(v) : v;
+              }
+            }
+          }
+        }
+        return labels;
+      });
+  };
+
   PaintingLayer.prototype.setCursor = function(x, y) {
     this.cursor = (x === undefined || x === null) ? null : [x, y];
     this.drawCursor();
@@ -1031,6 +1071,10 @@ vec4 labelColor(uvec4 s) {
   PaintingLayer.prototype.drawCursor = function() {
     let ctx = this.context;
     ctx.clearRect(0, 0, this.view.width, this.view.height);
+    let copyMatch = this.paintingTool.getCopyMatch ? this.paintingTool.getCopyMatch() : null;
+    if (copyMatch) {
+      copyMatch.draw(ctx);
+    }
     // While painting, the brush outline is the only cursor.
     let painting = this.paintingTool.isPainting();
     this.view.classList.toggle('painting', painting);

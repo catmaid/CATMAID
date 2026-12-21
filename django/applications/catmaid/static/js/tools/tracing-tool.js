@@ -1548,8 +1548,8 @@
       this.addAction(new CATMAID.Action({
         helpText: "Paint into a painting layer (left click: on/off and menu, right " +
             "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>I</kbd>, " +
-            "<kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and " +
-            "<kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
+            "<kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>Y</kbd> (copy-match), <kbd>[</kbd>, " +
+            "<kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
         buttonName: "paint",
         buttonID: "trace_button_paint",
         run: function(e) {

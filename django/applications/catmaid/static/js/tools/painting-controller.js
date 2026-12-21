@@ -77,6 +77,14 @@
     // A label that is being created, to create only one for clicks in quick
     // succession.
     let pendingNewLabel = null;
+    // The shown copy-match (see CATMAID.PaintingCopyMatch), until it is
+    // painted or canceled.
+    let copyMatch = null;
+    // Increased for each new copy-match, to drop results of older ones.
+    let copyMatchRequest = 0;
+    // The stack viewer and its section (z) that was painted in last.
+    // Copy-match prefers to copy from there.
+    let lastPaintedSection = null;
 
     const actions = [];
 
@@ -194,6 +202,18 @@
       }
     }));
 
+    actions.push(new CATMAID.Action({
+      helpText: "Copy-match: copy the label under the cursor from a nearby section (preferably " +
+          "the one painted last) and fit it to the image of this section. <kbd>Mouse wheel</kbd>: " +
+          "tolerance, <kbd>Shift</kbd>+<kbd>Mouse wheel</kbd>: growth, <kbd>Enter</kbd>: paint, " +
+          "<kbd>Esc</kbd>: cancel, <kbd>Y</kbd> again: copy from the next section with a label",
+      keyShortcuts: { "Y": [ "y" ] },
+      run: e => {
+        this.startCopyMatch();
+        return true;
+      }
+    }));
+
     // Keys 1-8 select the predefined labels of the active writable stack.
     for (let n = 1; n <= 8; ++n) {
       actions.push(new CATMAID.Action({
@@ -221,6 +241,15 @@
      * press was handled.
      */
     this.handleKeyPress = function(e) {
+      if (copyMatch && (e.key === 'Enter' || e.key === 'Escape')) {
+        if (e.key === 'Enter') {
+          this.applyCopyMatch();
+        } else {
+          this.cancelCopyMatch();
+          CATMAID.status('Copy-match canceled');
+        }
+        return true;
+      }
       let keyAction = CATMAID.UI.getMappedKeyAction(keyToAction, e);
       if (keyAction) {
         return keyAction.run(e);
@@ -716,6 +745,144 @@
     };
 
     /**
+     * The shown copy-match, if any. It is canceled if its section or the
+     * painting layer isn't shown anymore.
+     */
+    this.getCopyMatch = function() {
+      if (copyMatch && (copyMatch.layer !== activePaintingLayer || copyMatch.editor !== editor)) {
+        copyMatch = null;
+        CATMAID.status('Copy-match canceled: the painting layer changed');
+      } else if (copyMatch && activeStackViewer.z !== copyMatch.stackZ) {
+        copyMatch = null;
+        CATMAID.status('Copy-match canceled: the section changed');
+      }
+      return copyMatch;
+    };
+
+    /**
+     * Section offsets to copy labels from, in order of preference: the
+     * section painted last, then the nearest ones.
+     */
+    let copyMatchSections = (layer, level) => {
+      let sections = [];
+      let factorZ = layer.stack.downsample_factors[level].z;
+      let z = Math.floor(activeStackViewer.z / factorZ);
+      if (lastPaintedSection && lastPaintedSection.stackViewer === activeStackViewer) {
+        let dz = Math.floor(lastPaintedSection.z / factorZ) - z;
+        if (dz !== 0 && Math.abs(dz) <= CATMAID.PaintingCopyMatch.MAX_SECTION_DISTANCE) {
+          sections.push(dz);
+        }
+      }
+      for (let d = 1; d <= CATMAID.PaintingCopyMatch.MAX_SECTION_DISTANCE; ++d) {
+        for (let dz of [-d, d]) {
+          if (!sections.includes(dz)) sections.push(dz);
+        }
+      }
+      return sections;
+    };
+
+    /**
+     * Copy the label under the cursor from a nearby section into the current
+     * section, fitted to its image, and show it. It is painted with
+     * applyCopyMatch(). If a copy-match for the same voxel is shown already,
+     * the next section with a label is used.
+     */
+    this.startCopyMatch = function() {
+      let layer = activePaintingLayer;
+      if (!layer || !editor) {
+        CATMAID.warn('Please select a painting layer first');
+        return Promise.resolve();
+      }
+      if (!layer.cursor) {
+        CATMAID.status('Move the pointer over a label in a nearby section to copy-match it');
+        return Promise.resolve();
+      }
+      if (!CATMAID.PaintingCopyMatch.imageLayer(activeStackViewer)) {
+        CATMAID.warn('No image layer of this stack is shown, copy-match copies labels unchanged');
+      }
+      let level = layer.getPaintLevel();
+      let sections = copyMatchSections(layer, level);
+      let previous = this.getCopyMatch();
+      let repeated = false;
+      if (previous) {
+        let [x, y, z] = layer.viewToVoxel(...layer.cursor, previous.level);
+        let voxel = [Math.floor(x), Math.floor(y), z];
+        let previousVoxel = previous.cursorVoxel;
+        if (previous.level === level && voxel.every((v, i) => v === previousVoxel[i])) {
+          // Y again: the next section with a label
+          let dz = previous.sourceZ - previous.z;
+          sections = sections.slice(sections.indexOf(dz) + 1);
+          repeated = true;
+        }
+      }
+      let request = ++copyMatchRequest;
+      let [viewX, viewY] = layer.cursor;
+      CATMAID.status('Copy-match: loading…');
+      return queuePaint(() => CATMAID.PaintingCopyMatch.create(layer, viewX, viewY, {
+          sections,
+          color: label => this.getLabelColor(CATMAID.WritableStack.formatLabelValue(label, this.getDtype())),
+        })
+        .then(result => {
+          if (request !== copyMatchRequest || layer !== activePaintingLayer) return;
+          if (!result) {
+            copyMatch = null;
+            layer.drawCursor();
+            CATMAID.status(repeated ? 'Copy-match: no other nearby section has a label here' :
+                'Copy-match: no label at this location in the nearby sections');
+            return;
+          }
+          let [x, y, z] = layer.viewToVoxel(viewX, viewY, result.level);
+          result.cursorVoxel = [Math.floor(x), Math.floor(y), z];
+          copyMatch = result;
+          layer.drawCursor();
+          CATMAID.status(copyMatch.describe());
+        }));
+    };
+
+    /**
+     * Change the tolerance (or with `growth`, the growth) of the shown
+     * copy-match by a number of steps.
+     */
+    this.adjustCopyMatch = function(steps, growth = false) {
+      let match = this.getCopyMatch();
+      if (!match) return;
+      if (growth) {
+        match.changeGrowth(steps);
+      } else {
+        match.changeTolerance(steps);
+      }
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+      CATMAID.status(match.describe());
+    };
+
+    /**
+     * Paint the shown copy-match. Its label becomes the active label.
+     */
+    this.applyCopyMatch = function() {
+      let match = this.getCopyMatch();
+      if (!match) return Promise.resolve();
+      copyMatch = null;
+      ++copyMatchRequest;
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+      let value = CATMAID.WritableStack.formatLabelValue(match.label, this.getDtype());
+      lastPaintedSection = {stackViewer: match.layer.stackViewer, z: match.stackZ};
+      return queuePaint(() => match.apply(this.getOverwrite())
+        .then(changed => {
+          if (activeWritableStackId === match.editor.writableStack.id) {
+            this.setActiveLabel(value);
+          }
+          CATMAID.status(`Copy-match: painted ${this.getLabelName(value)} (${changed} voxels changed)`);
+        }));
+    };
+
+    this.cancelCopyMatch = function() {
+      ++copyMatchRequest;
+      if (!copyMatch) return;
+      copyMatch = null;
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    /**
      * Replaces any existing display of a writable stack with the one passed in.
      */
     this.activateWritableStack = function(writableStackId) {
@@ -946,6 +1113,7 @@
      */
     this.refreshPaintingLayer = function() {
       if (!activeStackViewer) return;
+      this.cancelCopyMatch();
       removePaintingLayer(activeStackViewer);
       activeDataLayer = null;
       if (addedDataLayerId !== null && addedDataLayerId !== activeWritableStackId) {
@@ -1016,6 +1184,9 @@
       if (!handlers) return;
       for (var fn in handlers.handlers) {
         handlers.view.removeEventListener(fn, handlers.handlers[fn]);
+      }
+      for (let fn in handlers.captureHandlers) {
+        handlers.view.removeEventListener(fn, handlers.captureHandlers[fn], true);
       }
       bindings.delete(stackViewer);
     };
@@ -1109,6 +1280,7 @@
             }
             let settings = getStrokeSettings(e);
             if (!settings) return;
+            lastPaintedSection = {stackViewer, z: stackViewer.z};
             if (settings.newLabel) {
               // Label volumes create a new label if none is active. Painting
               // is queued and waits for it.
@@ -1178,11 +1350,29 @@
         },
       };
 
+      // While a copy-match is shown, the mouse wheel changes it rather than
+      // the view. These handlers run before the navigator's.
+      let captureHandlers = {
+        wheel: e => {
+          if (!this.getCopyMatch()) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          // Shift + wheel can scroll horizontally.
+          let delta = e.deltaY || e.deltaX;
+          if (delta) {
+            this.adjustCopyMatch(delta < 0 ? 1 : -1, e.shiftKey);
+          }
+        },
+      };
+
       for (var fn in handlers) {
         view.addEventListener(fn, handlers[fn]);
       }
+      for (let fn in captureHandlers) {
+        view.addEventListener(fn, captureHandlers[fn], true);
+      }
 
-      bindings.set(stackViewer, {view, handlers});
+      bindings.set(stackViewer, {view, handlers, captureHandlers});
     };
 
     /**
@@ -1283,6 +1473,7 @@
      * @return {Promise} Resolves once open changes are saved.
      */
     this.detach = function(restoreBindings = true) {
+      this.cancelCopyMatch();
       let saved = this.closeEditor();
 
       project.getStackViewers().forEach(stackViewer => {

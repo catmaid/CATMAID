@@ -19,6 +19,20 @@
   hidden browser tabs don't ask, and clients without login use neither, so
   that many clients don't put load on the server.
 
+- Painting tool: copy-match (`Y`) copies the label under the cursor from a
+  nearby section, preferably the one painted last, into the current section
+  and fits it to the image there. It learns the intensity of the label from
+  the image of the section it was copied from: the shape shrinks to the voxels
+  that match it and grows into matching voxels nearby, up to boundaries like
+  membranes. The result is shown until `Enter` paints it (with its label, which
+  becomes the active label) or `Esc` cancels it. The mouse wheel changes the
+  intensity tolerance, `Shift` + mouse wheel how far the shape can grow. `Y`
+  again copies from the next section with a label at this location. Voxels of
+  the label next to the shape that don't match anymore are erased. The image
+  is read from the first visible image layer of the stack (tiles or image
+  blocks), and copy-match works in orthogonal views as well. It is also
+  available while painting in the Tracing Tool.
+
 ### Bug fixes
 
 - Painting tool: painting in orthogonal views (XZ, ZY) changed the wrong

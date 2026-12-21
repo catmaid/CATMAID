@@ -72,6 +72,10 @@
     const keyToAction = CATMAID.getKeyToActionMap(actions);
 
     this.handleKeyPress = function(e) {
+      // Painting keys, including Enter and Escape of copy-match
+      if (controller.handleKeyPress(e)) {
+        return true;
+      }
       let keyAction = CATMAID.UI.getMappedKeyAction(keyToAction, e);
       if (keyAction) {
         return keyAction.run(e);

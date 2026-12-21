@@ -183,3 +183,41 @@ QUnit.test('Painting label hash colors', function(assert) {
   assert.notStrictEqual(CATMAID.WritableStack.hashColor(0.5, 'float32'),
       CATMAID.WritableStack.hashColor(0.25, 'float32'), 'different floats, different colors');
 });
+
+QUnit.test('Painting in orthogonal views', function(assert) {
+  // An XZ view of an XY stack: view x = data x, view y = data z, view z
+  // (sections) = data y.
+  let stack = Object.create(CATMAID.ReorientedStack.prototype);
+  stack.baseToSelfPerm = [0, 2, 1];
+  stack.selfToBasePerm = [0, 2, 1];
+  stack.downsample_factors = [{x: 1, y: 1, z: 1}, {x: 2, y: 1, z: 2}];
+  assert.deepEqual(CATMAID.PaintingLayer.viewToData(stack, [1, 2, 3]), [1, 3, 2],
+      'view to data coordinates');
+  assert.deepEqual(CATMAID.PaintingLayer.dataToView(stack, [1, 3, 2]), [1, 2, 3],
+      'data to view coordinates');
+  assert.deepEqual(CATMAID.PaintingLayer.dataDownsampleFactors(stack)[1], {x: 2, y: 2, z: 1},
+      'downsampling factors in data orientation');
+  let xy = {downsample_factors: [{x: 1, y: 1, z: 1}]};
+  assert.deepEqual(CATMAID.PaintingLayer.viewToData(xy, [1, 2, 3]), [1, 2, 3],
+      'XY views use data coordinates');
+
+  stack.minZoomLevel = 0;
+  stack.MAX_S = 0;
+  stack.anisotropy = () => ({x: 1, y: 1, z: 1});
+  let stackViewer = {
+    s: 0,
+    z: 7,
+    scale: 1,
+    getView: () => document.createElement('div'),
+    screenPosition: () => ({left: 10, top: 20}),
+    primaryStack: stack,
+  };
+  let tool = {getEditor: () => null, getBrush: () => ({type: 'circle', size: 1}),
+      getPaintValue: () => 1, getPaintOptions: () => ({})};
+  let layer = new CATMAID.PaintingLayer(stackViewer, tool, null);
+  assert.deepEqual(layer.voxelAt(5, 3).coords, [15, 7, 23], 'voxels in data coordinates');
+  assert.deepEqual(layer.strokeVoxels(5, 3, 5, 3).coords, [[15, 7, 23]],
+      'strokes in data coordinates');
+  assert.deepEqual(layer.locationAt(5, 3), {x: 15, y: 7, z: 23, s: 0},
+      'locations in data coordinates');
+});

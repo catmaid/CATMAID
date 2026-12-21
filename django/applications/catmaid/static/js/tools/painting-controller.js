@@ -977,9 +977,11 @@
         return;
       }
 
+      // The editor works in the orientation of the data, also in orthogonal
+      // views.
       let stack = activeStackViewer.primaryStack;
       editor = new CATMAID.WritableStackEditor(project.id, ws,
-          activeDataLayer.tileSource, stack.downsample_factors);
+          activeDataLayer.tileSource, CATMAID.PaintingLayer.dataDownsampleFactors(stack));
       editor.on(CATMAID.WritableStackEditor.EVENT_STATE_CHANGED, updateSaveState);
 
       activePaintingLayer = new CATMAID.PaintingLayer(activeStackViewer, this, activeDataLayer);
@@ -1455,14 +1457,19 @@
    * closest to its current location, keeping the zoom level.
    */
   PaintingController.goToNearestLabel = function(writableStack, stackViewer) {
-    return CATMAID.WritableStack.nearestLabel(project.id, writableStack.id,
-        stackViewer.x, stackViewer.y, stackViewer.z)
+    // The back-end uses the orientation of the data, stack viewers of
+    // orthogonal views their own.
+    let stack = stackViewer.primaryStack;
+    let [x, y, z] = CATMAID.PaintingLayer.viewToData(stack,
+        [stackViewer.x, stackViewer.y, stackViewer.z]);
+    return CATMAID.WritableStack.nearestLabel(project.id, writableStack.id, x, y, z)
       .then(nearest => {
         if (!nearest.found) {
           CATMAID.warn(`Painting layer "${writableStack.name}" has nothing painted yet`);
           return;
         }
-        return stackViewer.moveToPixel(nearest.z, nearest.y, nearest.x, stackViewer.s)
+        let [vx, vy, vz] = CATMAID.PaintingLayer.dataToView(stack, [nearest.x, nearest.y, nearest.z]);
+        return stackViewer.moveToPixel(vz, vy, vx, stackViewer.s)
           .then(() => CATMAID.status(`Painting layer "${writableStack.name}": label ` +
               `${nearest.label} at ${nearest.x}, ${nearest.y}, ${nearest.z}`));
       });

@@ -21,6 +21,11 @@
 
 ### Bug fixes
 
+- Painting tool: painting in orthogonal views (XZ, ZY) changed the wrong
+  voxels, because view coordinates were used as data coordinates. The closest
+  painted location and the last painting location of painting layers are now
+  found and shown correctly in orthogonal views, too.
+
 - WebSockets: idle connections were closed after 60 seconds behind Nginx with
   default settings, and after three failed attempts to re-open them, clients
   used long polling for the rest of the session.

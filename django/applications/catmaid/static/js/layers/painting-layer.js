@@ -643,11 +643,16 @@ vec4 labelColor(uvec4 s) {
    * that catches pointer events of the painting tool and shows the brush. It
    * converts brush strokes into voxels of the writable stack's scale level
    * that is shown, and paints them with the tool's editor.
+   *
+   * Voxel coordinates of the view ("view coordinates") are in the orientation
+   * of the stack viewer, the editor uses the orientation of the stored data
+   * ("data coordinates"). Both are the same, except in orthogonal views.
    */
   function PaintingLayer (stackViewer, tool, dataLayer) {
     this.stackViewer = stackViewer;
     this.dataLayer = dataLayer;
     this.paintingTool = tool;
+    this.stack = stackViewer.primaryStack;
 
     this.view = document.createElement('canvas');
     this.view.classList.add('paintinglayer');
@@ -715,6 +720,45 @@ vec4 labelColor(uvec4 s) {
   };
 
   /**
+   * Convert voxel coordinates [x, y, z] in the orientation of a stack (e.g. of
+   * an orthogonal view) into the orientation of its data and back.
+   */
+  PaintingLayer.viewToData = function(stack, coords) {
+    return stack instanceof CATMAID.ReorientedStack ?
+        CATMAID.tools.permute(coords, stack.selfToBasePerm) : coords;
+  };
+
+  PaintingLayer.dataToView = function(stack, coords) {
+    return stack instanceof CATMAID.ReorientedStack ?
+        CATMAID.tools.permute(coords, stack.baseToSelfPerm) : coords;
+  };
+
+  /**
+   * The downsampling factors of the scale levels of a stack ({x, y, z}), in
+   * the orientation of its data.
+   */
+  PaintingLayer.dataDownsampleFactors = function(stack) {
+    return stack instanceof CATMAID.ReorientedStack ?
+        stack.downsample_factors.map(f => CATMAID.tools.permuteCoord(f, stack.selfToBasePerm)) :
+        stack.downsample_factors;
+  };
+
+  PaintingLayer.prototype.toData = function(coords) {
+    return PaintingLayer.viewToData(this.stack, coords);
+  };
+
+  PaintingLayer.prototype.toView = function(coords) {
+    return PaintingLayer.dataToView(this.stack, coords);
+  };
+
+  /**
+   * Dimensions of a scale level in view coordinates.
+   */
+  PaintingLayer.prototype.viewDims = function(level) {
+    return this.toView(this.paintingTool.getEditor().levelInfo(level).dims);
+  };
+
+  /**
    * The scale level painting happens on: the one the data layer shows.
    */
   PaintingLayer.prototype.getPaintLevel = function() {
@@ -730,7 +774,7 @@ vec4 labelColor(uvec4 s) {
 
   /**
    * Convert a position on the view into continuous voxel coordinates of a
-   * scale level.
+   * scale level, in view coordinates.
    */
   PaintingLayer.prototype.viewToVoxel = function(x, y, level) {
     let stackViewer = this.stackViewer;
@@ -810,7 +854,7 @@ vec4 labelColor(uvec4 s) {
     }
     return {
       level,
-      coords: Array.from(voxels.values()),
+      coords: Array.from(voxels.values(), c => this.toData(c)),
       // Use the settings of the time of the stroke, painting can be delayed.
       value: settings ? settings.value : this.paintingTool.getPaintValue(),
       options: Object.assign({location: this.locationAt(x1, y1)},
@@ -820,12 +864,13 @@ vec4 labelColor(uvec4 s) {
 
   /**
    * The location of a view position to remember as last painting location:
-   * voxel coordinates of the reference stack ({x, y, z}) and the zoom level
-   * of the stack viewer (s).
+   * voxel coordinates of the reference stack ({x, y, z}, data orientation)
+   * and the zoom level of the stack viewer (s).
    */
   PaintingLayer.prototype.locationAt = function(x, y) {
     let [vx, vy, vz] = this.viewToVoxel(x, y, 0);
-    return {x: Math.floor(vx), y: Math.floor(vy), z: vz, s: this.stackViewer.s};
+    let [dx, dy, dz] = this.toData([Math.floor(vx), Math.floor(vy), vz]);
+    return {x: dx, y: dy, z: dz, s: this.stackViewer.s};
   };
 
   /**
@@ -850,8 +895,8 @@ vec4 labelColor(uvec4 s) {
 
   /**
    * The seed voxel and the bounds of a fill at a view position: the visible
-   * part of the current section. The fill value can be passed in, otherwise
-   * the one of the painting tool is used.
+   * part of the current section, in view coordinates. The fill value can be
+   * passed in, otherwise the one of the painting tool is used.
    */
   PaintingLayer.prototype.fillArea = function(x, y, value = undefined) {
     let level = this.getPaintLevel();
@@ -890,7 +935,7 @@ vec4 labelColor(uvec4 s) {
       return Promise.resolve(0);
     }
     let z = seed[2];
-    let {dims} = editor.levelInfo(level);
+    let dims = this.viewDims(level);
     let minX = Math.max(0, min[0]), minY = Math.max(0, min[1]);
     let maxX = Math.min(dims[0] - 1, max[0]), maxY = Math.min(dims[1] - 1, max[1]);
     if (seed[0] < minX || seed[0] > maxX || seed[1] < minY || seed[1] > maxY ||
@@ -898,9 +943,9 @@ vec4 labelColor(uvec4 s) {
       return Promise.resolve(0);
     }
 
-    return editor.loadBlocks(level, [minX, minY, z], [maxX, maxY, z])
+    return editor.loadBlocks(level, this.toData([minX, minY, z]), this.toData([maxX, maxY, z]))
       .then(() => {
-        let target = editor.getCachedVoxel(level, seed);
+        let target = editor.getCachedVoxel(level, this.toData(seed));
         if (target === undefined || target === value) return 0;
         if (requiredLabel !== undefined && target !== requiredLabel) {
           CATMAID.status('Only areas of the active label can be erased with Alt');
@@ -925,7 +970,7 @@ vec4 labelColor(uvec4 s) {
             if (visited[i]) continue;
             visited[i] = 1;
             let n = [nx, ny, z];
-            if (editor.getCachedVoxel(level, n) === target) {
+            if (editor.getCachedVoxel(level, this.toData(n)) === target) {
               stack.push(n);
             }
           }
@@ -935,8 +980,8 @@ vec4 labelColor(uvec4 s) {
               'reaches the edge of the visible part of the section');
           return 0;
         }
-        return editor.paint(level, coords, value, {overwrite: true, onlyLabel: target,
-            location});
+        return editor.paint(level, coords.map(c => this.toData(c)), value,
+            {overwrite: true, onlyLabel: target, location});
       });
   };
 
@@ -948,12 +993,13 @@ vec4 labelColor(uvec4 s) {
   };
 
   /**
-   * The voxel at a view position on the scale level that is shown.
+   * The voxel at a view position on the scale level that is shown, in data
+   * coordinates.
    */
   PaintingLayer.prototype.voxelAt = function(x, y) {
     let level = this.getPaintLevel();
     let [px, py, z] = this.viewToVoxel(x, y, level);
-    return {level, coords: [Math.floor(px), Math.floor(py), z]};
+    return {level, coords: this.toData([Math.floor(px), Math.floor(py), z])};
   };
 
   /**

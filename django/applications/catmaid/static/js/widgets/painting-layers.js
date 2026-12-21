@@ -343,7 +343,10 @@
           CATMAID.warn(`Painting layer "${current.name}" has no last painting location yet`);
           return;
         }
-        return stackViewer.moveToPixel(location.z, location.y, location.x, location.s)
+        // The location is in the orientation of the data.
+        let [x, y, z] = CATMAID.PaintingLayer.dataToView(stackViewer.primaryStack,
+            [location.x, location.y, location.z]);
+        return stackViewer.moveToPixel(z, y, x, location.s)
           .then(() => CATMAID.status(`Painting layer "${current.name}": last painted at ` +
               `${location.x}, ${location.y}, ${location.z}`));
       });

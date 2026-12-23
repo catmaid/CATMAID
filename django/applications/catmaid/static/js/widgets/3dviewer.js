@@ -5959,8 +5959,12 @@
         mouse.position.x =  ( ev.offsetX / space.canvasWidth  ) * 2 -1;
         mouse.position.y = -( ev.offsetY / space.canvasHeight ) * 2 +1;
 
-        if (mouse.is_mouse_down) {
-          space.render();
+        if (mouse.is_mouse_down && !space.renderPending) {
+          space.renderPending = true;
+          window.requestAnimationFrame(function() {
+            space.renderPending = false;
+            space.render();
+          });
         }
       }
 

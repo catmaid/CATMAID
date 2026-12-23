@@ -1402,6 +1402,7 @@
     this.animation_duration = 60; // sec
     this.strahler_cut = 2;
     this.use_native_resolution = true;
+    this.antialias = true;
     this.interpolate_sections = true;
     this.interpolated_sections = [];
     this.interpolated_sections_x = [];
@@ -1696,6 +1697,13 @@
   WebGLApplication.prototype.setNativeResolution = function(useNativeResolution) {
     this.options.use_native_resolution = !!useNativeResolution;
     this.space.view.initRenderer();
+    this.space.render();
+  };
+
+  WebGLApplication.prototype.setAntialiasing = function(antialias) {
+    this.options.antialias = !!antialias;
+    // Antialiasing can only be set when a WebGL context is created
+    this.space.view.initRenderer(true);
     this.space.render();
   };
 
@@ -5067,7 +5075,7 @@
     var renderer = null;
     if ('webgl' === type) {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: this.space.options.antialias,
         logarithmicDepthBuffer: this.logDepthBuffer,
         checkShaderErrors: true,
         preserveDrawingBuffer: true,

@@ -1185,6 +1185,15 @@ var WindowMaker = new function()
           },
           {
             type: 'checkbox',
+            label: 'Antialiasing',
+            value: o.antialias,
+            onclick: function() {
+              WA.setAntialiasing(this.checked);
+            },
+            title: 'If checked, edges are smoothed. Disabling this can speed up rendering.'
+          },
+          {
+            type: 'checkbox',
             label: 'Show connector links',
             value: o.show_connector_links,
             onclick: function() {

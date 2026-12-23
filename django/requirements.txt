@@ -28,5 +28,5 @@ requests==2.33.0
 scipy==1.14.1
 setuptools<81
 trimesh==4.5.3
-ujson==5.13.0
+ujson==6.0.0
 Sphinx==7.3.7

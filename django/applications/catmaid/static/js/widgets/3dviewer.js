@@ -4733,6 +4733,7 @@
 
       // Wait for images with update
       this.zplane.material.needsUpdate = false;
+      this.zplane.material.uniforms['displayScale'].value = renderer.getPixelRatio();
 
       // Reset render target
       renderer.setRenderTarget(null);
@@ -5884,6 +5885,29 @@
     return change;
   };
 
+  /**
+   * Render with a pixel ratio of at most one from the next mouse move until the
+   * mouse button is released.
+   */
+  WebGLApplication.prototype.Space.prototype.View.prototype.reduceResolutionWhileDragging = function() {
+    let renderer = this.renderer;
+    let canvas = renderer.domElement;
+    let pixelRatio = renderer.getPixelRatio();
+    if (pixelRatio <= 1) return;
+
+    // Changing the pixel ratio clears the canvas, don't do this for plain clicks
+    let reduce = () => renderer.setPixelRatio(1);
+    canvas.addEventListener('mousemove', reduce, {capture: true, once: true});
+
+    // Capture the event to reset the resolution before MouseUp() renders
+    window.addEventListener('mouseup', e => {
+      canvas.removeEventListener('mousemove', reduce, {capture: true});
+      if (renderer !== this.renderer || renderer.getPixelRatio() === pixelRatio) return;
+      renderer.setPixelRatio(pixelRatio);
+      if (e.target !== canvas) this.space.render();
+    }, {capture: true, once: true});
+  };
+
   /** Construct mouse controls as objects, so that no context is retained. */
   WebGLApplication.prototype.Space.prototype.View.prototype.MouseControls = function() {
 
@@ -5992,6 +6016,7 @@
           camera = this.CATMAID_view.camera;
       if (!space.options.lock_view) {
         mouse.is_mouse_down = true;
+        this.CATMAID_view.reduceResolutionWhileDragging();
       }
       if (!ev.shiftKey) return;
 

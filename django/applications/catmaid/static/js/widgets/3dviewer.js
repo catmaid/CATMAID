@@ -3658,6 +3658,9 @@
 
   WebGLApplication.prototype.Space.prototype.render = function() {
     if (this.view) {
+      for (let skeleton of Object.values(this.content.skeletons)) {
+        if (skeleton.radiusGroupOutdated) skeleton.updateRadiusGroup(true);
+      }
       var beforeRender = this.staticContent.beforeRender.bind(
           this.staticContent);
       this.view.render(beforeRender);
@@ -3878,6 +3881,10 @@
     // Make sure normals are computed on tempalte geometry
     this.labelspheregeometry.computeFaceNormals();
     this.labelspheregeometry.computeVertexNormals();
+
+    // Needed for the SVG export, not computed by Three.js for instanced meshes
+    this.icoSphere.computeBoundingSphere();
+    this.cylinder.computeBoundingSphere();
 
     // Mesh materials for spheres on nodes tagged with 'uncertain end', 'undertain continuation' or 'TODO'
     this.updateDynamicMaterials(options, false);
@@ -5174,6 +5181,7 @@
     // Find all spheres
     var fields = ['radiusVolumes'];
     var skeletons = this.space.content.skeletons;
+    Object.values(skeletons).forEach(s => s.updateRadiusGroup(false));
     let catalogExport = o['layout'] === 'catalog';
     let needsDataReplacement = !catalogExport || o['panelFormat'] === 'svg';
     let visibleSpheres;
@@ -6148,6 +6156,7 @@
     }
 
     // Prepare all spheres for picking by coloring them with an ID.
+    Object.values(this.content.skeletons).forEach(s => s.updateRadiusGroup(false));
     mapToPickables(this, this.content.skeletons, function(skeleton) {
       color++;
       var skeletonProperties = {
@@ -6783,6 +6792,8 @@
     this.specialTagSpheres = {};
     this.synapticSpheres = {};
     this.radiusVolumes = {}; // contains spheres and cylinders
+    this.radiusGroup = new THREE.Group(); // draws radiusVolumes
+    this.radiusGroupOutdated = false;
     this.textlabels = {};
 
     // Visibility of connector types, read known model fields from model
@@ -6875,13 +6886,11 @@
     this.actor[this.CTYPES[5]].geometry.dispose();
 
     var meshes = collection || [];
-    [this.actor, this.radiusVolumes].forEach(function(ob) {
-      if (ob) {
-        for (var key in ob) {
-          if (ob.hasOwnProperty(key)) this.push(ob[key]);
-        }
-      }
-    }, meshes);
+    for (var key in this.actor) {
+      if (this.actor.hasOwnProperty(key)) meshes.push(this.actor[key]);
+    }
+    this.clearRadiusGroup();
+    meshes.push(this.radiusGroup);
 
     if (this.connectorSphereCollection) {
       this.connectorSphereCollection.geometry.dispose();
@@ -6922,6 +6931,7 @@
         if (ob.hasOwnProperty(idx)) ob[idx].visible = vis;
       }
     });
+    this.radiusGroupOutdated = true;
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateConnectorVisibilities = function() {
@@ -7308,6 +7318,7 @@
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateSkeletonColor = function(colorizer) {
+    this.radiusGroupOutdated = true;
     this.line_material = this.actor.neurite.material = colorizer.material(this);
     var node_weights = colorizer.weights(this);
 
@@ -8103,12 +8114,8 @@
     let nodesToUpdate = this.nodeMetaData.filter(d => {
         return d.parent_id !== undefined && d.parent_id !== null && !somaTags.has(d.node_id);
     });
-    let nonRootRadiusMeshes = nodesToUpdate.map(d => {
-      let mesh = this.radiusVolumes[d.node_id];
-      delete this.radiusVolumes[d.node_id];
-      return mesh;
-    });
-    this.space.removeAll(nonRootRadiusMeshes);
+    nodesToUpdate.forEach(d => delete this.radiusVolumes[d.node_id]);
+    this.radiusGroupOutdated = true;
 
     // Build index to find parent nodes
     let nodeIndex = this.nodeMetaData.reduce((o, d) => {
@@ -8228,6 +8235,50 @@
     target.vertices.push(v1, v2);
   };
 
+  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.clearRadiusGroup = function() {
+    this.radiusGroup.children.forEach(m => {
+      if (m.isInstancedMesh) m.material.dispose();
+    });
+    this.radiusGroup.clear();
+  };
+
+  /**
+   * Update the scene objects that draw the radius volumes. If instanced, all
+   * opaque volumes of the same shape are drawn with a single draw call. If not,
+   * each volume is drawn on its own, until the next render() of the space.
+   */
+  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateRadiusGroup = function(instanced) {
+    this.clearRadiusGroup();
+    if (!this.radiusGroup.parent) this.space.add(this.radiusGroup);
+
+    let batches = new Map();
+    for (let mesh of Object.values(this.radiusVolumes)) {
+      if (!instanced || mesh.material.transparent) {
+        this.radiusGroup.add(mesh);
+      } else if (mesh.visible) {
+        let batch = batches.get(mesh.geometry);
+        if (batch) batch.push(mesh);
+        else batches.set(mesh.geometry, [mesh]);
+      }
+    }
+
+    batches.forEach((meshes, geometry) => {
+      // Colors are set per instance and multiplied with the material color
+      let material = meshes[0].material.clone();
+      material.color.set(0xffffff);
+      let instances = new THREE.InstancedMesh(geometry, material, meshes.length);
+      meshes.forEach((mesh, i) => {
+        mesh.updateMatrix();
+        instances.setMatrixAt(i, mesh.matrix);
+        instances.setColorAt(i, mesh.material.color);
+      });
+      this.radiusGroup.add(instances);
+    });
+
+    this.radiusGroup.updateMatrixWorld(true);
+    this.radiusGroupOutdated = !instanced;
+  };
+
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createNodeSphere =
       function(v, nodeId, radius, material, preventSceneUpdate=false) {
     if (this.radiusVolumes.hasOwnProperty(nodeId)) {
@@ -8242,7 +8293,7 @@
     mesh.node_id = nodeId;
     this.radiusVolumes[nodeId] = mesh;
     if (!preventSceneUpdate) {
-      this.space.add(mesh);
+      this.radiusGroupOutdated = true;
     }
   };
 
@@ -8269,7 +8320,7 @@
 
     this.radiusVolumes[nodeId] = mesh;
     if (!preventSceneUpdate) {
-      this.space.add(mesh);
+      this.radiusGroupOutdated = true;
     }
   };
 

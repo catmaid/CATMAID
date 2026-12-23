@@ -1361,6 +1361,7 @@
         'postsynaptic_to': '#005aff',
     };
     this.camera_view = 'perspective';
+    this.log_depth_buffer = true;
     this.lean_mode = false;
     this.synapse_clustering_bandwidth = 5000;
     this.smooth_skeletons = false;
@@ -5862,7 +5863,8 @@
         if (this.logDepthBuffer && originalFarPlaneP) {
           this.camera.cameraP.far = originalFarPlaneP;
         }
-        this.logDepthBuffer = true;
+        this.logDepthBuffer = this.space.options.log_depth_buffer;
+        this.camera.cameraP.near = this.logDepthBuffer ? 1 : this.camera.cameraP.far / 1e4;
         this.camera.toPerspective();
       }
       // Since we use different depth buffer types for perspective and
@@ -7522,6 +7524,13 @@
       this.space.view.setCameraMode(false);
     }
     this.space.updateScaleBar();
+    this.space.render();
+  };
+
+  WebGLApplication.prototype.setLogDepthBuffer = function(enabled) {
+    this.options.log_depth_buffer = !!enabled;
+    // Updates near plane and renderer
+    this.space.view.setCameraMode(this.options.camera_view === 'orthographic');
     this.space.render();
   };
 

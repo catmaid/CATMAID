@@ -1148,6 +1148,16 @@ var WindowMaker = new function()
             title: 'If checked, neurons will ignore light sources and appear "flat"'
           },
           {
+            type: 'checkbox',
+            label: 'Logarithmic depth',
+            value: o.log_depth_buffer,
+            onclick: function() {
+              WA.setLogDepthBuffer(this.checked);
+            },
+            title: 'If checked, a more precise depth buffer is used in perspective mode. Disabling this ' +
+                'can speed up rendering, but close surfaces might flicker.'
+          },
+          {
             type: 'text',
             label: 'Custom Tags:',
             placeholder: 'Name or regex',

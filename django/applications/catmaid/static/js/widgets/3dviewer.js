@@ -3685,6 +3685,19 @@
     }
   };
 
+  /**
+   * Render with the next animation frame. Multiple calls before this happens
+   * result in a single render.
+   */
+  WebGLApplication.prototype.Space.prototype.requestRender = function() {
+    if (this.renderPending) return;
+    this.renderPending = true;
+    window.requestAnimationFrame(() => {
+      this.renderPending = false;
+      this.render();
+    });
+  };
+
   WebGLApplication.prototype.Space.prototype.destroy = function() {
     // remove active_node and project-wise meshes
     this.scene.project.remove(this.content.active_node.mesh);
@@ -5966,6 +5979,8 @@
           new_zoom -= this.CATMAID_view.space.options.zoom_delta;
         }
         new_zoom = Math.max(new_zoom, 1.0);
+        // Nothing to draw if already zoomed out completely
+        if (new_zoom === camera.zoom) return;
         camera.setZoom( new_zoom );
 
         if (camera.inOrthographicMode) {
@@ -5975,7 +5990,7 @@
         }
       }
 
-      this.CATMAID_view.space.render();
+      this.CATMAID_view.space.requestRender();
     };
 
     this.MouseMove = function(ev) {
@@ -5985,12 +6000,8 @@
         mouse.position.x =  ( ev.offsetX / space.canvasWidth  ) * 2 -1;
         mouse.position.y = -( ev.offsetY / space.canvasHeight ) * 2 +1;
 
-        if (mouse.is_mouse_down && !space.renderPending) {
-          space.renderPending = true;
-          window.requestAnimationFrame(function() {
-            space.renderPending = false;
-            space.render();
-          });
+        if (mouse.is_mouse_down) {
+          space.requestRender();
         }
       }
 

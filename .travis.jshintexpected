@@ -1,7 +1,7 @@
 django/applications/catmaid/static/js/3d/skeleton-shading.js: line 276, col 15, 'lastReviewerColor' is defined but never used.
 django/applications/catmaid/static/js/3d/skeleton-shading.js: line 546, col 13, 'arbor' is defined but never used.
 django/applications/catmaid/static/js/3d/skeleton-shading.js: line 571, col 9, 'nAddedDomains' is defined but never used.
-django/applications/catmaid/static/js/3d/skeleton-shading.js: line 1044, col 13, 'arbor' is defined but never used.
+django/applications/catmaid/static/js/3d/skeleton-shading.js: line 1043, col 13, 'arbor' is defined but never used.
 
 django/applications/catmaid/static/js/layers/skeleton-projection-layer.js: line 338, col 9, 'self' is defined but never used.
 django/applications/catmaid/static/js/layers/skeleton-projection-layer.js: line 115, col 7, 'hasSource' is defined but never used.

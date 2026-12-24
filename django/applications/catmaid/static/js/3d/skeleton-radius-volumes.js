@@ -144,7 +144,7 @@
       let objects = [];
       let end = new THREE.Vector3();
       for (let i=0; i<this.radii.length; ++i) {
-        if (!(this.radii[i] > 0)) continue;
+        if (this.radii[i] <= 0) continue;
         let position = new THREE.Vector3().fromBufferAttribute(instanceStart, i);
         let radius = this.radii[i];
         if (instanceEnd) {
@@ -227,7 +227,7 @@
       return this.volumes.reduce((n, v) => n + v.radii.length, 0);
     }
 
-    set visible(visible) {
+    setVisible(visible) {
       this.volumes.forEach(v => v.mesh.visible = visible);
     }
 

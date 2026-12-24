@@ -7352,6 +7352,8 @@
 
       var seen = {};
       var last = null;
+      // Volumes of the same color share a material
+      let materials = new Map();
       // Map segment vertices to their colors. Each vertex is stored twice if it
       // is both beginning and end of two segments.
       let newVertexColors = this.nodeMetaData.map(function(md, i) {
@@ -7389,8 +7391,13 @@
         // Side effect: color a volume at the node, if any
         var mesh = this.radiusVolumes[node_id];
         if (mesh) {
-          var material = mesh.material.clone();
-          material.color = color;
+          let hex = color.getHex();
+          let material = materials.get(hex);
+          if (!material) {
+            material = mesh.material.clone();
+            material.color = color;
+            materials.set(hex, material);
+          }
           mesh.material = material;
         }
 

@@ -5917,6 +5917,32 @@
     }, {capture: true, once: true});
   };
 
+  /**
+   * Render with a pixel ratio of at most one while there are multiple mouse wheel
+   * events in short succession. Expected to be called for each of them.
+   */
+  WebGLApplication.prototype.Space.prototype.View.prototype.reduceResolutionWhileZooming = function() {
+    let renderer = this.renderer;
+    let pixelRatio = renderer.getPixelRatio();
+
+    // A single event would only cause an additional render
+    if (this.zoomTimeout && pixelRatio > 1) {
+      renderer.setPixelRatio(1);
+      this.resetZoomResolution = () => {
+        if (renderer !== this.renderer) return;
+        renderer.setPixelRatio(pixelRatio);
+        this.space.render();
+      };
+    }
+
+    window.clearTimeout(this.zoomTimeout);
+    this.zoomTimeout = window.setTimeout(() => {
+      this.zoomTimeout = null;
+      CATMAID.tools.callIfFn(this.resetZoomResolution);
+      this.resetZoomResolution = null;
+    }, 200);
+  };
+
   /** Construct mouse controls as objects, so that no context is retained. */
   WebGLApplication.prototype.Space.prototype.View.prototype.MouseControls = function() {
 
@@ -5984,6 +6010,7 @@
         }
       }
 
+      this.CATMAID_view.reduceResolutionWhileZooming();
       this.CATMAID_view.space.requestRender();
     };
 

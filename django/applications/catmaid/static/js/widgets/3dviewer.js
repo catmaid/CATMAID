@@ -763,6 +763,19 @@
     }
   };
 
+  /**
+   * Return the shortest number that has the same single precision value, e.g. 0.1
+   * instead of 0.10000000149011612. Node locations and radii are stored with
+   * single precision, both in the 3D Viewer and in the database.
+   */
+  let shortenFloat32 = function(value) {
+    for (let precision=6; precision<9; ++precision) {
+      let shortened = Number(value.toPrecision(precision));
+      if (Math.fround(shortened) === Math.fround(value)) return shortened;
+    }
+    return Number(value.toPrecision(9));
+  };
+
   WebGLApplication.prototype.exportSkeletonsAsCSV = function() {
     var sks = this.space.content.skeletons,
         header = "skeleton_id, treenode_id, parent_treenode_id, x, y, z, r\n",
@@ -774,11 +787,14 @@
           arbor = sk.createArbor(),
           edges = arbor.edges;
       edges[arbor.root] = ''; // rather than null
-      let radii = new Map(sk.nodeMetaData.map(md => [md.node_id, md.radius]));
+      let radii = {};
+      for (let i=0; i<sk.nodeTable.length; ++i) {
+        radii[sk.nodeTable.getNodeId(i)] = sk.nodeTable.getRadius(i);
+      }
       Object.keys(vs).forEach(function(tnid) {
         var v = vs[tnid];
-        var r = radii.get(Number(tnid)) || 0;
-        exporter.write(`${skid}, ${tnid}, ${edges[tnid]}, ${v.x}, ${v.y}, ${v.z}, ${r}\n`);
+        let values = [v.x, v.y, v.z, radii[tnid]].map(shortenFloat32);
+        exporter.write(`${skid}, ${tnid}, ${edges[tnid]}, ${values.join(', ')}\n`);
       });
     });
     exporter.save();
@@ -6691,9 +6707,8 @@
     this.history = null;
     // A later set flag if lines are renderd as meshes
     this.triangulated_lines = false;
-    // Keep track of node meta data like node IDs in a list ordered the same way
-    // as skeleton nodes.
-    this.nodeMetaData = null;
+    // Keep track of node meta data like node IDs, see CATMAID.SkeletonNodeTable.
+    this.nodeTable = null;
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype = {};
@@ -6748,7 +6763,7 @@
     this.overrideMaterial = null;
 
     var GeometryType = options.triangulated_lines ?
-          THREE.LineSegmentsGeometry : THREE.Geometry;
+          THREE.LineSegmentsGeometry : THREE.BufferGeometry;
 
     // Connector links
     this.geometry = {};
@@ -6796,34 +6811,24 @@
     return geometry.boundingBox;
   };
 
+  /**
+   * Get the number of nodes.
+   */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.getVertexCount = function() {
-    let geometry = this.geometry['neurite'];
-    if (geometry.isBufferGeometry) {
-      var start = geometry.attributes.instanceStart;
-      return start.data.count;
-    } else {
-      return geometry.vertices.length;
-    }
+    return this.nodeTable.ids.length;
   };
 
   /**
    * The functionality of Array.some() for skeleton nodes.
    */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.someVertex = function(f) {
-    let geometry = this.geometry['neurite'];
-    if (geometry.isBufferGeometry) {
-        // Test each vertex
-        var start = geometry.attributes.instanceStart;
-        let pos = new THREE.Vector3();
-        for (var i = 0, imax = start.count; i < imax; ++i) {
-          pos.fromBufferAttribute(start, i);
-          if (f(pos)) {
-            return true;
-          }
-        }
-    } else {
-      return geometry['neurite'].vertices.some(f);
+    let pos = new THREE.Vector3();
+    for (let i=0; i<this.nodeTable.length; ++i) {
+      if (f(this.nodeTable.getPosition(i, pos))) {
+        return true;
+      }
     }
+    return false;
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.destroy = function(collection) {
@@ -7179,9 +7184,8 @@
   /** For skeletons with a single node will return an Arbor without edges and with a null root,
    * given that it has no edges, and therefore no vertices, at all. */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createArbor = function() {
-    let metaData = this.nodeMetaData;
-    return new Arbor().addEdges(metaData,
-        function(v, i) { return metaData[i].node_id; });
+    return new Arbor().addEdges(this.nodeTable,
+        (v, i) => this.nodeTable.getNodeId(i));
   };
 
   /** Second argument 'arbor' is optional. */
@@ -7204,38 +7208,14 @@
    *                                       node ID set.
    */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.getPositions = function(nodeIds) {
-    let metaData = this.nodeMetaData;
-    if (this.geometry['neurite'].isBufferGeometry) {
-      let result = {};
-      if (nodeIds) {
-        for (let i=0, imax=metaData.length; i<imax; ++i) {
-          let node = metaData[i];
-          if (node && nodeIds.has(node.node_id)) {
-            result[node.node_id] = new THREE.Vector3(node.x, node.y, node.z);
-          }
-        }
-      } else {
-        for (let i=0, imax=metaData.length; i<imax; ++i) {
-          let node = this.nodeMetaData[i];
-          result[node.node_id] = new THREE.Vector3(node.x, node.y, node.z);
-        }
-      }
-      return result;
-    } else {
-      if (nodeIds) {
-        return this.geometry['neurite'].vertices.reduce(function(o, v, i) {
-          let nodeId = metaData[i].node_id;
-          if (nodeIds.has(nodeId)) o[nodeId] = v;
-          return o;
-        }, {});
-      } else {
-        return this.geometry['neurite'].vertices.reduce(function(o, v, i) {
-          let nodeId = metaData[i].node_id;
-          o[nodeId] = v;
-          return o;
-        }, {});
+    let result = {};
+    for (let i=0; i<this.nodeTable.length; ++i) {
+      let nodeId = this.nodeTable.getNodeId(i);
+      if (!nodeIds || nodeIds.has(nodeId)) {
+        result[nodeId] = this.nodeTable.getPosition(i);
       }
     }
+    return result;
   };
 
   function flattenVertices(vertices) {
@@ -7244,9 +7224,8 @@
     return positions;
   }
 
-  function createArborFromVertices(vertexList, metaData) {
-    return new Arbor().addEdges(vertexList,
-        function(v, i) { return metaData[i].node_id; });
+  function createArborFromEdges(edgeNodes) {
+    return new Arbor().addEdges(edgeNodes, node => node[0]);
   }
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.getCenterOfMass = function() {
@@ -7254,23 +7233,16 @@
     if (!nVertices) {
       throw new CATMAID.ValueError("No vertices found for skeleton");
     }
-    var weight = 1.0 / nVertices;
 
-    if (this.geometry['neurite'].isBufferGeometry) {
-      let start = this.geometry['neurite'].attributes.instanceStart;
-      let center = new THREE.Vector3();
-      let pos = new THREE.Vector3();
-      for (var i=0, imax=start.count; i<imax; ++i) {
-        pos.fromBufferAttribute(start, i);
-        center.addScaledVector(pos, weight);
-      }
-      return center;
-    } else {
-      return this.geometry['neurite'].vertices.reduce(function(center, pos) {
-        center.addScaledVector(pos, weight);
-        return center;
-      }, new THREE.Vector3());
+    let attributes = this.geometry['neurite'].attributes;
+    let positions = attributes.instanceStart || attributes.position;
+    let center = new THREE.Vector3();
+    let pos = new THREE.Vector3();
+    for (let i=0; i<positions.count; ++i) {
+      pos.fromBufferAttribute(positions, i);
+      center.addScaledVector(pos, 1 / positions.count);
     }
+    return center;
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSamplers = function(samplers) {
@@ -7330,17 +7302,17 @@
       var last = null;
       // Map segment vertices to their colors. Each vertex is stored twice if it
       // is both beginning and end of two segments.
-      let newVertexColors = this.nodeMetaData.map(function(md, i) {
+      let newVertexColors = Array.from({length: this.nodeTable.length}, (_, i) => {
         var node_id;
         if (interpolate) {
-          node_id = md.node_id;
+          node_id = this.nodeTable.getNodeId(i);
         } else {
           // Vertices are organized as pairs of child and parent for each
           // segment. If colors should not be interpolated, each parent gets
           // the color of its child (last). Otherwise, pairs of parents and
           // children will share a color.
           var isChild = (i % 2) === 0;
-          node_id = isChild ? md.node_id : last;
+          node_id = isChild ? this.nodeTable.getNodeId(i) : last;
         }
 
         var color = seen[node_id];
@@ -7355,7 +7327,7 @@
           weight *= shadingScale;
         }
 
-        var baseColor = pickColor(md);
+        var baseColor = pickColor(this.nodeTable.getNode(i));
         color = new THREE.Color(baseColor.r * weight,
                                 baseColor.g * weight,
                                 baseColor.b * weight);
@@ -7363,7 +7335,7 @@
         seen[node_id] = color;
 
         return color;
-      }, this);
+      });
 
       this.radiusVolumes.setMaterial(colorizer.SkeletonMaterial,
           colorizer.vertexColors ? 1 : this.opacity);
@@ -7371,17 +7343,27 @@
       this.radiusVolumes.setColors(i => this.radiusVolumes.usesSkeletonEdges &&
           newVertexColors[i] || this.actorColor);
 
-      if (this.geometry['neurite'].isBufferGeometry) {
-        let flattenedColors = new Float32Array(newVertexColors.length * 3);
-        for (let i=0, imax=newVertexColors.length; i<imax; ++i) {
-          flattenedColors[3 * i    ] = newVertexColors[i].r;
-          flattenedColors[3 * i + 1] = newVertexColors[i].g;
-          flattenedColors[3 * i + 2] = newVertexColors[i].b;
-        }
-        this.geometry['neurite'].setColors(flattenedColors);
+      let geometry = this.geometry['neurite'];
+      if (this.triangulated_lines) {
+        // Like LineSegmentsGeometry.setColors(), but with one byte per channel
+        // and four bytes per vertex.
+        let colors = new Uint8ClampedArray(newVertexColors.length * 4);
+        newVertexColors.forEach((c, i) => {
+          colors[4 * i    ] = c.r * 255;
+          colors[4 * i + 1] = c.g * 255;
+          colors[4 * i + 2] = c.b * 255;
+        });
+        let buffer = new THREE.InstancedInterleavedBuffer(
+            new Uint8Array(colors.buffer), 8, 1);
+        geometry.setAttribute('instanceColorStart',
+            new THREE.InterleavedBufferAttribute(buffer, 3, 0, true));
+        geometry.setAttribute('instanceColorEnd',
+            new THREE.InterleavedBufferAttribute(buffer, 3, 4, true));
       } else {
-        this.geometry['neurite'].colors = newVertexColors;
-        this.geometry['neurite'].colorsNeedUpdate = true;
+        // The SVG renderer supports only float colors
+        let colors = new Float32Array(newVertexColors.length * 3);
+        newVertexColors.forEach((c, i) => c.toArray(colors, 3 * i));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       }
       // Setting the diffuse color to FFF is needed, because individual vertex
       // colors are multiplied with the diffuse color in the fragment shader.
@@ -7406,13 +7388,13 @@
       this.actor['neurite'].material.transparent = this.opacity !== 1;
 
       // Display the entire skeleton with a single color.
-      if (this.geometry['neurite'].isBufferGeometry) {
+      if (this.triangulated_lines) {
         this.actor['neurite'].material.uniforms.opacity.value = this.opacity;
       } else {
-        this.geometry['neurite'].colors = [];
-
         this.actor['neurite'].material.opacity = this.opacity;
       }
+      ['instanceColorStart', 'instanceColorEnd', 'color'].forEach(
+          name => this.geometry['neurite'].deleteAttribute(name));
 
       this.radiusVolumes.setMaterial(colorizer.SkeletonMaterial, this.opacity);
       this.radiusVolumes.setColors(() => this.actorColor);
@@ -7945,7 +7927,8 @@
       // geometry causes renderer warnings, which we want to avoid.
       if (actor) {
         var nNodes = actor.geometry.isBufferGeometry ?
-            actor.geometry.index.count : actor.geometry.vertices.length;
+            (actor.geometry.index || actor.geometry.attributes.position).count :
+            actor.geometry.vertices.length;
         if (nNodes > 0) {
           this.space.add(this.actor[t]);
         }
@@ -8105,12 +8088,12 @@
    */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createRadiusVolumes =
       function(edgePositions, edgeRadii, spheres, options, preventSceneUpdate) {
-    let nodeMetaData = this.nodeMetaData;
+    let nodeTable = this.nodeTable;
     // Root nodes have no edge on their own, find one that ends there
     let rootSpheres = new Map(spheres.filter(s => s.vertex === undefined)
         .map(s => [s.nodeId, s]));
-    for (let i=1; rootSpheres.size > 0 && i<nodeMetaData.length; i+=2) {
-      let sphere = rootSpheres.get(nodeMetaData[i].node_id);
+    for (let i=1; rootSpheres.size > 0 && i<nodeTable.length; i+=2) {
+      let sphere = rootSpheres.get(nodeTable.getNodeId(i));
       if (sphere) {
         sphere.vertex = i;
         rootSpheres.delete(sphere.nodeId);
@@ -8127,7 +8110,7 @@
       instanceEnd: new THREE.InterleavedBufferAttribute(positions, 3, 3),
     };
     this.radiusVolumes = new CATMAID.SkeletonRadiusVolumes(templates, edges,
-        Float32Array.from(edgeRadii), spheres, i => nodeMetaData[2 * i].node_id);
+        Float32Array.from(edgeRadii), spheres, i => nodeTable.getNodeId(2 * i));
     this.radiusVolumes.setMaterial(
         CATMAID.getSkeletonMaterialType(options.neuron_material), this.skeletonmodel.opacity);
     this.radiusVolumes.setColors(() => this.actorColor);
@@ -8428,7 +8411,7 @@
     // TODO could request them from the server when necessary
     this.tags = tags;
 
-    // Cache for reusing Vector3d instances and node meta data
+    // Cache for reusing Vector3d instances
     var vs = {};
 
     // Radius of each edge (zero if not drawn as cylinder) and all other radii
@@ -8440,12 +8423,9 @@
     var partner_nodes = [];
     var labels = new Map();
 
-    var edgeGeometry = this.triangulated_lines ?
-          new THREE.Geometry() : this.geometry['neurite'];
-
-    // Keeps track of node meta data like node ID and user ID.
-    let nodeMetaData = this.nodeMetaData = [];
-    let idToMetaData = new Map();
+    // The locations and data of child and parent node of each edge
+    let edgeVertices = [];
+    let edgeNodes = [];
 
     // Create edges between all skeleton nodes
     // and a sphere on the node if radius > 0
@@ -8478,43 +8458,9 @@
           vs[p[0]] = v2;
         }
 
-        // Add node meta data
-        let metaChild = idToMetaData.get(node[0]);
-        if (!metaChild) {
-          metaChild = {
-            'node_id': node[0],
-            'parent_id': node[1],
-            'user_id': node[2],
-            'x': node[3],
-            'y': node[4],
-            'z': node[5],
-          };
-          // Add radius information if available
-          if (node[6] > 0) {
-            metaChild.radius = node[6];
-          }
-          idToMetaData.set(node[0], metaChild);
-        }
-        let metaParent = idToMetaData.get(node[1]);
-        if (!metaParent) {
-          metaParent = {
-            'node_id': p[0],
-            'parent_id': p[1],
-            'user_id': p[2],
-            'x': p[3],
-            'y': p[4],
-            'z': p[5],
-          };
-          // Add radius information if available
-          if (p[6] > 0) {
-            metaParent.radius = p[6];
-          }
-          idToMetaData.set(p[0], metaParent);
-        }
-        nodeMetaData.push(metaChild, metaParent);
-
         // Create skeleton line
-        this.createEdge(v1, v2, edgeGeometry);
+        edgeVertices.push(v1, v2);
+        edgeNodes.push(node, p);
         // Cylinders have the node's radius only (not the parent's). Nodes with a
         // parent without radius are drawn as sphere.
         let hasCylinder = node[6] > 0 && p[6] > 0;
@@ -8561,43 +8507,21 @@
     // Special case, if there is only a single node
     if (nodes.length === 1) {
       var node = nodes[0];
-      var metaData = {
-        'node_id': node[0],
-        'parent_id': node[1],
-        'user_id': node[2],
-        'x': node[3],
-        'y': node[4],
-        'z': node[5],
-      };
-      if (node[6] > 0) {
-        metaData.radius = node[6];
-      }
-      edgeGeometry.vertices.push(vs[node[0]]);
-      nodeMetaData.push(metaData, metaData);
+      edgeVertices.push(vs[node[0]], vs[node[0]]);
+      edgeNodes.push(node, node);
     }
 
     if (options.smooth_skeletons) {
-      var arbor = createArborFromVertices(edgeGeometry.vertices, nodeMetaData);
+      var arbor = createArborFromEdges(edgeNodes);
       if (arbor.root) {
-        var smoothed = arbor.smoothPositions(vs, options.smooth_skeletons_sigma),
-            vertices = edgeGeometry.vertices;
+        var smoothed = arbor.smoothPositions(vs, options.smooth_skeletons_sigma);
         // Iterate only even vertices: the children
-        for (var i=0; i<vertices.length; i+=2) {
-          var v = vertices[i]; // i: child, i+1: parent
-          let nodeId = nodeMetaData[i].node_id;
-          v.copy(smoothed[nodeId]);
+        for (var i=0; i<edgeVertices.length; i+=2) {
+          var v = edgeVertices[i]; // i: child, i+1: parent
+          v.copy(smoothed[edgeNodes[i][0]]);
         }
         // Root should not change position, but for completeness and future-proofing:
         vs[arbor.root].copy(smoothed[arbor.root]);
-
-        // Update meta data
-        for (let i=0; i<vertices.length; ++i) {
-          let v = vertices[i];
-          let md = nodeMetaData[i];
-          md.x = v.x;
-          md.y = v.y;
-          md.z = v.z;
-        }
       }
     }
 
@@ -8686,7 +8610,8 @@
     }
 
     // Resampling only changes lines, radii are always drawn at the original nodes
-    let edgePositions = flattenVertices(edgeGeometry.vertices);
+    let edgePositions = flattenVertices(edgeVertices);
+    this.nodeTable = new CATMAID.SkeletonNodeTable(edgeNodes, edgePositions);
     this.createRadiusVolumes(edgePositions, edgeRadii, radiusSpheres, options,
         preventSceneUpdate);
     if (options.resample_skeletons) {
@@ -8696,71 +8621,39 @@
       }
       // WARNING: node IDs no longer resemble actual skeleton IDs.
       // All node IDs will now have negative values to avoid accidental similarities.
-      var arbor = createArborFromVertices(edgeGeometry.vertices, nodeMetaData);
+      var arbor = createArborFromEdges(edgeNodes);
       if (arbor.root) {
         var res = arbor.resampleSlabs(vs, options.smooth_skeletons_sigma, options.resampling_delta, 2);
-        var vs = edgeGeometry.vertices;
-        // Remove existing lines
-        vs.length = 0;
-        // Add all new lines
+        // Replace all lines
+        edgeVertices = [];
+        edgeNodes = [];
         var edges = res.arbor.edges,
             positions = res.positions;
-        var idToResampledMetaData = {};
-        nodeMetaData = this.nodeMetaData = [];
 
         Object.keys(edges).forEach(function(nodeID, i) {
-          // Fix up Vector3 instances
-          let v_child = positions[nodeID];
-          let v_parent = positions[edges[nodeID]];
-          // Add line from child to parent
-          vs.push(v_child, v_parent);
-
           let parentId = edges[nodeID];
-          let childMetaData = idToResampledMetaData[nodeID];
-          if (!childMetaData) {
-            childMetaData = {
-              'node_id': -nodeID,
-              'parent_id': parentId ? -parentId : parentId,
-              'user_id': -1,
-              'x': v_child.x,
-              'y': v_child.y,
-              'z': v_child.z,
-            };
-            idToResampledMetaData[nodeID] = childMetaData;
-          }
-
-          let parentMetaData = idToResampledMetaData[parentId];
-          let parentParentId = edges[parentId];
-          if (!parentMetaData) {
-            parentMetaData = {
-              'node_id': -parentId,
-              'parent_id': parentParentId ? -parentParentId : parentParentId,
-              'user_id': -1,
-              'x': v_parent.x,
-              'y': v_parent.y,
-              'z': v_parent.z,
-            };
-            idToResampledMetaData[nodeID] = parentMetaData;
-          }
-
-          nodeMetaData.push(childMetaData, parentMetaData);
+          // Add line from child to parent
+          edgeVertices.push(positions[nodeID], positions[parentId]);
+          edgeNodes.push([-nodeID, -parentId, -1], [-parentId, null, -1]);
         });
         // Fix up root is not needed, its meta data is updated through edges
         // above.
         // var v_root = positions[res.arbor.root];
-        edgePositions = flattenVertices(vs);
+        edgePositions = flattenVertices(edgeVertices);
+        this.nodeTable = new CATMAID.SkeletonNodeTable(edgeNodes, edgePositions);
         this.radiusVolumes.usesSkeletonEdges = false;
       }
     }
 
-    // Mesh based lines need to be added as a whole
-    if (this.geometry['neurite'].isBufferGeometry) {
+    if (this.triangulated_lines) {
       this.geometry['neurite'].setPositions(edgePositions);
       if (this.radiusVolumes.usesSkeletonEdges) {
         this.radiusVolumes.setEdges(this.geometry['neurite'].attributes);
       }
-      this.actor['neurite'].computeLineDistances();
       this.actor['neurite'].scale.set(1, 1, 1);
+    } else {
+      this.geometry['neurite'].setAttribute('position',
+          new THREE.BufferAttribute(edgePositions, 3));
     }
   };
 

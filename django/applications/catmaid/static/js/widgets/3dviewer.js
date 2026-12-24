@@ -3780,7 +3780,7 @@
       s.setPreVisibility(visMap[skid].pre ? visible : false);
       s.setPostVisibility(visMap[skid].post ? visible : false);
       s.setDesmosomeVisibility(visMap[skid].desmosome ? visible : false);
-      s.setMitochondrionVisibility(visMap[skid].Mitochondrion ? visible : false);
+      s.setMitochondrionVisibility(visMap[skid].mitochondrion ? visible : false);
       s.setTextVisibility(visMap[skid].text ? visible : false);
       s.setMetaVisibility(visMap[skid].meta ? visible : false);
     }

@@ -1061,10 +1061,11 @@
     Object.keys(sks).forEach(function(skid) {
       var sk = sks[skid];
       sk.synapticTypes.forEach(function(type) {
-        var vs = (sk.connectoractor ? sk.connectorgeometry : sk.geometry)[type].vertices;
-        for (var i=0; i<vs.length; i+=2) {
-          exporter.write([vs[i].node_id, skid, vs[i].treenode_id, type, vs[i].x, vs[i].y, vs[i].z].join(',') + '\n');
-        }
+        let synapses = sk.connectorSelection || sk.synapses;
+        synapses.forEach(sk.synapticTypes.indexOf(type), (nodeId, connectorId, i) => {
+          let position = synapses.getConnectorPosition(i).toArray().map(shortenFloat32);
+          exporter.write([connectorId, skid, nodeId, type, ...position].join(',') + '\n');
+        });
       });
     });
     exporter.save();
@@ -1253,10 +1254,9 @@
         // Find connectors within the part to look at
         var connectors = {};
         synapticTypes.forEach(function(type) {
-          var vs = sk.geometry[type].vertices;
-          for (var i=0; i<vs.length; i+=2) {
-            if (within[vs[i].treenode_id]) connectors[vs[i].node_id] = true;
-          }
+          sk.synapses.forEach(sk.synapticTypes.indexOf(type), (nodeId, connectorId) => {
+            if (within[nodeId]) connectors[connectorId] = true;
+          });
         });
         // Find partner skeletons
         if (loaded_only) {
@@ -1267,14 +1267,11 @@
             var partner = skeletons[skid];
             if (!filter(partner)) return;
             synapticTypes.forEach(function(type) {
-              var vs = partner.geometry[type].vertices;
-              for (var i=0; i<vs.length; i+=2) {
-                var connector_id = vs[i].node_id;
-                if (connectors[connector_id]) {
-                  near.push(skid);
-                  break;
-                }
-              }
+              let isNear = false;
+              partner.synapses.forEach(partner.synapticTypes.indexOf(type), (nodeId, connectorId) => {
+                isNear = isNear || connectors[connectorId];
+              });
+              if (isNear) near.push(skid);
             });
           });
         } else {
@@ -2008,17 +2005,13 @@
       // Map all connectors to the skeletons they connect to
       var counts = visible_skeletons.reduce(function(counts, skeleton_id) {
         return synapticTypes.reduce(function(counts, type) {
-          var vertices = skeletons[skeleton_id].geometry[type].vertices;
-          // Vertices is an array of Vector3, every two a pair, the first at the
-          // connector and the second at the node
-          for (var i=vertices.length-2; i>-1; i-=2) {
-            var connector_id = vertices[i].node_id;
+          skeletons[skeleton_id].synapses.forEach(synapticTypes.indexOf(type), (nodeId, connector_id) => {
             if (!counts.hasOwnProperty(connector_id)) {
               counts[connector_id] = [];
             }
             // Store a reference to the type for each connector
             counts[connector_id].push([skeleton_id, type]);
-          }
+          });
           return counts;
         }, counts);
       }, {});
@@ -3894,7 +3887,8 @@
 
     // Shared across skeletons
     this.labelspheregeometry = new THREE.OctahedronGeometry(32, 3);
-    this.radiusSphere = new THREE.OctahedronGeometry(10, 3);
+    this.radiusSphere = new THREE.BufferGeometry().fromGeometry(
+        new THREE.OctahedronGeometry(1, 3));
     this.icoSphere = new THREE.BufferGeometry().fromGeometry(
         new THREE.IcosahedronGeometry(1, 2));
     this.cylinder = new THREE.BufferGeometry().fromGeometry(
@@ -5207,19 +5201,16 @@
         var skeleton = skeletons[skeleton_id];
         if (!skeleton.visible) return o;
 
-        // All radius volumes, their instanced meshes are part of the buffers below
-        var meshes = skeleton.radiusVolumes.toObjects();
+        // All radius volumes and synaptic spheres, their instanced meshes are part
+        // of the buffers below.
+        let instances = skeleton.getInstancedObjects();
+        var meshes = instances.reduce((l, o) => l.concat(o.toObjects()), []);
 
         // Append all individual buffer objects to be able to create replacements
         // for them. The whole buffers added below are only used to make all
         // objects of this bufffer invisible for rendering (doesn't work with with
         // the meshes only in SVG renderer).
         var bufferObjects = [];
-        var bufferConnectorSpheres = skeleton['synapticSpheres'];
-        for (var id in bufferConnectorSpheres) {
-          var bo = bufferConnectorSpheres[id];
-          bufferObjects.push(bo);
-        }
         var bufferSpheres = skeleton['specialTagSpheres'];
         for (var id in bufferSpheres) {
           var bo = bufferSpheres[id];
@@ -5228,11 +5219,9 @@
 
         o.meshes[skeleton_id] = meshes;
         o.bufferObjects[skeleton_id] = bufferObjects;
-        o.buffers[skeleton_id] = skeleton.radiusVolumes.meshes;
+        o.buffers[skeleton_id] = instances.reduce((l, o) => l.concat(o.meshes), []);
         if (skeleton.specialTagSphereCollection)
           o.buffers[skeleton_id].push(skeleton.specialTagSphereCollection);
-        if (skeleton.connectorSphereCollection)
-          o.buffers[skeleton_id].push(skeleton.connectorSphereCollection);
 
         return o;
       }, {
@@ -6155,9 +6144,11 @@
     }
 
     // Prepare all spheres for picking by coloring them with an ID.
-    Object.values(this.content.skeletons).forEach(s => {
-      s.radiusVolumes.startPicking(color + 1);
-      color += s.radiusVolumes.length;
+    let instancedObjects = Object.values(this.content.skeletons).reduce(
+        (l, s) => l.concat(s.getInstancedObjects()), []);
+    instancedObjects.forEach(o => {
+      o.startPicking(color + 1);
+      color += o.length;
     });
     mapToPickables(this, this.content.skeletons, function(skeleton) {
       color++;
@@ -6398,7 +6389,7 @@
         obj.material = originalMaterials.get(obj);
       }
     });
-    Object.values(this.content.skeletons).forEach(s => s.radiusVolumes.stopPicking());
+    instancedObjects.forEach(o => o.stopPicking());
 
     // Reset Z plane material and visibility
     if (o.show_zplane && zplane) {
@@ -6450,8 +6441,8 @@
 
     // Handle results
     var id = idMap[colorId];
-    for (let s of Object.values(this.content.skeletons)) {
-      id = id || s.radiusVolumes.getPickedNodeId(colorId);
+    for (let o of instancedObjects) {
+      id = id || o.getPickedNodeId(colorId);
     }
     var skeleton = skeletonIdMap[colorId];
     var skeletonId = skeleton ? skeleton.id : null;
@@ -6528,10 +6519,6 @@
         var skeleton = skeletons[skeleton_id];
         fnSkeleton(skeleton);
         // Buffer geometry
-        var connectorSpheres = skeleton['synapticSpheres'];
-        for (var id in connectorSpheres) {
-          fnPickable(id, connectorSpheres[id], true);
-        }
         var tagSpheres = skeleton['specialTagSpheres'];
         for (var id in tagSpheres) {
           fnPickable(id, tagSpheres[id], true);
@@ -6713,6 +6700,9 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype = {};
 
+  // Radius of the spheres at nodes linked to connectors for a scaling of one
+  const LINK_HANDLE_RADIUS = 10;
+
   // Find better way to define connector types
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.CTYPES = ['neurite', 'presynaptic_to',
       'postsynaptic_to', 'gapjunction_with', 'desmosome_with', 'mitochondrion_of'];
@@ -6768,11 +6758,11 @@
     // Connector links
     this.geometry = {};
     this.geometry[CTYPES[0]] = new GeometryType();
-    this.geometry[CTYPES[1]] = new THREE.Geometry();
-    this.geometry[CTYPES[2]] = new THREE.Geometry();
-    this.geometry[CTYPES[3]] = new THREE.Geometry();
-    this.geometry[CTYPES[4]] = new THREE.Geometry();
-    this.geometry[CTYPES[5]] = new THREE.Geometry();
+    this.geometry[CTYPES[1]] = new THREE.BufferGeometry();
+    this.geometry[CTYPES[2]] = new THREE.BufferGeometry();
+    this.geometry[CTYPES[3]] = new THREE.BufferGeometry();
+    this.geometry[CTYPES[4]] = new THREE.BufferGeometry();
+    this.geometry[CTYPES[5]] = new THREE.BufferGeometry();
 
     var MeshType = options.triangulated_lines ?
           THREE.LineSegments2 : THREE.LineSegments;
@@ -6786,7 +6776,7 @@
     this.actor[CTYPES[5]] = new THREE.LineSegments(this.geometry[CTYPES[5]], this.space.staticContent.connectorLineColors[CTYPES[5]]);
 
     this.specialTagSpheres = {};
-    this.synapticSpheres = {};
+    this.synapses = null; // draws connector links and spheres at linked nodes
     this.radiusVolumes = null; // draws spheres and cylinders
     this.textlabels = {};
 
@@ -6799,8 +6789,14 @@
 
     // Used only with restricted connectors
     this.connectoractor = null;
-    this.connectorgeometry = {};
     this.connectorSelection = null;
+  };
+
+  /**
+   * Get all objects of this skeleton that draw many nodes as instanced mesh.
+   */
+  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.getInstancedObjects = function() {
+    return [this.radiusVolumes, this.synapses, this.connectorSelection].filter(o => o);
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.getBoundingBox = function() {
@@ -6833,8 +6829,7 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.destroy = function(collection) {
     this.removeActorFromScene(collection);
-    [this.actor, this.geometry, this.connectorgeometry, this.connectoractor,
-     this.connectorSelection, this.specialTagSpheres, this.synapticSpheres,
+    [this.actor, this.geometry, this.connectoractor, this.specialTagSpheres,
      this.textlabels].forEach(function(ob) {
        if (ob) {
          for (var key in ob) {
@@ -6879,13 +6874,10 @@
       this.radiusVolumes = null;
     }
 
-    if (this.connectorSphereCollection) {
-      this.connectorSphereCollection.geometry.dispose();
-      this.connectorSphereCollection.geometry = null;
-      this.connectorSphereCollection.material.dispose();
-      this.connectorSphereCollection.material = null;
-      meshes.push(this.connectorSphereCollection);
-      this.connectorSphereCollection = null;
+    if (this.synapses) {
+      this.synapses.dispose();
+      meshes.push(...this.synapses.meshes);
+      this.synapses = null;
     }
 
     if (this.specialTagSphereCollection) {
@@ -6929,13 +6921,7 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateConnectorVisibility = function(type, visible) {
     this.visibilityCompositeActor(type, visible);
-
-    for (var idx in this.synapticSpheres) {
-      if (this.synapticSpheres.hasOwnProperty(idx)
-       && this.synapticSpheres[idx].type === type) {
-        this.synapticSpheres[idx].visible = visible;
-      }
-    }
+    this.synapses.setHandleVisibility(this.synapticTypes.indexOf(type), visible);
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateConnectorRestictionVisibilities = function() {
@@ -6947,20 +6933,7 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.updateConnectorRestictionVisibility = function(type, visible) {
     if (this.connectorSelection) {
-      this.synapticTypes.forEach(function(t) {
-        if (t !== type) {
-          return;
-        }
-        var selection = this.connectorSelection[type];
-        if (selection) {
-          //selection.mesh.geometry.visible = visible;
-          //selection.mesh.visible = visible;
-          //selection.mesh.needsUpdate = true;
-          for (var nodeId in selection.objects) {
-            selection.objects[nodeId].visible = visible;
-          }
-        }
-      }, this);
+      this.connectorSelection.setHandleVisibility(this.synapticTypes.indexOf(type), visible);
     }
   };
 
@@ -7095,13 +7068,9 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createSynapseCounts = function() {
     return this.synapticTypes.reduce((function(o, type, k) {
-      var vs = this.geometry[type].vertices;
-      for (var i=0, l=vs.length; i<l; i+=2) {
-        var treenode_id = vs[i].treenode_id,
-            count = o[treenode_id];
-        if (count) o[treenode_id] = count + 1;
-        else o[treenode_id] = 1;
-      }
+      this.synapses.forEach(k, treenode_id => {
+        o[treenode_id] = (o[treenode_id] || 0) + 1;
+      });
       return o;
     }).bind(this), {});
   };
@@ -7113,16 +7082,12 @@
    *  postsynaptic_to_count: M} */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createPrePostCounts = function() {
     return this.synapticTypes.reduce((function(o, type, k) {
-      var vs = this.geometry[type].vertices,
-          syn = {};
-      for (var i=0, l=vs.length; i<l; i+=2) {
-        var treenode_id = vs[i].treenode_id,
-            count = syn[treenode_id];
-        if (count) syn[treenode_id] = count + 1;
-        else syn[treenode_id] = 1;
-      }
+      let syn = {};
+      this.synapses.forEach(k, treenode_id => {
+        syn[treenode_id] = (syn[treenode_id] || 0) + 1;
+      });
       o[type] = syn;
-      o[type + "_count"] = vs.length / 2;
+      o[type + "_count"] = this.synapses.getCount(k);
       return o;
     }).bind(this), {});
   };
@@ -7131,16 +7096,13 @@
    * where type 0 is presynaptic and type 1 is postsynaptic. */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createSynapseMap = function() {
     return this.synapticTypes.reduce((function(o, type, k) {
-      var vs = this.geometry[type].vertices;
-      for (var i=0, l=vs.length; i<l; i+=2) {
-        var connector_id = vs[i].node_id,
-            treenode_id = vs[i].treenode_id,
-            list = o[treenode_id],
+      this.synapses.forEach(k, (treenode_id, connector_id) => {
+        var list = o[treenode_id],
             synapse = {type: k,
                        connector_id: connector_id};
         if (list) list.push(synapse);
         else o[treenode_id] = [synapse];
-      }
+      });
       return o;
     }).bind(this), {});
   };
@@ -7148,18 +7110,15 @@
   /** Returns a map of connector ID keys and a list of treenode ID values.
    */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createInverseSynapseMap = function() {
-    return this.synapticTypes.reduce((function(o, type) {
-      var vs = this.geometry[type].vertices;
-      for (var i=0, l=vs.length; i<l; i+=2) {
-        var connector_id = vs[i].node_id,
-            treenode_id = vs[i].treenode_id,
-            list = o[connector_id];
+    return this.synapticTypes.reduce((function(o, type, k) {
+      this.synapses.forEach(k, (treenode_id, connector_id) => {
+        var list = o[connector_id];
         if (list) {
           list.push(connector_id);
         } else {
           o[connector_id] = [treenode_id];
         }
-      }
+      });
       return o;
     }).bind(this), {});
   };
@@ -7419,15 +7378,8 @@
       this.specialTagSphereCollection.material = newMaterial;
       this.specialTagSphereCollection.material.needsUpdate = true;
     }
-    if (this.connectorSphereCollection) {
-      var bufferGeometry = this.connectorSphereCollection.geometry;
-      var newMaterial = bufferGeometry.createMaterial(shading, undefined, {
-        depthWrite: this.connectorSphereCollection.material.depthWrite,
-        side: this.connectorSphereCollection.material.side,
-      });
-      this.connectorSphereCollection.material = newMaterial;
-      this.connectorSphereCollection.material.needsUpdate = true;
-    }
+    [this.synapses, this.connectorSelection].filter(s => s).forEach(
+        s => s.setHandleMaterial(CATMAID.getSkeletonMaterialType(shading)));
   };
 
   /**
@@ -7446,12 +7398,8 @@
    * Scale link node handles of a skeletons. These are all synaptic spheres.
    */
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.scaleLinkNodeHandles = function(value) {
-    // Both special tag handlers and connector partner nodes are stored as
-    // indexed buffer geometry. Therefore, only the template geometry has to be
-    // scaled.
-    if (this.connectorSphereCollection) {
-      this.connectorSphereCollection.geometry.scaleTemplate(value, value, value);
-    }
+    [this.synapses, this.connectorSelection].filter(s => s).forEach(
+        s => s.setHandleScale(LINK_HANDLE_RADIUS * value));
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.changeColor = function(color, options) {
@@ -7559,21 +7507,8 @@
             ca.material = this.actor[type].material;
             ca.material.needsUpdate = true;
           }
-          var cg = this.connectorgeometry[type];
-          if (cg) {
-            cg.colors = this.geometry[type].colors;
-            cg.colorsNeedUpdate = true;
-          }
-          var cs = this.connectorSelection[type];
-          if (cs) {
-            for (var nodeId in cs.objects) {
-              var originalConnector = this.synapticSpheres[nodeId];
-              if (originalConnector) {
-                cs.objects[nodeId].color = originalConnector.color;
-              }
-            }
-          }
         }, s);
+        s.connectorSelection.copyColors(s.synapses);
       }
     }
   };
@@ -7712,19 +7647,16 @@
         'cyan-red-dark' === options.connector_color ||
         'custom' === options.connector_color) {
       this.CTYPES.slice(1).forEach(function(type, i) {
-        this.geometry[type].colors = [];
-        this.geometry[type].colorsNeedUpdate = true;
+        this.geometry[type].deleteAttribute('color');
         this.actor[type].material.vertexColors = false;
         this.actor[type].material.color = this.synapticColors[this.CTYPES[1] === type ? 0 : 1].color;
         this.actor[type].material.needsUpdate = true;
       }, this);
 
-      Object.keys(this.synapticSpheres).forEach(function(idx) {
-        var bufferObject = this.synapticSpheres[idx];
+      this.synapticTypes.forEach((type, i) => {
         // TODO: Handle other connector types
-        var meshType = this.CTYPES[1] === bufferObject.type ? 0 : 1;
-        bufferObject.setFromMaterial(this.synapticColors[meshType]);
-      }, this);
+        this.synapses.setHandleColors(i, () => this.synapticColors[i === 0 ? 0 : 1].color);
+      });
 
     } else if ('by-amount' === options.connector_color) {
       var ranges = {};
@@ -7873,46 +7805,21 @@
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype._colorConnectorsBy =
       function(type, fnConnectorValue, fnMakeColor) {
-    // Set colors per-vertex
-    var seen = {},
-        seen_materials = {},
-        colors = [];
-
-    for (let nodeId in this.synapticSpheres) {
-      let bufferObject = this.synapticSpheres[nodeId];
-      if (bufferObject.type !== type) {
-        continue;
-      }
-
-      var connector_id = bufferObject.connector_id,
-          node_id = bufferObject.node_id,
-          value = fnConnectorValue(node_id, connector_id);
-
-      var color = seen[value];
-
+    // Set colors per link
+    let seen = new Map();
+    let typeIndex = this.synapticTypes.indexOf(type);
+    let {nodeIds, connectorIds} = this.synapses;
+    let getColor = i => {
+      let value = fnConnectorValue(nodeIds[i], connectorIds[i]);
+      let color = seen.get(value);
       if (!color) {
         color = fnMakeColor(value);
-        seen[value] = color;
+        seen.set(value, color);
       }
-
-      // twice: for treenode and for connector
-      colors.push(color);
-      colors.push(color);
-
-      bufferObject.color = color;
-      // TODO: Might not be needed anymore: why should we store this extra
-      // material anyway.
-      var material = seen_materials[value];
-      if (!material) {
-        material = bufferObject.material.clone();
-        material.color = color;
-        seen_materials[value] = material;
-      }
-      bufferObject.material = material;
-    }
-
-    this.geometry[type].colors = colors;
-    this.geometry[type].colorsNeedUpdate = true;
+      return color;
+    };
+    this.synapses.setLineColors(typeIndex, getColor);
+    this.synapses.setHandleColors(typeIndex, getColor);
     var material = new THREE.LineBasicMaterial({color: 0xffffff, opacity: 1.0, linewidth: 6});
     material.vertexColors = true;
     material.needsUpdate = true;
@@ -7926,10 +7833,8 @@
       // CTYPE actor is actually used, so this case can happen. Adding empty
       // geometry causes renderer warnings, which we want to avoid.
       if (actor) {
-        var nNodes = actor.geometry.isBufferGeometry ?
-            (actor.geometry.index || actor.geometry.attributes.position).count :
-            actor.geometry.vertices.length;
-        if (nNodes > 0) {
+        let vertices = actor.geometry.index || actor.geometry.attributes.position;
+        if (vertices && vertices.count > 0) {
           this.space.add(this.actor[t]);
         }
       }
@@ -7962,85 +7867,30 @@
         }
       }
 
-      if (this.connectorSelection) {
-        var cs = this.connectorSelection[type];
-        if (cs) {
-          cs.mesh.geometry.dispose(); // do not dispose material, it is shared
-          this.space.remove(cs.mesh);
-          delete this.connectoractor[type];
-        }
-      }
+    }
+    if (this.connectorSelection) {
+      this.connectorSelection.dispose();
+      this.space.removeAll(this.connectorSelection.meshes);
     }
     this.connectoractor = null;
-    this.connectorgeometry = {};
     this.connectorSelection = null;
   };
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.create_connector_selection =
       function( common_connector_IDs ) {
-    this.connectorSelection = {};
+    this.connectorSelection = this.synapses.filter(
+        connectorId => common_connector_IDs.hasOwnProperty(connectorId));
+    this.connectorSelection.setHandleMaterial(
+        CATMAID.getSkeletonMaterialType(this.space.options.neuron_material));
+    this.connectorSelection.meshes.forEach(m => this.space.add(m));
+
     this.connectoractor = {};
-    this.connectorgeometry = {};
-    this.connectorgeometry[this.CTYPES[1]] = new THREE.Geometry();
-    this.connectorgeometry[this.CTYPES[2]] = new THREE.Geometry();
-    this.connectorgeometry[this.CTYPES[3]] = new THREE.Geometry();
-    this.connectorgeometry[this.CTYPES[4]] = new THREE.Geometry();
-    this.connectorgeometry[this.CTYPES[5]] = new THREE.Geometry();
-
-    var scaling = this.space.options.link_node_scaling;
-    var materialType = this.space.options.neuron_material;
-
-    this.synapticTypes.forEach(function(type) {
-      var material = this.actor[type].material;
-
-      // Vertices is an array of Vector3, every two a pair, the first at the
-      // node and the second at the connector.
-      var vertices1 = this.geometry[type].vertices;
-      var vertices2 = this.connectorgeometry[type].vertices;
-      var connectors = [];
-      for (var i=vertices1.length-2; i>-1; i-=2) {
-        var v = vertices1[i];
-        if (common_connector_IDs.hasOwnProperty(v.node_id)) {
-          var v2 = vertices1[i+1];
-          vertices2.push(v);
-          vertices2.push(v2);
-          connectors.push([v2, material, type, {connector_id: v.node_id, node_id: v.treenode_id}]);
-        }
-      }
-
-      if (connectors.length > 0) {
-        this.connectoractor[type] = new THREE.LineSegments(this.connectorgeometry[type],
-            material);
-        this.connectorgeometry[type].colors = this.geometry[type].colors;
-        this.connectorgeometry[type].colorsNeedUpdate = true;
-        this.space.add(this.connectoractor[type]);
-
-        // Create buffer geometry for connector spheres
-        var geometry = new CATMAID.MultiObjectInstancedBufferGeometry({
-          templateGeometry: this.space.staticContent.radiusSphere,
-          nObjects: connectors.length,
-          scaling: scaling
-        });
-
-        var partnerSpheres = {};
-        var visible = this.connectorVisibility[type];
-        geometry.createAll(connectors, scaling, visible, null, function(v, m, o, bufferObject) {
-          partnerSpheres[o[3].node_id] = bufferObject;
-        });
-
-        var sphereMaterial = geometry.createMaterial(materialType, undefined, {
-          depthWrite: true,
-          side: THREE.DoubleSide,
-        });
-
-        var sphereMesh = new THREE.Mesh(geometry, sphereMaterial);
-        this.connectorSelection[type] = {
-          mesh: sphereMesh,
-          objects: partnerSpheres
-        };
-        this.space.add(sphereMesh);
-      }
-
+    this.synapticTypes.forEach(function(type, i) {
+      if (this.connectorSelection.getCount(i) === 0) return;
+      this.connectorSelection.setHandleVisibility(i, this.connectorVisibility[type]);
+      this.connectoractor[type] = new THREE.LineSegments(
+          this.connectorSelection.lineGeometries[i], this.actor[type].material);
+      this.space.add(this.connectoractor[type]);
     }, this);
   };
 
@@ -8162,48 +8012,6 @@
     } else {
       return null;
     }
-  };
-
-  /**
-   * The itype is 0 (pre) or 1 (post), and chooses from the two arrays:
-   * synapticTypes and synapticColors.
-   */
-  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createPartnerSpheres =
-      function(connectors, scaling, shading, preventSceneUpdate) {
-
-    var geometry = new CATMAID.MultiObjectInstancedBufferGeometry({
-      templateGeometry: this.space.staticContent.radiusSphere,
-      nObjects: connectors.length,
-      scaling: scaling
-    });
-
-    geometry.createAll(connectors, scaling, undefined, (function(v, m, o) {
-      // There already is a synaptic sphere at the node
-      return !this.synapticSpheres.hasOwnProperty(o[3]);
-    }).bind(this), (function(v, m, o, bufferObject) {
-      let nodeId = o[3];
-      bufferObject.node_id = nodeId;
-      bufferObject.connector_id = o[4];
-      bufferObject.type = this.synapticTypes[o[2]];
-      this.synapticSpheres[nodeId] = bufferObject;
-    }).bind(this));
-
-    var material = geometry.createMaterial(shading, undefined, {
-      depthWrite: true,
-      side: THREE.DoubleSide,
-    });
-
-    this.connectorSphereCollection = new THREE.Mesh(geometry, material);
-    if (!preventSceneUpdate) {
-      this.space.add(this.connectorSphereCollection);
-    }
-  };
-
-  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.createEdge = function(v1, v2, target) {
-    // Create edge between child (id1) and parent (id2) nodes:
-    // Takes the coordinates of each node, transforms them into the space,
-    // and then adds them to the parallel lists of vertices and vertexIDs
-    target.vertices.push(v1, v2);
   };
 
   /**
@@ -8420,7 +8228,6 @@
     this.rootNodeIds = new Set();
 
     // Collect all labels first, before creating its geometry
-    var partner_nodes = [];
     var labels = new Map();
 
     // The locations and data of child and parent node of each edge
@@ -8528,6 +8335,7 @@
     // Create edges between all connector nodes and their associated skeleton nodes,
     // appropriately colored as pre- or postsynaptic.
     // If not yet there, create as well the sphere for the node related to the connector
+    let links = [];
     connectors.forEach(function(con) {
       // con[0]: treenode ID
       // con[1]: connector ID
@@ -8537,15 +8345,19 @@
       // indices 4,5,6 are x,y,z for node
       var type = con[2];
       if (type === -1) return;
-      var v1 = new THREE.Vector3(con[3], con[4], con[5]);
-      v1.treenode_id = con[0];
-      v1.node_id = con[1];
       var v2 = vs[con[0]];
-      if (v1 && v2) {
-        this.createEdge(v1, v2, this.geometry[this.synapticTypes[type]]);
+      if (v2) {
         var defaultMaterial = this.space.staticContent.synapticColors[type] ||
           this.space.staticContent.synapticColors.default;
-        partner_nodes.push([v2, defaultMaterial, type, con[0], con[1]]);
+        links.push({
+          type: type,
+          nodeId: con[0],
+          connectorId: con[1],
+          position: new THREE.Vector3(con[3], con[4], con[5]),
+          nodePosition: v2,
+          color: defaultMaterial.color,
+          opacity: defaultMaterial.opacity,
+        });
       } else if (!silent) {
         throw new CATMAID.ValueError("Connector loading failed, not all vertices available");
       }
@@ -8589,10 +8401,15 @@
     }
     this.labelTypes = labelTypes;
 
-    // Create buffer geometry for connectors
-    if (partner_nodes.length > 0) {
-      this.createPartnerSpheres(partner_nodes, options.link_node_scaling,
-          options.neuron_material, preventSceneUpdate);
+    // Create lines and spheres for connector links
+    this.synapses = new CATMAID.SkeletonSynapses(links, this.synapticTypes.length,
+        this.space.staticContent.radiusSphere, LINK_HANDLE_RADIUS * options.link_node_scaling);
+    this.synapses.setHandleMaterial(CATMAID.getSkeletonMaterialType(options.neuron_material));
+    this.synapticTypes.forEach((type, i) => {
+      this.geometry[type] = this.actor[type].geometry = this.synapses.lineGeometries[i];
+    });
+    if (!preventSceneUpdate) {
+      this.synapses.meshes.forEach(m => this.space.add(m));
     }
 
     // Create buffer geometry for labels

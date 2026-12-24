@@ -6912,7 +6912,7 @@
     this.visibilityCompositeActor('neurite', vis);
 
     // radiusVolumes: the spheres where nodes have a radius larger than zero
-    this.radiusVolumes.visible = vis;
+    this.radiusVolumes.setVisible(vis);
 
     // specialTagSpheres: the spheres at special tags like 'TODO', 'Uncertain end', etc.
     for (var idx in this.specialTagSpheres) {

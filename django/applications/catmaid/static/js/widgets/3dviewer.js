@@ -6712,13 +6712,13 @@
     'presynaptic_to': 'pre_visible',
     'postsynaptic_to': 'post_visible',
     'desmosome_with': 'desmosome_visible',
-    'mitochondrion_of': 'mitochondrion_of',
+    'mitochondrion_of': 'mitochondrion_visible',
   };
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.modelVisibilityToSynapticType = {
     'presynaptic_to': 'pre_visible',
     'postsynaptic_to': 'post_visible',
     'desmosome_with': 'desmosome_visible',
-    'mitochondrion_of': 'mitochondrion_of',
+    'mitochondrion_of': 'mitochondrion_visible',
   };
 
 
@@ -6957,7 +6957,7 @@
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setDesmosomeVisibility = WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('desmosome_with');
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setMitochondrionVisibility =
-      WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('desmosome_with');
+      WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('mitochondrion_of');
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setMetaVisibility = function(vis) {
     for (var idx in this.specialTagSpheres) {
@@ -8339,8 +8339,8 @@
     connectors.forEach(function(con) {
       // con[0]: treenode ID
       // con[1]: connector ID
-      // con[2]: 0 for pre, 1 for post, 2 for gap junction, 3 for mitochondrion,
-      //        -1 for other to be skipped
+      // con[2]: 0 for pre, 1 for post, 2 for gap junction, 3 for desmosome,
+      //        4 for mitochondrion, -1 for other to be skipped
       // indices 3,4,5 are x,y,z for connector
       // indices 4,5,6 are x,y,z for node
       var type = con[2];
@@ -8656,10 +8656,12 @@
       this.setPreVisibility( false ); // the presynaptic edges and spheres
       this.setPostVisibility( false ); // the postsynaptic edges and spheres
       this.setDesmosomeVisibility( false ); // the desmosome edges and spheres
+      this.setMitochondrionVisibility( false ); // the mitochondrion edges and spheres
     } else {
       this.setPreVisibility( this.skeletonmodel.pre_visible ); // the presynaptic edges and spheres
       this.setPostVisibility( this.skeletonmodel.post_visible ); // the postsynaptic edges and spheres
       this.setDesmosomeVisibility( this.skeletonmodel.desmosome_visible ); // the desmosome edges and spheres
+      this.setMitochondrionVisibility( this.skeletonmodel.mitochondrion_visible ); // the mitochondrion edges and spheres
     }
 
     this.setTextVisibility( this.skeletonmodel.text_visible ); // the text labels

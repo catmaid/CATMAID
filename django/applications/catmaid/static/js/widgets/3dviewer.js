@@ -1732,6 +1732,7 @@
 
   WebGLApplication.prototype.setSkeletonPreVisibility = WebGLApplication.prototype._skeletonVizFn('Pre');
   WebGLApplication.prototype.setSkeletonPostVisibility = WebGLApplication.prototype._skeletonVizFn('Post');
+  WebGLApplication.prototype.setSkeletonGapjunctionVisibility = WebGLApplication.prototype._skeletonVizFn('Gapjunction');
   WebGLApplication.prototype.setSkeletonDesmosomeVisibility = WebGLApplication.prototype._skeletonVizFn('Desmosome');
   WebGLApplication.prototype.setSkeletonMitochondrionVisibility = WebGLApplication.prototype._skeletonVizFn('Mitochondrion');
   WebGLApplication.prototype.setSkeletonTextVisibility = WebGLApplication.prototype._skeletonVizFn('Text');
@@ -1989,6 +1990,7 @@
         var skeleton = skeletons[skid];
         skeleton.setPreVisibility(false, true);
         skeleton.setPostVisibility(false, true);
+        skeleton.setGapjunctionVisibility(false, true);
         skeleton.setDesmosomeVisibility(false, true);
         skeleton.setMitochondrionVisibility(false, true);
       });
@@ -2055,6 +2057,7 @@
         var skeleton = skeletons[skid];
         skeleton.setPreVisibility(skeleton.skeletonmodel.pre_visible);
         skeleton.setPostVisibility(skeleton.skeletonmodel.post_visible);
+        skeleton.setGapjunctionVisibility(skeleton.skeletonmodel.gapjunction_visible);
         skeleton.setDesmosomeVisibility(skeleton.skeletonmodel.desmosome_visible);
         skeleton.setMitochondrionVisibility(skeleton.skeletonmodel.mitochondrion_visible);
       });
@@ -2331,6 +2334,7 @@
           skeleton.setActorVisibility(model.selected && model.opacity > 0);
           skeleton.setPreVisibility(model.pre_visible);
           skeleton.setPostVisibility(model.post_visible);
+          skeleton.setGapjunctionVisibility(model.gapjunction_visible);
           skeleton.setDesmosomeVisibility(model.desmosome_visible);
           skeleton.setMitochondrionVisibility(model.mitochondrion_visible);
           skeleton.setTextVisibility(model.text_visible);
@@ -3757,6 +3761,7 @@
         post: s.skeletonmodel.post_visible,
         text: s.skeletonmodel.text_visible,
         meta: s.skeletonmodel.meta_visible,
+        gapjunction: s.skeletonmodel.gapjunction_visible,
         desmosome: s.skeletonmodel.desmosome_visible,
         mitochondrion: s.skeletonmodel.mitochondrion_visible,
       };
@@ -3779,6 +3784,7 @@
       s.setActorVisibility(visMap[skid].actor ? visible : false);
       s.setPreVisibility(visMap[skid].pre ? visible : false);
       s.setPostVisibility(visMap[skid].post ? visible : false);
+      s.setGapjunctionVisibility(visMap[skid].gapjunction ? visible : false);
       s.setDesmosomeVisibility(visMap[skid].desmosome ? visible : false);
       s.setMitochondrionVisibility(visMap[skid].mitochondrion ? visible : false);
       s.setTextVisibility(visMap[skid].text ? visible : false);
@@ -6711,12 +6717,14 @@
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.synapticTypesToModelVisibility = {
     'presynaptic_to': 'pre_visible',
     'postsynaptic_to': 'post_visible',
+    'gapjunction_with': 'gapjunction_visible',
     'desmosome_with': 'desmosome_visible',
     'mitochondrion_of': 'mitochondrion_visible',
   };
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.modelVisibilityToSynapticType = {
     'presynaptic_to': 'pre_visible',
     'postsynaptic_to': 'post_visible',
+    'gapjunction_with': 'gapjunction_visible',
     'desmosome_with': 'desmosome_visible',
     'mitochondrion_of': 'mitochondrion_visible',
   };
@@ -6953,6 +6961,8 @@
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setPreVisibility = WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('presynaptic_to');
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setPostVisibility = WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('postsynaptic_to');
+
+  WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setGapjunctionVisibility = WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('gapjunction_with');
 
   WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setDesmosomeVisibility = WebGLApplication.prototype.Space.prototype.Skeleton.prototype.setSynapticVisibilityFn('desmosome_with');
 
@@ -8655,11 +8665,13 @@
     if (options.connector_filter) {
       this.setPreVisibility( false ); // the presynaptic edges and spheres
       this.setPostVisibility( false ); // the postsynaptic edges and spheres
+      this.setGapjunctionVisibility( false ); // the gap junction edges and spheres
       this.setDesmosomeVisibility( false ); // the desmosome edges and spheres
       this.setMitochondrionVisibility( false ); // the mitochondrion edges and spheres
     } else {
       this.setPreVisibility( this.skeletonmodel.pre_visible ); // the presynaptic edges and spheres
       this.setPostVisibility( this.skeletonmodel.post_visible ); // the postsynaptic edges and spheres
+      this.setGapjunctionVisibility( this.skeletonmodel.gapjunction_visible ); // the gap junction edges and spheres
       this.setDesmosomeVisibility( this.skeletonmodel.desmosome_visible ); // the desmosome edges and spheres
       this.setMitochondrionVisibility( this.skeletonmodel.mitochondrion_visible ); // the mitochondrion edges and spheres
     }

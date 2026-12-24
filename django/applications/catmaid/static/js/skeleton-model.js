@@ -18,6 +18,7 @@
       this.selected = true;
       this.pre_visible = true;
       this.post_visible = true;
+      this.gapjunction_visible = true;
       this.desmosome_visible = true;
       this.mitochondrion_visible = true;
       this.text_visible = false;
@@ -42,6 +43,7 @@
       this.selected = v;
       this.pre_visible = v;
       this.post_visible = v;
+      this.gapjunction_visible = v;
       this.desmosome_visible = v;
       this.mitochondrion_visible = v;
       if (!v) this.text_visible = v;
@@ -53,6 +55,7 @@
     m.selected = this.selected;
     m.pre_visible = this.pre_visible;
     m.post_visible = this.post_visible;
+    m.gapjunction_visible = this.gapjunction_visible;
     m.desmosome_visible = this.desmosome_visible;
     m.mitochondrion_visible = this.mitochondrion_visible;
     m.text_visible = this.text_visible;
@@ -77,6 +80,7 @@
     this.selected = other.selected;
     this.pre_visible = other.pre_visible;
     this.post_visible = other.post_visible;
+    this.gapjunction_visible = other.gapjunction_visible;
     this.desmosome_visible = other.desmosome_visible;
     this.mitochondrion_visible = other.mitochondrion_visible;
     this.text_visible = other.text_visible;

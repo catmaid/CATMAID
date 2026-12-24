@@ -23,7 +23,7 @@
     this.review_filter = 'Union'; // filter for review percentage: 'Union', 'Team' or 'Self'
     this.min_review_percent = 0;
     this.all_visible = true;
-    this.all_items_visible = {pre: true, post: true, desmosome: true, mitochondria: true, text: false, meta: true};
+    this.all_items_visible = {pre: true, post: true, desmosome: true, mitochondrion: true, text: false, meta: true};
     this.next_color_index = 0;
     this.batchColor = '#ffff00';
     this.batchOpacity = 1.0;
@@ -398,11 +398,10 @@
 
             // The first checkbox controls all others
             if ("selected" === action) {
-              ['pre_visible', 'post_visible', 'desmosome_visibe', 'mitochondrion_of',
-                  'text_visible', 'meta_visible'].forEach(function(other, k) {
-                if (visible && 2 === k) return; // don't make text visible
-                skeleton[other] = visible;
-                $('#skeleton' + other + table.widgetID + '-' + skeletonID).prop('checked', visible);
+              // This doesn't make text visible
+              skeleton.setVisible(visible);
+              SelectionTable.KnownVisibilityFields.forEach(function(other) {
+                $('#skeleton' + other + table.widgetID + '-' + skeletonID).prop('checked', skeleton[other]);
               });
               // Update table information
               table.updateTableInfo();
@@ -747,8 +746,8 @@
     var updated = {};
     // Update table header
     if (this.linkVisibilities) {
-      SelectionTable.KnownVisibilities.forEach(function(suffix, i) {
-        if (2 === i && this.all_visible) return; // don't turn on text
+      SelectionTable.KnownVisibilities.forEach(function(suffix) {
+        if ('text' === suffix && this.all_visible) return; // don't turn on text
         this.all_items_visible[suffix] = this.all_visible;
         $('#selection-table-show-all-' + suffix + this.widgetID).prop('checked',
             this.all_items_visible[suffix]);

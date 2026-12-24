@@ -8434,6 +8434,10 @@
     if (options.resample_skeletons) {
       if (options.smooth_skeletons) {
         // Can't both smooth and resample
+        if (!this.triangulated_lines) {
+          this.geometry['neurite'].setAttribute('position',
+              new THREE.BufferAttribute(edgePositions, 3));
+        }
         return;
       }
       // WARNING: node IDs no longer resemble actual skeleton IDs.

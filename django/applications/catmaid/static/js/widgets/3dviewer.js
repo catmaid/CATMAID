@@ -7114,7 +7114,7 @@
       this.synapses.forEach(k, (treenode_id, connector_id) => {
         var list = o[connector_id];
         if (list) {
-          list.push(connector_id);
+          list.push(treenode_id);
         } else {
           o[connector_id] = [treenode_id];
         }

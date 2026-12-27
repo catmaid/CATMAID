@@ -9,6 +9,9 @@
   which is below Nginx's default `proxy_read_timeout` (60s). Proxies with a
   shorter idle timeout for the `/channels/` location need a longer one.
 
+- Painting layers don't need the optional pyn5 dependency anymore. It is only
+  needed to export cropped image data as N5.
+
 ### Features and enhancements
 
 - WebSockets: lost connections are re-opened with growing, randomized delays

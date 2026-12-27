@@ -45,21 +45,13 @@ from rest_framework.views import APIView
 from catmaid.consumers import msg_user
 from catmaid.control.authentication import (check_user_role,
         requires_user_role, PermissionError)
-from catmaid.control.common import ConfigurationError, get_request_list
+from catmaid.control.common import get_request_list
 from catmaid.models import (Project, Stack, StackMirror, UserRole,
         WritableStack, WritableStackShare)
 from catmaid.state import StateMatchingError
 
 
 logger = logging.getLogger(__name__)
-
-n5_writing_enabled = True
-try:
-    import pyn5
-except ImportError:
-    n5_writing_enabled = False
-    logger.info('CATMAID was unable to find the pyn5 library, which is an '
-                'optional dependency. Writable stacks will therefore be disabled.')
 
 
 # Volume types and the data types they allow, the first one is the default.
@@ -1237,9 +1229,6 @@ class WritableStackList(APIView):
           paramType: form
           required: false
         """
-        if not n5_writing_enabled:
-            raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
-
         project = get_object_or_404(Project, pk=project_id)
 
         stack_id_param = request.data.get('stack_id')
@@ -1548,9 +1537,6 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
       paramType: form
       required: false
     """
-    if not n5_writing_enabled:
-        raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
-
     writable_stack = get_owned_writable_stack(request.user, project_id,
                                               writable_stack_id)
     check_data_writable(writable_stack)
@@ -1780,9 +1766,6 @@ def merge_labels(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
       paramType: form
       required: true
     """
-    if not n5_writing_enabled:
-        raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
-
     writable_stack = get_owned_writable_stack(request.user, project_id,
                                               writable_stack_id)
     check_data_writable(writable_stack)

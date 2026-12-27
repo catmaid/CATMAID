@@ -44,9 +44,8 @@ from catmaid.control.volume import TriangleMeshVolume, get_volume_data
 from catmaid.control.writable_stack import (DEFAULT_DATASET,
         DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, LabelVolume,
         create_writable_stack, decode_n5_block, get_readable_writable_stack,
-        get_writable_stack_path, n5_writing_enabled,
-        parse_label_value, read_locked, update_pending_scale_levels,
-        writable_stack_info)
+        get_writable_stack_path, parse_label_value, read_locked,
+        update_pending_scale_levels, writable_stack_info)
 from catmaid.history import record_action
 from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
         Stack, UserRole, WritableStack)
@@ -1040,9 +1039,6 @@ def volumes_to_writable_stacks(request:HttpRequest, project_id) -> JsonResponse:
       paramType: form
       required: false
     """
-    if not n5_writing_enabled:
-        raise ConfigurationError('N5 writing is not enabled, dependency pyn5 missing')
-
     project = get_object_or_404(Project, pk=project_id)
     volume_ids = get_request_list(request.POST, 'volume_ids', map_fn=int)
     if not volume_ids:

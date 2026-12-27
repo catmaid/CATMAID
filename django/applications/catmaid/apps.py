@@ -191,6 +191,46 @@ def check_client_settings(app_configs, **kwargs):
 
     return messages
 
+def check_superuser(app_configs, **kwargs) -> List[Warning]:
+    """Make sure there is at least one superuser available and, if configured,
+    SYSTEM_USER_ID points to a superuser. These are only warnings, because the
+    createsuperuser management command has to work without a superuser.
+    """
+    from catmaid.models import Project
+    User = auth.get_user_model()
+
+    try:
+        has_users = User.objects.all().exists()
+        has_projects = Project.objects.exclude(
+            pk=settings.ONTOLOGY_DUMMY_PROJECT_ID).exists()
+        if not (has_users and has_projects):
+            # Don't warn during the initial setup of CATMAID, when there are no
+            # users or no projects except the ontology dummy project.
+            return []
+
+        if not User.objects.filter(is_superuser=True).exists():
+            return [Warning(
+                "You need to have at least one superuser configured to start CATMAID",
+                hint="Create one with 'manage.py createsuperuser'")]
+
+        if hasattr(settings, "SYSTEM_USER_ID"):
+            user = User.objects.filter(id=settings.SYSTEM_USER_ID).first()
+            if not user:
+                return [Warning(
+                    "Could not find any user with the ID configured in "
+                    f"SYSTEM_USER_ID ({settings.SYSTEM_USER_ID})",
+                    hint="Set SYSTEM_USER_ID in settings.py to the ID of a superuser")]
+            if not user.is_superuser:
+                return [Warning(
+                    "The user configured in SYSTEM_USER_ID "
+                    f"({settings.SYSTEM_USER_ID}) is no superuser",
+                    hint="Set SYSTEM_USER_ID in settings.py to the ID of a superuser")]
+    except ProgrammingError:
+        # The database is not set up yet, this can safely be ignored.
+        pass
+
+    return []
+
 def validate_environment(sender, **kwargs) -> None:
     """Make sure CATMAID is set up correctly."""
     # Only validate after catmaid was migrated
@@ -283,13 +323,15 @@ class CATMAIDConfig(AppConfig):
         if settings.PREPARED_STATEMENTS:
             db_signals.connection_created.connect(prepare_db_statements)
 
-        self.check_superuser()
-
         # Make sure the existing version is what we expect
         signals.pre_migrate.connect(check_old_version, sender=self)
 
         # Validate CATMAID environment after all migrations have been run
         signals.post_migrate.connect(validate_environment, sender=self)
+
+        # Make sure there is a superuser. Like the other checks, this needs the
+        # database, which should not be accessed directly in ready().
+        register(check_superuser)
 
         # Register history checks
         register(check_history_setup)
@@ -376,45 +418,6 @@ class CATMAIDConfig(AppConfig):
         if 'SERVERS' not in settings.SPECTACULAR_SETTINGS:
             settings.SPECTACULAR_SETTINGS['SERVERS'] = [{'url': settings.CATMAID_URL}]
 
-
-    def check_superuser(self) -> None:
-        """Make sure there is at least one superuser available and, if configured,
-        SYSTEM_USER_ID points to a superuser. Expects database to be set up.
-        """
-        try:
-            User = auth.get_user_model()
-            Project = self.get_model("Project")
-            has_users = User.objects.all().exists()
-            has_projects = Project.objects.exclude(pk=settings.ONTOLOGY_DUMMY_PROJECT_ID).exists()
-            if not (has_users and has_projects):
-                # In case there is no user and only no project except thei ontology
-                # dummy project, don't do the check. Otherwise, setting up CATMAID
-                # initially will not be possible without raising the errors below.
-                return
-
-            if not User.objects.filter(is_superuser=True).count():
-                raise ImproperlyConfigured("You need to have at least one superuser "
-                                        "configured to start CATMAID.")
-
-            if hasattr(settings, "SYSTEM_USER_ID"):
-                try:
-                    user = User.objects.get(id=settings.SYSTEM_USER_ID)
-                except User.DoesNotExist:
-                    raise ImproperlyConfigured("Could not find any super user with the "
-                                            "ID configured in SYSTEM_USER_ID")
-                if not user.is_superuser:
-                    raise ImproperlyConfigured("The user configured in SYSTEM_USER_ID "
-                                            "is no superuser")
-        except ProgrammingError:
-            # This error is raised if the database is not set up when the code
-            # above is executed. This can safely be ignored.
-            pass
-        except ImproperlyConfigured as e:
-            # Only show this as a warning. To allow this to go through and stop
-            # the initialization requires functionality to till allow the
-            # createsuperuser management command. The superuser in CATMAID is
-            # not needed during initialization.
-            logger.warn(str(e))
 
     def init_classification(self) -> None:
         """ Creates a dummy project to store classification graphs in.

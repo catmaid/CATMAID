@@ -62,6 +62,11 @@
   recipient's open clients over WebSockets. Before, these clients showed them
   only after a reload.
 
+- Starting the back-end doesn't show Django's warning about database access
+  during app initialization anymore. Whether there is a superuser and a valid
+  `SYSTEM_USER_ID` is now tested as part of Django's system checks, e.g. by
+  `manage.py runserver` and `manage.py check`.
+
 
 
 ## 2026.12.18

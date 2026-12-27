@@ -355,7 +355,7 @@
    * For each group of values, return the most frequent valid value. Ties are
    * broken in favor of non-zero (non-background) labels and then the smaller
    * label. This is the downsampling of label data, the back-end
-   * (catmaid.control.writable_stack.label_mode) uses the same rules.
+   * (catmaid.n5.label_mode) uses the same rules.
    *
    * @param {Array} values Values of a group (Numbers or BigInts)
    * @param {Array} valid  Whether each value is valid (inside the dataset)

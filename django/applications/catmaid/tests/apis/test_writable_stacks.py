@@ -21,12 +21,13 @@ from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
 from catmaid.control.writable_stack import (ADVISORY_LOCK_NAMESPACE,
-        BACKGROUND_UPDATE_TIMEOUT, LabelVolume, PendingUpdates, decode_n5_block, get_writable_stack_path, label_mode,
-        stream_n5_zip, update_scale_levels_task)
-from catmaid.control.writable_stack import encode_n5_block as encode_dataset_block
+        get_writable_stack_path, stream_n5_zip, update_scale_levels_task)
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (Project, ProjectStack, Stack, User,
         WritableStack, WritableStackShare)
+from catmaid.n5 import (BACKGROUND_UPDATE_TIMEOUT, LabelVolume, PendingUpdates,
+        decode_n5_block, label_mode)
+from catmaid.n5 import encode_n5_block as encode_dataset_block
 
 from .common import CatmaidApiTestCase
 

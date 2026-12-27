@@ -26,19 +26,13 @@ from catmaid.models import (Stack, Project, ProjectStack, Message, User,
 from catmaid.control.common import (id_generator, get_request_bool,
         get_request_list)
 from catmaid.control.tile import get_tile_source
+from catmaid.n5 import write_volume
 
 from celery import shared_task
 from io import BytesIO
 
 
 logger = logging.getLogger(__name__)
-
-
-n5_writing_enabled = True
-try:
-    import pyn5
-except ImportError:
-    n5_writing_enabled = False
 
 
 TWO_WEEKS_SECONDS = 1209600
@@ -919,33 +913,16 @@ def export_images_to_n5(project_id, stack_id, cropped_stack,
         logger.info(f'Removing existing output file {export_path}')
         shutil.rmtree(export_path)
 
-    pyn5.create_dataset(export_path, dataset, dataset_size,
-                        block_size, dtype.upper())
-
-    with open(export_path + '/' + dataset + "/attributes.json", 'r') as f:
-        attrs = json.load(f)
-        attrs['pixelResolution'] = {
-            'unit': 'nm',
-            'dimensions': [
-                stack.resolution.x,
-                stack.resolution.y,
-                stack.resolution.z
-            ]
-        }
-
-    with open(export_path + '/' + dataset + "/attributes.json", 'w') as f:
-        f.write(json.dumps(attrs))
-
-    n5 = pyn5.open(export_path, dataset, dtype.upper(), False)
-
     np_slices = list(map(lambda s: np.array(s), cropped_stack))
     data = np.array(np_slices)
 
     if data.dtype != dtype:
         data = data.astype(dtype)
 
-    # We need row-major (Fortran) order, hence the .T
-    pyn5.write(n5, (np.array((0,0,0)), np.array(dataset_size)), data.T, dtype)
+    # The slices have the axes z, y, x.
+    resolution = [stack.resolution.x, stack.resolution.y, stack.resolution.z]
+    n5 = write_volume(export_path, dataset, dataset_size, data.T, dtype,
+                      block_size, resolution)
     logger.info(f'Done exporting to {export_path}')
 
     return n5

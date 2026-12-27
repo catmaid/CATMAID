@@ -18,10 +18,11 @@ from guardian.shortcuts import assign_perm
 from catmaid.control import painting_volumes
 from catmaid.control.painting_volumes import (clean_mask, create_mesh,
         mask_convex_hull, mask_to_mesh, simplify_planar)
-from catmaid.control.writable_stack import get_writable_stack_path, label_mode
+from catmaid.control.writable_stack import get_writable_stack_path
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
         Stack, User, Volume, WritableStack, WritableStackShare)
+from catmaid.n5 import label_mode
 
 from .common import CatmaidApiTestCase
 from .test_writable_stacks import encode_n5_block

@@ -42,13 +42,13 @@ from catmaid.control.common import ConfigurationError, get_request_bool, get_req
 from catmaid.control.label_space import add_label
 from catmaid.control.volume import TriangleMeshVolume, get_volume_data
 from catmaid.control.writable_stack import (DEFAULT_DATASET,
-        DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, LabelVolume,
-        create_writable_stack, decode_n5_block, get_readable_writable_stack,
-        get_writable_stack_path, parse_label_value, read_locked,
+        DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, create_writable_stack,
+        get_readable_writable_stack, get_writable_stack_path, parse_label_value,
         update_pending_scale_levels, writable_stack_info)
 from catmaid.history import record_action
 from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
         Stack, UserRole, WritableStack)
+from catmaid.n5 import LabelVolume
 
 
 logger = logging.getLogger(__name__)
@@ -327,12 +327,10 @@ def read_label_mask(volume: LabelVolume, level: int, label: Optional[Any],
                          'use a coarser scale level.')
 
     mask = np.zeros(hi - lo, dtype=bool)
-    max_num_elements = int(np.prod(lvl.block_size))
     for grid_position in blocks:
-        data = read_locked(volume.block_path(level, grid_position))
-        if data is None:
+        block = volume.stored_block(level, grid_position)
+        if block is None:
             continue
-        block = decode_n5_block(data, lvl.dtype, lvl.compression, max_num_elements)
         block_mask = block != 0 if label is None else block == label
         start = grid_position * lvl.block_size - lo
         end = np.minimum(start + block_mask.shape, mask.shape)

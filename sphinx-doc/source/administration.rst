@@ -400,6 +400,17 @@ Painting tool
   value leaves more CPU time to other requests, but saving big blocks (e.g.
   128x128x128 voxels) takes longer.
 
+* If Celery is set up (see :ref:`celery`), saving only updates the painted scale
+  level and finer ones. A Celery task updates the coarser scale levels about a
+  second later and combines multiple saves. Set
+  ``WRITABLE_STACK_BACKGROUND_SCALE_LEVELS = False`` to update all scale levels
+  while saving, e.g. if Celery workers are often busy with long tasks. This also
+  happens if there is no ``CELERY_BROKER_URL`` or the broker can't be reached. If
+  no worker handles the task within a minute, the next save updates all scale
+  levels. Until then, coarser scale levels can be outdated. Celery workers need
+  write access to the painting layer folder and have to be restarted with this
+  version, because the task is new.
+
 * Exports of painting layers (zip files of their N5 data) are streamed by the
   regular uWSGI workers while they are created, with the response header
   ``X-Accel-Buffering: no``, so that Nginx passes them on right away. A big

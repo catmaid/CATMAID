@@ -1649,6 +1649,14 @@ var project;
           }
         }
       ], [
+        'writable-stack-blocks-changed',
+        function(client, payload) {
+          // Coarser scale levels of a painting layer were updated in the
+          // background after a save.
+          CATMAID.WritableStack.trigger(CATMAID.WritableStack.EVENT_BLOCKS_UPDATED,
+              payload.writable_stack_id, payload.blocks, payload.done);
+        }
+      ], [
         'grid-cache-update',
         function (client, payload) {
           // Ignore for now

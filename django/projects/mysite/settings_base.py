@@ -261,6 +261,11 @@ WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT = 60
 # Saving into a painting layer changes blocks on all scale levels. They are
 # read and compressed by this many threads per request.
 WRITABLE_STACK_BLOCK_THREADS = 4
+# Only the painted scale level and finer ones are updated while saving, a Celery
+# task updates the coarser ones shortly afterwards. This makes saving faster.
+# Without Celery broker (CELERY_BROKER_URL), or if this is False, all scale levels
+# are updated while saving.
+WRITABLE_STACK_BACKGROUND_SCALE_LEVELS = True
 # Volumes are rasterized into painting layers on scale level zero, whose
 # bounding box can have at most this many voxels. If it has more than
 # WRITABLE_STACK_SYNC_EXPORT_VOXELS, a Celery task rasterizes them.

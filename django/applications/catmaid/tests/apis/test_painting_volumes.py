@@ -36,7 +36,7 @@ def closed_manifold(vertices, faces):
     return bool(np.all(counts == 2) and mesh.is_winding_consistent and mesh.volume > 0)
 
 
-@override_settings(MEDIA_ROOT=Path(tempfile.TemporaryDirectory().name))
+@override_settings(MEDIA_ROOT=Path(tempfile.TemporaryDirectory().name), CELERY_BROKER_URL=None)
 class PaintingVolumesApiTests(CatmaidApiTestCase):
 
     def setUp(self):

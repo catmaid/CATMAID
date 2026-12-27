@@ -8,6 +8,7 @@ import struct
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import psycopg
@@ -20,8 +21,8 @@ from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
 from catmaid.control.writable_stack import (ADVISORY_LOCK_NAMESPACE,
-        LabelVolume, decode_n5_block, get_writable_stack_path, label_mode,
-        stream_n5_zip)
+        BACKGROUND_UPDATE_TIMEOUT, LabelVolume, PendingUpdates, decode_n5_block, get_writable_stack_path, label_mode,
+        stream_n5_zip, update_scale_levels_task)
 from catmaid.control.writable_stack import encode_n5_block as encode_dataset_block
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (Project, ProjectStack, Stack, User,
@@ -39,7 +40,7 @@ def encode_n5_block(data, dtype):
     return header + gzip.compress(payload)
 
 
-@override_settings(MEDIA_ROOT=Path(tempfile.TemporaryDirectory().name))
+@override_settings(MEDIA_ROOT=Path(tempfile.TemporaryDirectory().name), CELERY_BROKER_URL=None)
 class WritableStacksApiTests(CatmaidApiTestCase):
 
     def setUp(self):
@@ -190,6 +191,169 @@ class WritableStacksApiTests(CatmaidApiTestCase):
                 for b in results[1]['blocks']:
                     self.assertEqual(volume.block_etag(b['scale_level'], b['grid_position']),
                                      b['etag'])
+
+    def assert_same_levels(self, a, b):
+        for level in range(3):
+            np.testing.assert_array_equal(self.read_level(a, level), self.read_level(b, level))
+
+    def random_write(self, rng, ws, level, etags=None):
+        """Paint random voxels into a random block with its current state."""
+        volume = LabelVolume(get_writable_stack_path(ws['path']), 'volumes/main')
+        position = [int(rng.randint(n)) for n in volume.levels[level].num_blocks()]
+        block = rng.randint(0, 4, (4, 4, 2)).astype(np.uint32)
+        mask = (rng.rand(4, 4, 2) < 0.5).astype(np.uint8)
+        return position, volume.block_etag(level, position), block, mask
+
+    @override_settings(CELERY_BROKER_URL='memory://')
+    def test_background_scale_levels(self):
+        """Background updates have the same result as updates in the request, no
+        matter how many saves on which scale levels they combine.
+        """
+        self.fake_authentication()
+        rng = np.random.RandomState(1)
+        direct = self.create_writable_stack(block_size=(4, 4, 2))
+        background = self.create_writable_stack(block_size=(4, 4, 2))
+        root = get_writable_stack_path(background['path'])
+        n_tasks = 0
+        for n in range(30):
+            level = int(rng.choice([0, 0, 0, 1, 2]))
+            position, etag, block, mask = self.random_write(rng, direct, level)
+            with override_settings(WRITABLE_STACK_BACKGROUND_SCALE_LEVELS=False):
+                response = self.write(direct['id'], level, [(position, etag, block, mask)])
+            self.assertStatus(response)
+            self.assertFalse(json.loads(response.content.decode('utf-8'))['background'])
+
+            was_pending = bool(PendingUpdates(root).regions)
+            etag = LabelVolume(root, 'volumes/main').block_etag(level, position)
+            with mock.patch.object(update_scale_levels_task, 'apply_async') as apply_async:
+                response = self.write(background['id'], level, [(position, etag, block, mask)])
+            self.assertStatus(response)
+            result = json.loads(response.content.decode('utf-8'))
+            if result['background']:
+                self.assertTrue(all(b['scale_level'] <= level for b in result['blocks']))
+                # Only one task is scheduled for multiple saves.
+                self.assertEqual(0 if was_pending else 1, apply_async.call_count)
+                n_tasks += apply_async.call_count
+            for finer in range(level + 1):
+                if not was_pending:
+                    np.testing.assert_array_equal(self.read_level(direct, finer),
+                                                  self.read_level(background, finer))
+            if n % 4 == 3:
+                with mock.patch('catmaid.control.writable_stack.msg_user') as msg_user:
+                    update_scale_levels_task(background['id'])
+                self.assertFalse(PendingUpdates(root).regions)
+                self.assert_same_levels(direct, background)
+                if msg_user.called:
+                    messages = [c[0] for c in msg_user.call_args_list]
+                    self.assertEqual({(self.test_user_id, 'writable-stack-blocks-changed')},
+                                     {m[:2] for m in messages})
+                    self.assertEqual([False] * (len(messages) - 1) + [True],
+                                     [m[2]['done'] for m in messages])
+                    volume = LabelVolume(root, 'volumes/main')
+                    final = {(b['scale_level'], *b['grid_position']): b['etag']
+                             for m in messages for b in m[2]['blocks']}
+                    for key, etag in final.items():
+                        self.assertEqual(volume.block_etag(key[0], key[1:]), etag)
+        self.assertGreater(n_tasks, 3)
+
+    def paint_square(self, ws, value, size=4, **kwargs):
+        block = np.full((size, size, 1), value, dtype=np.uint32)
+        volume = LabelVolume(get_writable_stack_path(ws['path']), 'volumes/main')
+        return self.write(ws['id'], 0, [((0, 0, 0), volume.block_etag(0, (0, 0, 0)), block,
+                                         np.ones(block.shape, dtype=np.uint8), [0, 0, 0])], **kwargs)
+
+    @override_settings(CELERY_BROKER_URL='memory://')
+    def test_background_scale_levels_fallback(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        root = get_writable_stack_path(ws['path'])
+
+        # Without broker, all scale levels are updated right away and the next
+        # saves don't try it again for a while.
+        with mock.patch.object(update_scale_levels_task, 'apply_async',
+                               side_effect=OSError('No broker')) as apply_async:
+            for value in (1, 2):
+                response = self.paint_square(ws, value)
+                self.assertStatus(response)
+                self.assertFalse(json.loads(response.content.decode('utf-8'))['background'])
+                self.assertEqual(value, self.read_level(ws, 2)[0, 0, 0])
+        self.assertEqual(1, apply_async.call_count)
+        self.assertFalse(PendingUpdates(root).regions)
+        cache.clear()
+
+        with mock.patch.object(update_scale_levels_task, 'apply_async') as apply_async:
+            self.assertTrue(json.loads(self.paint_square(ws, 3).content.decode('utf-8'))['background'])
+            self.assertTrue(json.loads(self.paint_square(ws, 4).content.decode('utf-8'))['background'])
+            self.assertEqual(1, apply_async.call_count)
+            self.assertEqual(4, self.read_level(ws, 0)[0, 0, 0])
+            self.assertEqual(2, self.read_level(ws, 2)[0, 0, 0])
+            # If no worker runs the task, a later save updates everything.
+            pending = PendingUpdates(root)
+            pending.task_time -= BACKGROUND_UPDATE_TIMEOUT + 1
+            pending.save()
+            response = self.paint_square(ws, 5)
+            self.assertStatus(response)
+            result = json.loads(response.content.decode('utf-8'))
+            self.assertFalse(result['background'])
+            self.assertEqual({0, 1, 2}, {b['scale_level'] for b in result['blocks']})
+            self.assertEqual(5, self.read_level(ws, 2)[0, 0, 0])
+
+            # Exports and merges need matching scale levels.
+            self.paint_square(ws, 6)
+            data = b''.join(stream_n5_zip(root, 'a.n5', ws['id']))
+            self.assertEqual(6, self.read_level(ws, 2)[0, 0, 0])
+            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            self.assertFalse([n for n in names if 'pending' in n])
+            self.assertIn('a.n5/volumes/main/s2/0/0/0', names)
+            self.paint_square(ws, 7)
+            response = self.client.post(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/merge-labels',
+                                        {'source': '7', 'target': '8'})
+            self.assertStatus(response)
+            for level in range(3):
+                self.assertEqual(8, self.read_level(ws, level)[0, 0, 0])
+
+            # The task does nothing for deleted painting layers.
+            self.paint_square(ws, 9)
+            response = self.client.delete(f'/{self.test_project_id}/writable-stacks/{ws["id"]}/')
+            self.assertStatus(response)
+            update_scale_levels_task(ws['id'])
+            self.assertFalse(os.path.exists(root))
+
+    @override_settings(CELERY_BROKER_URL='memory://')
+    def test_painting_on_background_updated_blocks(self):
+        """Changes that are based on a block from before a background update
+        are saved, but not if somebody changed the block itself.
+        """
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        root = get_writable_stack_path(ws['path'])
+
+        def etag(level):
+            return LabelVolume(root, 'volumes/main').block_etag(level, (0, 0, 0))
+
+        block = np.full((1, 1, 1), 9, dtype=np.uint32)
+        mask = np.ones((1, 1, 1), dtype=np.uint8)
+        with mock.patch.object(update_scale_levels_task, 'apply_async'):
+            self.assertStatus(self.paint_square(ws, 5))
+            self.assertIsNone(etag(1))
+            update_scale_levels_task(ws['id'])
+            first = etag(1)
+            self.assertIsNotNone(first)
+            # The client read the block when it didn't exist yet.
+            response = self.write(ws['id'], 1, [((0, 0, 0), None, block, mask, [3, 3, 0])])
+            self.assertStatus(response)
+            result = [b for b in json.loads(response.content.decode('utf-8'))['blocks']
+                      if b['scale_level'] == 1]
+            self.assertEqual([{'scale_level': 1, 'grid_position': [0, 0, 0],
+                               'etag': etag(1), 'rebased': True}], result)
+            s1 = self.read_level(ws, 1)
+            self.assertEqual(9, s1[3, 3, 0])
+            self.assertTrue(np.all(s1[:2, :2, 0] == 5))
+
+            # This was a change of the block itself, older states are stale.
+            for old in (None, first):
+                response = self.write(ws['id'], 1, [((0, 0, 0), old, block, mask, [2, 3, 0])])
+                self.assertEqual(409, response.status_code)
 
     def test_invalid_block_regions(self):
         self.fake_authentication()

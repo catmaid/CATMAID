@@ -24,6 +24,12 @@ and other administration related changes are listed in order.
   seperate image block worker pool. The documentation on an nginx setup has an
   expample.
 
+- Saving into painting layers uses a new Celery task by default, if Celery is set
+  up. Restart the Celery workers with this version and make sure they can write to
+  the painting layer folder (`MEDIA_WRITABLE_STACK_SUBDIRECTORY` in `MEDIA_ROOT`).
+  Set `WRITABLE_STACK_BACKGROUND_SCALE_LEVELS = False` in settings.py to update
+  all scale levels while saving instead.
+
 ## 2026.05.06
 
 - This version requires Python 3.8+.

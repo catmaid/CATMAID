@@ -44,8 +44,9 @@ from catmaid.control.volume import TriangleMeshVolume, get_volume_data
 from catmaid.control.writable_stack import (DEFAULT_DATASET,
         DEFAULT_LABEL_COLORS, STATUS_RASTERIZING, LabelVolume,
         create_writable_stack, decode_n5_block, get_readable_writable_stack,
-        get_writable_stack_path, label_mode, n5_writing_enabled,
-        parse_label_value, read_locked, writable_stack_info)
+        get_writable_stack_path, n5_writing_enabled,
+        parse_label_value, read_locked, update_pending_scale_levels,
+        writable_stack_info)
 from catmaid.history import record_action
 from catmaid.models import (ClassInstance, Message, Project, ProjectStack,
         Stack, UserRole, WritableStack)
@@ -271,25 +272,6 @@ def rasterize_volumes(volume: LabelVolume, rasters: Sequence[Raster],
     return counts
 
 
-def read_region(volume: LabelVolume, level: int, offset: np.ndarray,
-                size: np.ndarray) -> np.ndarray:
-    """The voxels of a region of a scale level, zero outside of the dataset."""
-    lvl = volume.levels[level]
-    result = np.zeros(size, dtype=np.dtype(lvl.dtype))
-    end = np.minimum(offset + size, lvl.dims)
-    if np.any(end <= offset):
-        return result
-    for _, positions in block_range(lvl, offset, end):
-        for grid_position in positions:
-            block_offset = np.array(grid_position) * lvl.block_size
-            lo = np.maximum(offset, block_offset)
-            hi = np.minimum(end, block_offset + lvl.block_size)
-            block = volume.block(level, grid_position)
-            result[tuple(slice(a, b) for a, b in zip(lo - offset, hi - offset))] = \
-                    block[tuple(slice(a, b) for a, b in zip(lo - block_offset, hi - block_offset))]
-    return result
-
-
 def downsample_region(volume: LabelVolume, lo: np.ndarray, hi: np.ndarray):
     """Compute the coarser scale levels of a region [lo, hi) of scale level
     zero from the next finer level, with label_mode() like painting does.
@@ -298,36 +280,14 @@ def downsample_region(volume: LabelVolume, lo: np.ndarray, hi: np.ndarray):
     """
     for level in range(1, len(volume.levels)):
         lvl = volume.levels[level]
-        fine_dims = volume.levels[level - 1].dims
-        ratio = volume._ratio(level, level - 1)
         level_lo = lo // lvl.factors
         level_hi = np.minimum(-(-hi // lvl.factors), lvl.dims)
         for _, positions in block_range(lvl, level_lo, level_hi):
             for grid_position in positions:
                 offset, size = volume._block_region(level, grid_position)
-                fine_offset = offset * ratio
-                fine = read_region(volume, level - 1, fine_offset, size * ratio)
-                if not np.any(fine):
-                    continue
-                inside = [np.arange(n) + o < d for n, o, d in
-                          zip(fine.shape, fine_offset, fine_dims)]
-                valid = inside[0][:, None, None] & inside[1][None, :, None] & \
-                        inside[2][None, None, :]
-
-                def groups(a):
-                    return a.reshape(size[0], ratio[0], size[1], ratio[1], size[2], ratio[2]) \
-                            .transpose(0, 2, 4, 1, 3, 5).reshape(-1, int(np.prod(ratio)))
-
-                # Most groups have only one value, the others need label_mode().
-                fine_groups, valid_groups = groups(fine), groups(valid)
-                values = fine_groups[:, 0].copy()
-                mixed = np.any(fine_groups != fine_groups[:, :1], axis=1) | \
-                        ~np.all(valid_groups, axis=1)
-                if np.any(mixed):
-                    values[mixed] = label_mode(fine_groups[mixed], valid_groups[mixed])
-                values = values.reshape(size)
+                values = volume.downsampled_region(level, offset, size)
                 if np.any(values):
-                    block = np.zeros(lvl.block_size, dtype=fine.dtype)
+                    block = np.zeros(lvl.block_size, dtype=values.dtype)
                     block[:size[0], :size[1], :size[2]] = values
                     volume.set_block(level, grid_position, block)
             volume.flush()
@@ -1274,6 +1234,7 @@ def painting_layer_mesh(volume: LabelVolume, link: ProjectStack,
     return result
 
 
+@transaction.non_atomic_requests
 @api_view(['GET'])
 @requires_user_role([UserRole.Browse, UserRole.Annotate])
 def writable_stack_mesh(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
@@ -1353,6 +1314,9 @@ def writable_stack_mesh(request:HttpRequest, project_id, writable_stack_id) -> J
     volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
     options = parse_mesh_options(request.GET, writable_stack.metadata.get('dtype', 'uint32'),
                                  len(volume.levels))
+    # Coarser scale levels are used for meshes, too. This request doesn't run in
+    # a transaction, so that the painting layer is only locked for this update.
+    update_pending_scale_levels(writable_stack.id)
     max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_MESH_VOXELS',
                          DEFAULT_MAX_MESH_VOXELS)
     result = painting_layer_mesh(volume, link, options, max_voxels,
@@ -1376,6 +1340,7 @@ def create_mesh_volume_task(project_id: int, user_id: int, writable_stack_id: in
         link = get_xy_project_stack(project_id, writable_stack.stack_id)
         root = get_writable_stack_path(writable_stack.path)
         volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+        update_pending_scale_levels(writable_stack.id)
         max_voxels = getattr(settings, 'WRITABLE_STACK_MAX_BACKGROUND_MESH_VOXELS',
                              DEFAULT_MAX_BACKGROUND_MESH_VOXELS)
         result = painting_layer_mesh(volume, link, options, max_voxels,

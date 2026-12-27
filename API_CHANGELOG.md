@@ -13,7 +13,10 @@ None.
 - `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`:
   Blocks can have an `offset` (`[x, y, z]`, relative to the block). Their data
   and mask then only cover the region of the block that starts there, instead
-  of the full block.
+  of the full block. Coarser scale levels can be updated in the background after
+  the request, `background` is true in the response then and they aren't part of
+  its `blocks`. Blocks with `rebased` set to true were updated from finer scale
+  levels since the client read them and should be loaded again.
 
 ### Deprecations
 

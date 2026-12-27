@@ -39,7 +39,9 @@
   128x128x128 voxels). Only the region of a block that contains the changed
   voxels is sent, and the back-end reads and compresses the changed blocks of
   all scale levels in parallel (new setting `WRITABLE_STACK_BLOCK_THREADS`, 4
-  by default).
+  by default). With Celery, coarser scale levels are updated in the background
+  after a save. This can be disabled with the new setting
+  `WRITABLE_STACK_BACKGROUND_SCALE_LEVELS`.
 
 ### Bug fixes
 

@@ -8,6 +8,7 @@ from catmaid.control.treenodeexport import process_export_job
 from catmaid.control.roi import create_roi_image
 from catmaid.control.painting_volumes import (create_mesh_volume_task,
         rasterize_writable_stack_task)
+from catmaid.control.writable_stack import update_scale_levels_task
 from catmaid.control.node import update_node_query_cache as do_update_node_query_cache
 from catmaid.control.authentication import deactivate_inactive_users as \
     deactivate_inactive_users_impl

@@ -37,9 +37,12 @@ from django.http import HttpRequest, HttpResponse, JsonResponse, StreamingHttpRe
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 
+from celery import shared_task
+
 from rest_framework.decorators import api_view
 from rest_framework.views import APIView
 
+from catmaid.consumers import msg_user
 from catmaid.control.authentication import (check_user_role,
         requires_user_role, PermissionError)
 from catmaid.control.common import ConfigurationError, get_request_list
@@ -102,8 +105,22 @@ DEFAULT_BLOCK_THREADS = 4
 # they are complete. Their data can't be changed until then.
 STATUS_RASTERIZING = 'rasterizing'
 
+# Coarser scale levels are updated by a Celery task after a save, if this isn't
+# disabled with the setting WRITABLE_STACK_BACKGROUND_SCALE_LEVELS. The task
+# starts after a delay (in seconds), so that it can combine multiple saves.
+BACKGROUND_UPDATE_DELAY = 1
+# If a scheduled task makes no progress for this many seconds (e.g. because no
+# Celery worker is running), the next save updates all scale levels itself.
+BACKGROUND_UPDATE_TIMEOUT = 60
+# How long (in seconds) clients can save changes that are based on a block
+# version from before a background update, and how many versions are kept.
+SUPERSEDED_STATE_TIMEOUT = 600
+MAX_SUPERSEDED_STATES = 100
+
 # A block of a scale level: (level, x, y, z)
 BlockKey = Tuple[int, int, int, int]
+# A voxel region: first voxel and end (exclusive)
+Region = Tuple[np.ndarray, np.ndarray]
 
 
 def block_key(level: int, grid_position) -> BlockKey:
@@ -264,6 +281,73 @@ def label_mode(values: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return best
 
 
+class PendingUpdates:
+    """Regions of a writable stack from which its coarser scale levels still
+    have to be updated. They are stored as file in the folder of the N5
+    container and not in the database, so that they can be written right before
+    the blocks they are about: doing an update twice does no harm, forgetting
+    one does. The file may only be changed while the writable stack is locked.
+    """
+    FILE_NAME = 'pending_scale_levels.json'
+
+    def __init__(self, root: str):
+        self.path = os.path.join(root, self.FILE_NAME)
+        data = read_locked(self.path)
+        self._exists = data is not None
+        state = json.loads(data) if data else {}
+        # The changed region of each block, in voxels of its scale level
+        self.regions: Dict[BlockKey, Region] = {
+            block_key(key[0], key[1:]): (np.array(lo, dtype=np.int64),
+                                         np.array(hi, dtype=np.int64))
+            for key, lo, hi in state.get('regions', [])}
+        # When the task was scheduled or made progress the last time
+        self.task_time: Optional[float] = state.get('task_time')
+        # Former state identifiers (with the time of the change) of blocks that
+        # were only changed by updates from finer scale levels since then. An
+        # empty identifier means the block didn't exist.
+        self.superseded: Dict[BlockKey, List[Tuple[str, float]]] = {}
+        oldest = time.time() - SUPERSEDED_STATE_TIMEOUT
+        for key, states in state.get('superseded', []):
+            recent = [(etag, t) for etag, t in states if t > oldest]
+            if recent:
+                self.superseded[block_key(key[0], key[1:])] = recent[-MAX_SUPERSEDED_STATES:]
+
+    def add(self, level: int, block_size: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> None:
+        """Add a region of a scale level that lies within a single block."""
+        key = block_key(level, lo // block_size)
+        if key in self.regions:
+            old_lo, old_hi = self.regions[key]
+            lo, hi = np.minimum(lo, old_lo), np.maximum(hi, old_hi)
+        self.regions[key] = (lo, hi)
+
+    def is_overdue(self) -> bool:
+        """Whether there are updates that no task seems to work on."""
+        return bool(self.regions) and (self.task_time is None or
+                abs(time.time() - self.task_time) > BACKGROUND_UPDATE_TIMEOUT)
+
+    def is_superseded(self, key: BlockKey, etag: Optional[str]) -> bool:
+        """Whether a block changed from this state to its current one only by
+        updates from finer scale levels.
+        """
+        return any((etag or '') == e for e, _ in self.superseded.get(key, []))
+
+    def save(self) -> None:
+        if not self.regions:
+            self.task_time = None
+        if not self.regions and not self.superseded:
+            if self._exists:
+                os.remove(self.path)
+                self._exists = False
+            return
+        write_locked(self.path, json.dumps({
+            'regions': [[key, lo.tolist(), hi.tolist()]
+                        for key, (lo, hi) in self.regions.items()],
+            'task_time': self.task_time,
+            'superseded': list(self.superseded.items()),
+        }).encode('utf-8'))
+        self._exists = True
+
+
 class ScaleLevel:
 
     def __init__(self, index, path, attributes, factors):
@@ -310,6 +394,8 @@ class LabelVolume:
                                             DEFAULT_BLOCK_THREADS)))
         self._blocks: Dict[BlockKey, np.ndarray] = {}
         self._dirty: Set[BlockKey] = set()
+        # Changed blocks that were only updated from finer scale levels
+        self._derived: Set[BlockKey] = set()
         # State identifiers of the blocks written by `flush()`
         self._written_etags: Dict[BlockKey, str] = {}
 
@@ -525,11 +611,13 @@ class LabelVolume:
                              f'aren\'t multiples of the ones of scale level {fine}')
         return a // b
 
-    def propagate(self, level: int, coords: np.ndarray, values: np.ndarray):
+    def propagate(self, level: int, coords: np.ndarray, values: np.ndarray,
+                  update_coarser: bool = True):
         """Update all other scale levels after voxels of a scale level have
         changed. Finer levels get the new value in the whole region of each
         changed voxel. Coarser levels are recomputed with label_mode() from
-        the next finer level, one level after the other.
+        the next finer level, one level after the other. If `update_coarser`
+        is false, they are left to update_next_level().
         """
         if len(coords) == 0:
             return
@@ -541,6 +629,9 @@ class LabelVolume:
             fine_coords = (coords[:, None, :] * ratio + offsets[None, :, :]).reshape(-1, 3)
             fine_values = np.repeat(values, len(offsets))
             self.set_voxels(fine, *self._clip(fine, fine_coords, fine_values))
+
+        if not update_coarser:
+            return
 
         changed = coords
         loaded_until = level
@@ -569,6 +660,130 @@ class LabelVolume:
                 break
             changed = coarse_coords[differs]
             self.set_voxels(coarse, changed, new_values[differs])
+
+    def region_blocks(self, level: int, lo: np.ndarray,
+                      hi: np.ndarray) -> Iterator[Tuple[BlockKey, Region]]:
+        """The blocks of a scale level that intersect the voxel region [lo, hi),
+        each with the part of the region in it.
+        """
+        block_size = self.levels[level].block_size
+        first = lo // block_size
+        last = -(-hi // block_size)
+        for position in itertools.product(*[range(a, b) for a, b in zip(first, last)]):
+            block_lo = np.array(position, dtype=np.int64) * block_size
+            yield block_key(level, position), \
+                    (np.maximum(lo, block_lo), np.minimum(hi, block_lo + block_size))
+
+    def _block_view(self, key: BlockKey, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        """The voxels [lo, hi) of a scale level, which are all in this block."""
+        offset = np.array(key[1:], dtype=np.int64) * self.levels[key[0]].block_size
+        return self.block(key[0], key[1:])[
+                tuple(slice(a, b) for a, b in zip(lo - offset, hi - offset))]
+
+    def read_region(self, level: int, offset: np.ndarray, size: np.ndarray) -> np.ndarray:
+        """The voxels of a region of a scale level, zero outside of the dataset."""
+        lvl = self.levels[level]
+        result = np.zeros(size, dtype=np.dtype(lvl.dtype))
+        end = np.minimum(offset + size, lvl.dims)
+        if np.any(end <= offset):
+            return result
+        blocks = list(self.region_blocks(level, offset, end))
+        self.load_blocks(key for key, _ in blocks)
+        for key, (lo, hi) in blocks:
+            result[tuple(slice(a, b) for a, b in zip(lo - offset, hi - offset))] = \
+                    self._block_view(key, lo, hi)
+        return result
+
+    def downsampled_region(self, level: int, offset: np.ndarray,
+                           size: np.ndarray) -> np.ndarray:
+        """Compute a region of a scale level (within its dimensions) from the
+        next finer level with label_mode().
+        """
+        ratio = self._ratio(level, level - 1)
+        fine_offset = offset * ratio
+        fine = self.read_region(level - 1, fine_offset, size * ratio)
+        if not np.any(fine):
+            return np.zeros(size, dtype=fine.dtype)
+        inside = [np.arange(n) + o < d for n, o, d in
+                  zip(fine.shape, fine_offset, self.levels[level - 1].dims)]
+        valid = inside[0][:, None, None] & inside[1][None, :, None] & \
+                inside[2][None, None, :]
+
+        def groups(a):
+            return a.reshape(size[0], ratio[0], size[1], ratio[1], size[2], ratio[2]) \
+                    .transpose(0, 2, 4, 1, 3, 5).reshape(-1, int(np.prod(ratio)))
+
+        # Most groups have only one value, the others need label_mode().
+        fine_groups, valid_groups = groups(fine), groups(valid)
+        values = fine_groups[:, 0].copy()
+        mixed = np.any(fine_groups != fine_groups[:, :1], axis=1) | \
+                ~np.all(valid_groups, axis=1)
+        if np.any(mixed):
+            values[mixed] = label_mode(fine_groups[mixed], valid_groups[mixed])
+        return values.reshape(size)
+
+    def update_next_level(self, pending: PendingUpdates) -> None:
+        """Take the pending regions of the finest scale level that has any and
+        update the next coarser level from them. The regions that change there
+        become pending instead, for the level after that.
+        """
+        level = min(key[0] for key in pending.regions)
+        regions = [pending.regions.pop(key) for key in list(pending.regions)
+                   if key[0] == level]
+        coarse = level + 1
+        if coarse >= len(self.levels):
+            return
+        lvl = self.levels[coarse]
+        ratio = self._ratio(coarse, level)
+
+        # Multiple finer blocks can change the same block.
+        targets: Dict[BlockKey, Region] = {}
+        for lo, hi in regions:
+            coarse_lo, coarse_hi = lo // ratio, np.minimum(-(-hi // ratio), lvl.dims)
+            if np.any(coarse_hi <= coarse_lo):
+                continue
+            for key, (a, b) in self.region_blocks(coarse, coarse_lo, coarse_hi):
+                if key in targets:
+                    a = np.minimum(a, targets[key][0])
+                    b = np.maximum(b, targets[key][1])
+                targets[key] = (a, b)
+
+        # Read all needed blocks in parallel.
+        keys = list(targets.keys())
+        for lo, hi in targets.values():
+            fine_hi = np.minimum(hi * ratio, self.levels[level].dims)
+            keys.extend(key for key, _ in self.region_blocks(level, lo * ratio, fine_hi))
+        self.load_blocks(keys)
+
+        for key, (lo, hi) in targets.items():
+            values = self.downsampled_region(coarse, lo, hi - lo)
+            region = self._block_view(key, lo, hi)
+            differs = region != values
+            local = np.argwhere(differs)
+            if len(local) == 0:
+                continue
+            region[differs] = values[differs]
+            if key not in self._dirty:
+                self._derived.add(key)
+            self._dirty.add(key)
+            pending.add(coarse, lvl.block_size, lo + local.min(axis=0),
+                        lo + local.max(axis=0) + 1)
+
+    def flush_updates(self, pending: PendingUpdates) -> List[Tuple[int, List[int]]]:
+        """Write all changed blocks like flush() and save the pending updates.
+        They keep the former state identifiers of blocks that were only updated
+        from finer scale levels.
+        """
+        now = time.time()
+        for key in self._dirty:
+            if key in self._derived:
+                pending.superseded.setdefault(key, []).append(
+                        (self.block_etag(key[0], key[1:]) or '', now))
+            else:
+                pending.superseded.pop(key, None)
+        written = self.flush()
+        pending.save()
+        return written
 
     def _load_coarser_blocks(self, level: int, coords: np.ndarray, last_level: int):
         """Load the blocks of all scale levels after `level`, up to and with
@@ -626,6 +841,7 @@ class LabelVolume:
             write_locked(self.block_path(key[0], key[1:]), data)
             self._written_etags[key] = make_etag(data)
         self._dirty.clear()
+        self._derived.clear()
         return [(key[0], list(key[1:])) for key in keys]
 
     def _encode_block(self, key: BlockKey) -> bytes:
@@ -1100,6 +1316,8 @@ class WritableStackDetail(APIView):
         base_path = os.path.realpath(get_writable_stack_path(''))
         readers = [writable_stack.user_id] + \
                 list(writable_stack.shares.values_list('user_id', flat=True))
+        # Don't remove files while blocks are written, e.g. in the background.
+        lock_writable_stack(writable_stack.id)
         writable_stack.delete()
         forget_read_access(readers, writable_stack_id)
         # Only remove N5 folders inside the writable stack folder
@@ -1188,6 +1406,94 @@ def serve_writable_stack_file(request:HttpRequest, project_id, writable_stack_id
     return response
 
 
+def lock_writable_stack(writable_stack_id: int) -> None:
+    """Serialize all writes into a writable stack until the end of the current
+    transaction, also across processes.
+    """
+    cursor = connection.cursor()
+    cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)',
+                   (ADVISORY_LOCK_NAMESPACE, writable_stack_id))
+
+
+def schedule_scale_level_update(writable_stack: WritableStack,
+                                pending: PendingUpdates) -> bool:
+    """Make sure that a Celery task updates the coarser scale levels of a
+    locked writable stack. Returns False if they have to be updated right away
+    instead.
+    """
+    if not getattr(settings, 'WRITABLE_STACK_BACKGROUND_SCALE_LEVELS', True) or \
+            not getattr(settings, 'CELERY_BROKER_URL', None):
+        return False
+    if pending.regions:
+        # The task that is already scheduled does this as well.
+        return not pending.is_overdue()
+    # Don't let every save wait for a broker that isn't available.
+    unavailable_key = 'writable-stack-broker-unavailable'
+    if cache.get(unavailable_key):
+        return False
+    try:
+        update_scale_levels_task.apply_async((writable_stack.id,),
+                countdown=BACKGROUND_UPDATE_DELAY, retry=False)
+    except Exception as e:
+        logger.error('Could not schedule the scale level update of painting '
+                     f'layer {writable_stack.id}, doing it right away: {e}')
+        cache.set(unavailable_key, True, BACKGROUND_UPDATE_TIMEOUT)
+        return False
+    pending.task_time = time.time()
+    return True
+
+
+def update_pending_scale_levels(writable_stack_id: int, single_level: bool = False) -> bool:
+    """Update the coarser scale levels of a writable stack after saves and let
+    the clients of its owner know. With `single_level`, only one scale level
+    is updated. Returns whether there are updates left.
+    """
+    with transaction.atomic():
+        lock_writable_stack(writable_stack_id)
+        writable_stack = WritableStack.objects.filter(pk=writable_stack_id).first()
+        if writable_stack is None:
+            return False
+        root = get_writable_stack_path(writable_stack.path)
+        pending = PendingUpdates(root)
+        if not pending.regions:
+            return False
+        volume = LabelVolume(root, writable_stack.metadata.get('dataset', DEFAULT_DATASET))
+        volume.update_next_level(pending)
+        while pending.regions and not single_level:
+            volume.update_next_level(pending)
+        pending.task_time = time.time()
+        written = volume.flush_updates(pending)
+        has_more = bool(pending.regions)
+
+    try:
+        msg_user(writable_stack.user_id, 'writable-stack-blocks-changed', {
+            'project_id': writable_stack.project_id,
+            'writable_stack_id': writable_stack.id,
+            'blocks': [{
+                'scale_level': level,
+                'grid_position': grid_position,
+                'etag': volume.block_etag(level, grid_position),
+            } for level, grid_position in written],
+            'done': not has_more,
+        })
+    except Exception as e:
+        logger.error('Could not send async message to user')
+        logger.exception(e)
+    return has_more
+
+
+@shared_task()
+def update_scale_levels_task(writable_stack_id: int) -> str:
+    """Update the coarser scale levels of a writable stack after saves. It is
+    only locked for one scale level at a time, so that new saves don't have to
+    wait for long. Their updates are done as well.
+    """
+    n_steps = 1
+    while update_pending_scale_levels(writable_stack_id, single_level=True):
+        n_steps += 1
+    return f'Updated painting layer {writable_stack_id} in {n_steps} steps'
+
+
 @api_view(['POST'])
 @requires_user_role(UserRole.Annotate)
 def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResponse:
@@ -1204,7 +1510,16 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     The write fails with status 409 (BlockStateMatchingError), if the state
     identifier (ETag) of any of the blocks doesn't match its current one, and
     nothing is written then. The response lists the new state identifiers of
-    all written blocks of all scale levels.
+    all written blocks.
+
+    Coarser scale levels are updated by a Celery task shortly afterwards, if
+    Celery is available and WRITABLE_STACK_BACKGROUND_SCALE_LEVELS isn't
+    disabled. "background" is true in the response then, and the clients of
+    the owner get "writable-stack-blocks-changed" messages with the changed
+    blocks. Blocks that only changed by such an update since the client read
+    them can still be written with their former state identifier. They are
+    marked as "rebased" in the response, because the client doesn't have all
+    of their current data.
     ---
     parameters:
     - name: scale_level
@@ -1259,12 +1574,10 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
 
     with transaction.atomic():
-        # Serialize all writes into this writable stack, also across processes.
-        cursor = connection.cursor()
-        cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)',
-                       (ADVISORY_LOCK_NAMESPACE, writable_stack.id))
+        lock_writable_stack(writable_stack.id)
 
         volume = LabelVolume(root, dataset)
+        pending = PendingUpdates(root)
         if scale_level < 0 or scale_level >= len(volume.levels):
             raise ValueError(f'Invalid scale level: {scale_level}')
         level = volume.levels[scale_level]
@@ -1272,6 +1585,7 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
         decoded = []
         stale = []
+        rebased = set()
         seen = set()
         for i, block_info in enumerate(blocks):
             grid_position = [int(c) for c in block_info.get('grid_position', [])]
@@ -1282,13 +1596,17 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
             seen.add(tuple(grid_position))
 
             current_etag = volume.block_etag(scale_level, grid_position)
-            if normalize_etag(block_info.get('etag')) != current_etag:
-                stale.append({
-                    'scale_level': scale_level,
-                    'grid_position': grid_position,
-                    'etag': current_etag,
-                })
-                continue
+            client_etag = normalize_etag(block_info.get('etag'))
+            if client_etag != current_etag:
+                key = block_key(scale_level, grid_position)
+                if not pending.is_superseded(key, client_etag):
+                    stale.append({
+                        'scale_level': scale_level,
+                        'grid_position': grid_position,
+                        'etag': current_etag,
+                    })
+                    continue
+                rebased.add(key)
 
             block_file = request.FILES.get(f'block{i}')
             mask_file = request.FILES.get(f'mask{i}')
@@ -1334,25 +1652,43 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
             changed_values.append(values)
         coords = np.concatenate(changed_coords)
         values = np.concatenate(changed_values)
-        volume.propagate(scale_level, coords, values)
-        written = volume.flush()
 
-        result_blocks = {}
+        background = len(coords) > 0 and scale_level < len(volume.levels) - 1 and \
+                schedule_scale_level_update(writable_stack, pending)
+        if background or pending.regions:
+            # Without background, this catches up on earlier updates, too.
+            for block_coords in changed_coords:
+                if len(block_coords) > 0:
+                    pending.add(scale_level, level.block_size,
+                                block_coords.min(axis=0), block_coords.max(axis=0) + 1)
+            # Remember the updates before any block is written.
+            pending.save()
+            volume.propagate(scale_level, coords, values, update_coarser=False)
+            while pending.regions and not background:
+                volume.update_next_level(pending)
+        else:
+            volume.propagate(scale_level, coords, values)
+        written = volume.flush_updates(pending)
+
+        result_blocks: Dict[BlockKey, Dict[str, Any]] = {}
         for level_index, grid_position in written:
-            result_blocks[(level_index, *grid_position)] = {
+            result_blocks[block_key(level_index, grid_position)] = {
                 'scale_level': level_index,
                 'grid_position': grid_position,
                 'etag': volume.block_etag(level_index, grid_position),
             }
         # Report the state of all sent blocks, also if nothing changed.
         for grid_position, _, _, _ in decoded:
-            key = (scale_level, *grid_position)
+            key = block_key(scale_level, grid_position)
             if key not in result_blocks:
                 result_blocks[key] = {
                     'scale_level': scale_level,
                     'grid_position': grid_position,
                     'etag': volume.block_etag(scale_level, grid_position),
                 }
+
+        for key in rebased:
+            result_blocks[key]['rebased'] = True
 
         if written:
             writable_stack.metadata['last_update_time'] = \
@@ -1365,6 +1701,7 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     return JsonResponse({
         'n_changed_voxels': int(len(coords)),
         'blocks': list(result_blocks.values()),
+        'background': background,
     })
 
 
@@ -1459,13 +1796,19 @@ def merge_labels(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     dataset = writable_stack.metadata.get('dataset', DEFAULT_DATASET)
 
     with transaction.atomic():
-        # Serialize all writes into this writable stack, also across processes.
-        cursor = connection.cursor()
-        cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)',
-                       (ADVISORY_LOCK_NAMESPACE, writable_stack.id))
+        lock_writable_stack(writable_stack.id)
 
         volume = LabelVolume(root, dataset)
+        # The replacement expects matching scale levels.
+        pending = PendingUpdates(root)
+        while pending.regions:
+            volume.update_next_level(pending)
+        volume.flush_updates(pending)
         n_changed, written = volume.replace_label(source, target)
+        if written and pending.superseded:
+            # Changes that are based on data before the merge are conflicts.
+            pending.superseded.clear()
+            pending.save()
 
         if written:
             writable_stack.metadata['last_update_time'] = \
@@ -1503,7 +1846,8 @@ class ZipStreamBuffer:
         return data
 
 
-def stream_n5_zip(root: str, folder: str, writable_stack_id: int) -> Iterator[bytes]:
+def stream_n5_zip(root: str, folder: str, writable_stack_id: int,
+                  dataset: str = DEFAULT_DATASET) -> Iterator[bytes]:
     """Stream the files of an N5 container as zip file, in the folder `folder`.
     Writes into the writable stack wait until the zip is complete (or the
     client aborts), so that all scale levels match. Errors after the first
@@ -1515,13 +1859,21 @@ def stream_n5_zip(root: str, folder: str, writable_stack_id: int) -> Iterator[by
     cursor.execute('SELECT pg_advisory_lock(%s, %s)',
                    (ADVISORY_LOCK_NAMESPACE, writable_stack_id))
     try:
+        # All scale levels have to match.
+        pending = PendingUpdates(root)
+        if pending.regions:
+            volume = LabelVolume(root, dataset)
+            while pending.regions:
+                volume.update_next_level(pending)
+            volume.flush_updates(pending)
+
         buffer = ZipStreamBuffer()
         with zipfile.ZipFile(buffer, 'w') as archive:
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames.sort()
                 for filename in sorted(filenames):
                     full_path = os.path.join(dirpath, filename)
-                    if os.path.islink(full_path):
+                    if os.path.islink(full_path) or full_path == pending.path:
                         continue
                     data = read_locked(full_path)
                     if data is None:
@@ -1566,7 +1918,8 @@ def export_writable_stack(request:HttpRequest, project_id, writable_stack_id) ->
     # systems and tools.
     name = re.sub(r'[^A-Za-z0-9._-]+', '_', writable_stack.name).strip('._') or \
             f'painting-layer-{writable_stack.id}'
-    response = StreamingHttpResponse(stream_n5_zip(root, f'{name}.n5', writable_stack.id),
+    response = StreamingHttpResponse(stream_n5_zip(root, f'{name}.n5', writable_stack.id,
+                                         writable_stack.metadata.get('dataset', DEFAULT_DATASET)),
                                      content_type='application/zip')
     response['Content-Disposition'] = f'attachment; filename="{name}.n5.zip"'
     response['Cache-Control'] = 'private, no-cache'

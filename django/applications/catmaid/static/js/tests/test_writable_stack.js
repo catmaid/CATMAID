@@ -362,8 +362,8 @@ QUnit.test('Painting sends only changed regions of blocks', function(assert) {
       return Editor.cropBlock(e.data, e.mask, blockSize, e.box);
     }));
     return new Promise(resolve => finish.push(resolve))
-        .then(() => this._handleWritten(level, batch, batch.map(e =>
-            ({scale_level: level, grid_position: e.position, etag: '"a"'}))));
+        .then(() => this._handleWritten(level, batch, {blocks: batch.map(e =>
+            ({scale_level: level, grid_position: e.position, etag: '"a"'}))}));
   };
 
   let saved;
@@ -388,6 +388,116 @@ QUnit.test('Painting sends only changed regions of blocks', function(assert) {
     .then(() => {
       assert.strictEqual(editor._edits.size, 0, 'everything is saved');
       window.clearTimeout(editor._syncTimeout);
+      done();
+    })
+    .catch(error => {
+      assert.ok(false, error.stack);
+      done();
+    });
+});
+
+QUnit.test('Painting with background updates of scale levels', function(assert) {
+  let done = assert.async();
+  let WS = CATMAID.WritableStack, Editor = CATMAID.WritableStackEditor;
+  let wait = () => new Promise(resolve => window.setTimeout(resolve, 0));
+  let blockSize = [4, 4, 1];
+  let evicted = [], cached = new Map();
+  let cache = {
+    readBlock: () => Promise.resolve(undefined),
+    getCached: () => undefined,
+    getStateID: (...key) => cached.get(key.join('/')),
+    setStateID: (l, x, y, z, etag) => cached.set([l, x, y, z].join('/'), etag),
+    has: (...key) => cached.has(key.join('/')),
+    evict: (...key) => { evicted.push(key.join('/')); cached.delete(key.join('/')); },
+    cachedBlockKeys: () => new Set(cached.keys()),
+    setBlock: () => {}, blockChanged: () => {}, unpin: () => {},
+  };
+  let originalGet = CATMAID.ImageBlock.GlobalCacheManager.get;
+  CATMAID.ImageBlock.GlobalCacheManager.get = () => cache;
+  let serverBlock = {block: new nj.NdArray(nj.ndarray(new Uint32Array(16).fill(3), blockSize, [1, 4, 16])), etag: 'B'};
+  let editor = new Editor(1, {id: 5, name: 'Test'}, {
+    dataType: () => 'uint32',
+    numScaleLevels: () => 3,
+    datasetAttributes: [16, 8, 4].map(n =>
+        ({get_dimensions: () => [n, n, 2], get_block_size: () => blockSize})),
+    readBlock: () => Promise.resolve(serverBlock),
+  }, [{x: 1, y: 1, z: 1}, {x: 2, y: 2, z: 1}, {x: 4, y: 4, z: 1}]);
+  CATMAID.ImageBlock.GlobalCacheManager.get = originalGet;
+  editor.syncDelay = 1e6;
+  let response;
+  editor._sendBlocks = function(level, batch) {
+    batch.forEach(e => e.sending = e.version);
+    return new Promise(resolve => { response = resolve; })
+        .then(options => this._handleWritten(level, batch, {background: true, blocks: batch.map(e =>
+            Object.assign({scale_level: level, grid_position: e.position, etag: 'C'}, options))}));
+  };
+
+  let saved, entry;
+  editor.paint(0, [[5, 5, 0]], 7)
+    .then(() => { saved = editor.sync(); response(); return saved; })
+    .then(() => {
+      // A message about updated blocks
+      assert.ok(editor._outdatedTimeout !== null, 'waits for updates');
+      cached = new Map([['1/0/0/0', 'A'], ['1/1/1/0', 'A'], ['2/0/0/0', 'D']]);
+      let blocks = [[1, 'B'], [2, 'D']].map(([scale_level, etag]) =>
+          ({scale_level, grid_position: [0, 0, 0], etag}));
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 6, blocks, true);
+      assert.deepEqual(evicted, [], 'other writable stacks are ignored');
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, blocks, true);
+      assert.deepEqual(evicted, ['1/0/0/0'], 'only blocks with a new state are reloaded');
+      assert.strictEqual(editor._outdatedTimeout, null, 'all updates are done');
+
+      // No message
+      evicted = [];
+      editor._outdatedRegions = [{level: 0, min: [5, 5, 0], max: [5, 5, 0]}];
+      cached = new Map(['0/1/1/0', '1/0/0/0', '1/1/1/0', '1/0/0/1', '2/0/0/0'].map(k => [k, 'A']));
+      editor._reloadOutdatedRegions();
+      assert.deepEqual(evicted, ['1/0/0/0', '2/0/0/0'], 'coarser blocks at saved regions are reloaded');
+
+      // An update of a block with unsaved changes
+      evicted = [];
+      return editor.paint(1, [[1, 0, 0]], 9);
+    })
+    .then(() => {
+      entry = editor._edits.get('1/0/0/0');
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5,
+          [{scale_level: 1, grid_position: [0, 0, 0], etag: 'B'}], true);
+      return wait();
+    })
+    .then(() => {
+      assert.strictEqual(entry.etag, 'B', 'unsaved changes are based on the updated block');
+      assert.deepEqual(Array.from(entry.data.slice(0, 3)), [3, 9, 3], 'and are kept');
+
+      // An update during a save: this block has to be loaded again.
+      saved = editor.sync();
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5,
+          [{scale_level: 1, grid_position: [0, 0, 0], etag: 'X'}], true);
+      assert.strictEqual(entry.outdated, true, 'outdated while sending');
+      response();
+      return saved;
+    })
+    .then(() => {
+      assert.deepEqual(evicted, ['1/0/0/0'], 'reloaded after the save');
+      assert.strictEqual(editor._edits.size, 0, 'everything is saved');
+      evicted = [];
+      return editor.paint(1, [[2, 0, 0]], 9);
+    })
+    .then(() => { saved = editor.sync(); response({rebased: true}); return saved; })
+    .then(() => {
+      assert.deepEqual(evicted, ['1/0/0/0'], 'blocks the server rebased are reloaded');
+      return editor.destroy();
+    })
+    .then(wait)
+    .then(() => {
+      // Still waits for updates
+      cached = new Map([['2/0/0/0', 'A']]);
+      evicted = [];
+      let blocks = [{scale_level: 2, grid_position: [0, 0, 0], etag: 'E'}];
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, blocks, true);
+      assert.deepEqual(evicted, ['2/0/0/0'], 'updates after painting ended are handled');
+      cached.set('2/0/0/0', 'A');
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, blocks, true);
+      assert.strictEqual(evicted.length, 1, 'and no more afterwards');
       done();
     })
     .catch(error => {

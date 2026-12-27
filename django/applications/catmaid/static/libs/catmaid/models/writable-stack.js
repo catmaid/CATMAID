@@ -382,6 +382,10 @@
   WritableStack.EVENT_WRITABLE_STACK_ADDED = 'writable_stack_added';
   WritableStack.EVENT_WRITABLE_STACK_CHANGED = 'writable_stack_changed';
   WritableStack.EVENT_WRITABLE_STACK_DELETED = 'writable_stack_deleted';
+  // The back-end updated blocks from finer scale levels in the background:
+  // writable stack ID, list of blocks ({scale_level, grid_position, etag}) and
+  // whether no more updates are pending.
+  WritableStack.EVENT_BLOCKS_UPDATED = 'writable_stack_blocks_updated';
   CATMAID.asEventSource(WritableStack);
 
 
@@ -396,6 +400,11 @@
    *
    * Sync requests are sent one after the other, each with the blocks of one
    * scale level.
+   *
+   * The back-end can update coarser scale levels in the background after a
+   * save. It sends a message for updated blocks (EVENT_BLOCKS_UPDATED), which
+   * are reloaded then. Without message (e.g. without WebSockets connection),
+   * they are reloaded after some time.
    */
   class WritableStackEditor {
     constructor(projectId, writableStack, tileSource, downsampleFactors) {
@@ -421,8 +430,13 @@
       this._location = null;
       this.state = WritableStackEditor.STATE_SAVED;
       this.destroyed = false;
+      // Saved regions whose coarser scale levels are updated in the
+      // background: {level, min, max} (both inclusive) in voxels of the level.
+      this._outdatedRegions = [];
+      this._outdatedTimeout = null;
 
       CATMAID.asEventSource(this);
+      WritableStack.on(WritableStack.EVENT_BLOCKS_UPDATED, this._handleUpdatedBlocks, this);
     }
 
     ready() {
@@ -542,6 +556,8 @@
             version: 0,
             savedVersion: 0,
             sending: null,
+            // Whether the block was updated on the server while it was sent.
+            outdated: false,
           };
           entry.block = this._wrapBlock(entry.data, blockSize);
           this._edits.set(key, entry);
@@ -937,13 +953,16 @@
             return result;
           });
         })
-        .then(result => this._handleWritten(level, batch, result.blocks));
+        .then(result => this._handleWritten(level, batch, result));
     }
 
-    _handleWritten(level, batch, writtenBlocks) {
+    _handleWritten(level, batch, {blocks, background}) {
       let sent = new Set(batch);
       let rebases = [];
-      for (let written of writtenBlocks) {
+      if (background) {
+        this._expectBlockUpdates(level, batch);
+      }
+      for (let written of blocks) {
         let position = written.grid_position;
         let key = WritableStackEditor.blockKey(written.scale_level, position);
         let entry = this._edits.get(key);
@@ -951,7 +970,16 @@
           entry.etag = written.etag;
           entry.savedVersion = entry.sending;
           entry.sending = null;
-          if (entry.version === entry.savedVersion) {
+          // If the block was updated from finer scale levels, it has changes
+          // that aren't known here.
+          let outdated = written.rebased || entry.outdated;
+          entry.outdated = false;
+          if (outdated && entry.version === entry.savedVersion) {
+            this._edits.delete(key);
+            this.cache.evict(written.scale_level, ...position);
+          } else if (outdated) {
+            rebases.push(this._rebase(entry));
+          } else if (entry.version === entry.savedVersion) {
             // No changes since the request was sent: the cached block matches
             // the server.
             this._edits.delete(key);
@@ -974,8 +1002,17 @@
      */
     _rebase(entry) {
       let {blockSize} = this.levelInfo(entry.level);
+      let key = WritableStackEditor.blockKey(entry.level, entry.position);
+      let savedVersion = entry.savedVersion;
       return this.tileSource.readBlock(entry.level, ...entry.position)
         .then(({block, etag}) => {
+          if (this._edits.get(key) !== entry) return;
+          if (entry.sending !== null) {
+            // This version might be from before the running save.
+            entry.outdated = true;
+            return;
+          }
+          if (entry.savedVersion !== savedVersion) return this._rebase(entry);
           let server = this._toFullBlock(block, blockSize);
           for (let i = 0; i < server.length; ++i) {
             if (entry.mask[i]) server[i] = entry.data[i];
@@ -984,6 +1021,95 @@
           entry.etag = block ? (etag || null) : null;
           this.cache.blockChanged(entry.level, ...entry.position);
         });
+    }
+
+    /**
+     * Remember that the coarser scale levels of saved blocks are updated in
+     * the background, to reload them if no message arrives.
+     */
+    _expectBlockUpdates(level, batch) {
+      let {blockSize} = this.levelInfo(level);
+      for (let {position, box} of batch) {
+        this._outdatedRegions.push({
+          level,
+          min: box.min.map((c, d) => c + position[d] * blockSize[d]),
+          max: box.max.map((c, d) => c + position[d] * blockSize[d]),
+        });
+      }
+      this._restartOutdatedTimeout();
+    }
+
+    _restartOutdatedTimeout() {
+      window.clearTimeout(this._outdatedTimeout);
+      this._outdatedTimeout = window.setTimeout(() => this._reloadOutdatedRegions(),
+          WritableStackEditor.BLOCK_UPDATE_TIMEOUT);
+    }
+
+    _finishBlockUpdates() {
+      window.clearTimeout(this._outdatedTimeout);
+      this._outdatedTimeout = null;
+      this._outdatedRegions = [];
+      if (this.destroyed) {
+        WritableStack.off(WritableStack.EVENT_BLOCKS_UPDATED, this._handleUpdatedBlocks, this);
+      }
+    }
+
+    /**
+     * Load the server version of a block next time it is needed. Unsaved
+     * changes are kept.
+     */
+    _reloadBlock(level, position) {
+      let key = WritableStackEditor.blockKey(level, position);
+      let entry = this._edits.get(key);
+      if (entry && entry.sending !== null) {
+        entry.outdated = true;
+      } else if (entry) {
+        this._rebase(entry).catch(CATMAID.handleError);
+      } else if (this._loading.has(key)) {
+        this._loading.get(key)
+          .then(() => this._reloadBlock(level, position))
+          .catch(CATMAID.handleError);
+      } else if (this.cache.has(level, ...position)) {
+        this.cache.evict(level, ...position);
+      }
+    }
+
+    _handleUpdatedBlocks(writableStackId, blocks, done) {
+      if (writableStackId !== this.writableStack.id) return;
+      for (let {scale_level, grid_position, etag} of blocks) {
+        let entry = this._edits.get(WritableStackEditor.blockKey(scale_level, grid_position));
+        let current = entry ? entry.etag : this.cache.getStateID(scale_level, ...grid_position);
+        if (current !== etag) {
+          this._reloadBlock(scale_level, grid_position);
+        }
+      }
+      if (done) {
+        this._finishBlockUpdates();
+      } else if (this._outdatedTimeout !== null) {
+        this._restartOutdatedTimeout();
+      }
+    }
+
+    /**
+     * Reload all cached blocks of coarser scale levels that contain saved
+     * regions, because there was no message about their update.
+     */
+    _reloadOutdatedRegions() {
+      let regions = this._outdatedRegions;
+      this._finishBlockUpdates();
+      for (let key of this.cache.cachedBlockKeys()) {
+        let [level, ...position] = key.split('/').map(Number);
+        let isOutdated = regions.some(region => {
+          if (level <= region.level) return false;
+          let ratio = this.ratio(level, region.level);
+          let {blockSize} = this.levelInfo(level);
+          return position.every((p, d) => {
+            let size = blockSize[d] * ratio[d];
+            return region.max[d] >= p * size && region.min[d] < (p + 1) * size;
+          });
+        });
+        if (isOutdated) this._reloadBlock(level, position);
+      }
     }
 
     _handleConflict(level, batch, error) {
@@ -1023,6 +1149,11 @@
     destroy() {
       let done = this.hasUnsavedChanges() ? this.sync() : Promise.resolve();
       this.destroyed = true;
+      // Running updates are still handled, because the cache is shared.
+      let finish = () => {
+        if (this._outdatedTimeout === null) this._finishBlockUpdates();
+      };
+      done.then(finish, finish);
       return done;
     }
   }
@@ -1030,6 +1161,9 @@
   // Time in ms after the last change before changes are sent to the server.
   WritableStackEditor.SYNC_DELAY = 1000;
   WritableStackEditor.MAX_BLOCKS_PER_REQUEST = 64;
+  // Time in ms after which coarser scale levels are reloaded after a save, if
+  // there was no message about their background update.
+  WritableStackEditor.BLOCK_UPDATE_TIMEOUT = 15000;
   // Number of finer scale levels that are updated right away while painting.
   WritableStackEditor.MAX_DISPLAY_LEVELS = 3;
 

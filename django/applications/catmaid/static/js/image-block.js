@@ -238,6 +238,19 @@
     }
 
     /**
+     * Wait for a running request of a block without keeping it alive.
+     *
+     * @returns {Promise} Resolves once the request is done, also if it failed
+     *                    or was aborted, or right away if there is none.
+     */
+    whenLoaded(zoomLevel, x, y, z) {
+      let blockKey = [zoomLevel, x, y, z].join('/');
+      let request = this._requests.get(blockKey);
+      if (!request) return Promise.resolve();
+      return request.blocks.get(blockKey).then(() => {}, () => {});
+    }
+
+    /**
      * Replace a block in the cache and redraw it in all layers that show it.
      *
      * @param {Object} options (optional) If `pin` is true (default), the block

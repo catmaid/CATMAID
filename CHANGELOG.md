@@ -49,6 +49,10 @@
 
 ### Bug fixes
 
+- Painting tool: blocks that were changed by a save while they were loading
+  stayed outdated in the browser. Painting on them could cause a conflict, which
+  reset the new changes.
+
 - Painting tool: painting in orthogonal views (XZ, ZY) changed the wrong
   voxels, because view coordinates were used as data coordinates. The closest
   painted location and the last painting location of painting layers are now

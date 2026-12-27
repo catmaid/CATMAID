@@ -266,11 +266,15 @@
       for (var i = 0; i < this._tiles.length; ++i) {
         for (var j = 0; j < this._tiles[0].length; ++j) {
           let tile = this._tiles[i][j];
-          if (!tile.coord) continue;
-          let tileCoord = tile.coord.slice(0, 4);
-
-          if (CATMAID.tools.arraysEqual(coord, tileCoord)) {
+          if (tile.coord && CATMAID.tools.arraysEqual(coord, tile.coord.slice(0, 4))) {
             tile.coord = [-1, -1, -1, -1, -1];
+            return this.redraw();
+          }
+          // The block can also be loaded already, but not be shown yet,
+          // because other blocks of the view are still loading.
+          let buffer = this._tilesBuffer[i][j];
+          if (buffer.coord && buffer.loaded &&
+              CATMAID.tools.arraysEqual(coord, buffer.coord.slice(0, 4))) {
             return this.redraw();
           }
         }

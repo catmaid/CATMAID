@@ -334,6 +334,7 @@ QUnit.test('Painting sends only changed regions of blocks', function(assert) {
   // Paint into an editor whose first save is still running.
   let cache = {
     readBlock: () => Promise.resolve(undefined),
+    isLoading: () => false,
     getStateID: () => undefined,
     getCached: () => undefined,
     has: () => false,
@@ -404,6 +405,7 @@ QUnit.test('Painting with background updates of scale levels', function(assert) 
   let evicted = [], cached = new Map();
   let cache = {
     readBlock: () => Promise.resolve(undefined),
+    isLoading: () => false,
     getCached: () => undefined,
     getStateID: (...key) => cached.get(key.join('/')),
     setStateID: (l, x, y, z, etag) => cached.set([l, x, y, z].join('/'), etag),
@@ -553,6 +555,7 @@ QUnit.test('Painting reloads only blocks that differ from the server', function(
   let k = key => key.join('/');
   let cache = {
     readBlock: (...key) => Promise.resolve(blocks.get(k(key))),
+    isLoading: () => false,
     getCached: (...key) => blocks.get(k(key)),
     getStateID: (...key) => etags.get(k(key)),
     setStateID: (l, x, y, z, etag) => etags.set(k([l, x, y, z]), etag),
@@ -688,6 +691,135 @@ QUnit.test('Painting reloads only blocks that differ from the server', function(
       assert.deepEqual(evicted, ['2/0/0/0'], 'reloaded after the last update');
       return editor.destroy();
     })
+    .then(done)
+    .catch(error => {
+      assert.ok(false, error.stack);
+      done();
+    });
+});
+
+QUnit.test('Painting handles updates of blocks that are still loading', function(assert) {
+  let done = assert.async();
+  let WS = CATMAID.WritableStack, Editor = CATMAID.WritableStackEditor;
+  let wait = () => new Promise(resolve => window.setTimeout(resolve, 30));
+  let blockSize = [4, 4, 1];
+  let makeBlock = value => new nj.NdArray(
+      nj.ndarray(new Uint32Array(16).fill(value), blockSize, [1, 4, 16]));
+  let update = (level, etag, value) => ({scale_level: level, grid_position: [0, 0, 0],
+      etag, checksum: WS.blockChecksum(makeBlock(value), blockSize)});
+
+  // Requests stay open until they are answered.
+  let requests = [];
+  let answer = (etag, value) =>
+      requests.shift().resolve(etag ? {block: makeBlock(value), etag} : undefined);
+  let source = {
+    id: 'test-loading-updates',
+    prefersCombinedRequests: () => false,
+    readBlock: (...key) => new Promise((resolve, reject) =>
+        requests.push({key: key.slice(0, 4).join('/'), resolve, reject})),
+    dataType: () => 'uint32',
+    numScaleLevels: () => 3,
+    datasetAttributes: [16, 8, 4].map(n =>
+        ({get_dimensions: () => [n, n, 1], get_block_size: () => blockSize})),
+  };
+  let cache = new CATMAID.ImageBlock.Cache(source);
+  let originalGet = CATMAID.ImageBlock.GlobalCacheManager.get;
+  CATMAID.ImageBlock.GlobalCacheManager.get = () => cache;
+  let editor = new Editor(1, {id: 6, name: 'Test'}, source,
+      [{x: 1, y: 1, z: 1}, {x: 2, y: 2, z: 1}, {x: 4, y: 4, z: 1}]);
+  CATMAID.ImageBlock.GlobalCacheManager.get = originalGet;
+  editor.syncDelay = 1e6;
+  let message = (...blocks) => WS.trigger(WS.EVENT_BLOCKS_UPDATED, 6, blocks, true);
+  let respond;
+  editor._sendBlocks = function(level, batch) {
+    batch.forEach(e => e.sending = e.version);
+    return new Promise(resolve => { respond = resolve; })
+        .then(result => this._handleWritten(level, batch, result));
+  };
+  let isCached = level => cache.has(level, 0, 0, 0);
+  let state = level => cache.getStateID(level, 0, 0, 0);
+
+  // The old version arrives after the message.
+  cache.readBlock(1, 0, 0, 0);
+  message(update(1, 'B', 2));
+  message(update(1, 'C', 3));
+  answer('A', 1);
+  wait()
+    .then(() => {
+      assert.notOk(isCached(1), 'an outdated block is loaded again');
+      assert.strictEqual(editor._loadingUpdates.size, 0, 'nothing left to wait for');
+
+      cache.readBlock(1, 0, 0, 0);
+      message(update(1, 'C', 3));
+      answer('C', 3);
+      return wait();
+    })
+    .then(() => {
+      assert.ok(isCached(1), 'a block that was loaded in its new version is kept');
+      assert.strictEqual(state(1), 'C', 'with its state');
+
+      // The block didn't exist when it was requested.
+      cache.readBlock(2, 0, 0, 0);
+      message(update(2, 'B', 2));
+      answer();
+      return wait();
+    })
+    .then(() => {
+      assert.notOk(isCached(2), 'a block that was created meanwhile is loaded again');
+
+      // Failed requests
+      cache.readBlock(2, 0, 0, 0).catch(() => {});
+      message(update(2, 'B', 2));
+      requests.shift().reject(new Error('Test'));
+      return wait();
+    })
+    .then(() => {
+      assert.strictEqual(editor._loadingUpdates.size, 0, 'no waiting after a failed request');
+
+      // A save updates a block that is still loading.
+      let painted = editor.paint(0, [[0, 0, 0]], 7);
+      answer('A', 0);
+      return painted;
+    })
+    .then(() => {
+      let saved = editor.sync();
+      cache.readBlock(2, 0, 0, 0);
+      respond({blocks: [update(0, 'B', 0), update(2, 'C', 3)]});
+      return saved;
+    })
+    .then(() => {
+      answer('B', 2);
+      return wait();
+    })
+    .then(() => {
+      assert.notOk(isCached(2), 'also after a save');
+
+      // Painting on a block starts while it is loading and a save updates it.
+      return editor.paint(0, [[0, 0, 0]], 8);
+    })
+    .then(() => {
+      let saved = editor.sync();
+      let painted = editor.paint(2, [[1, 0, 0]], 9);
+      respond({blocks: [update(0, 'C', 0), update(2, 'D', 4)]});
+      return wait()
+        .then(() => { answer('C', 3); return wait(); })
+        .then(() => {
+          assert.strictEqual(requests.length, 1, 'the current version is loaded');
+          answer('D', 4);
+          return painted;
+        })
+        .then(wait)
+        .then(() => {
+          let entry = editor._edits.get('2/0/0/0');
+          assert.strictEqual(entry.etag, 'D', 'the next save uses the current state');
+          assert.deepEqual(Array.from(entry.data.slice(0, 3)), [4, 9, 4],
+              'the stroke is applied to the current version');
+          assert.strictEqual(entry.sending, entry.version, 'it is saved only then');
+          respond({blocks: [update(2, 'E', 0)]});
+          return saved;
+        });
+    })
+    .then(() => editor.destroy())
     .then(done)
     .catch(error => {
       assert.ok(false, error.stack);

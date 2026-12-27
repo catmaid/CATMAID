@@ -510,6 +510,9 @@
       // waiting}. Waiting blocks differ, but also contain unsaved changes.
       this._updatedBlocks = new Map();
       this._checkTimeout = null;
+      // The last update ({scale_level, grid_position, etag, checksum}) of
+      // blocks that were still loading at that time, by block key.
+      this._loadingUpdates = new Map();
 
       CATMAID.asEventSource(this);
       WritableStack.on(WritableStack.EVENT_BLOCKS_UPDATED, this._handleUpdatedBlocks, this);
@@ -1072,7 +1075,13 @@
         } else if (entry) {
           // This block also has unsaved changes on another scale level.
           rebases.push(this._rebase(entry));
-        } else if (!this._loading.has(key)) {
+        } else if (this._loading.has(key)) {
+          // Painting on this block just started, maybe on a version from
+          // before this save. The next save needs the current one.
+          rebases.push(this._loading.get(key).then(
+              loaded => loaded.etag === written.etag ? undefined : this._rebase(loaded),
+              () => {}));
+        } else {
           // Derived blocks of other scale levels
           this._blockUpdated(written);
         }
@@ -1134,17 +1143,41 @@
     /**
      * Handle a new server version of a cached block without own edits. It is
      * reloaded, unless its data is the same already. This is checked soon, but
-     * not right away, because it takes some milliseconds for big blocks.
+     * not right away, because it takes some milliseconds for big blocks. If
+     * the block is still loading, this is done afterwards.
      */
-    _blockUpdated({scale_level: level, grid_position: position, etag, checksum}) {
+    _blockUpdated(update) {
+      let {scale_level: level, grid_position: position, etag, checksum} = update;
       let key = WritableStackEditor.blockKey(level, position);
       this._updatedBlocks.delete(key);
+      if (this.cache.isLoading(level, ...position)) {
+        this._handleOnceLoaded(key, update);
+        return;
+      }
       if (typeof checksum !== 'number' || !this.cache.getCached(level, ...position)) {
         this.cache.evict(level, ...position);
         return;
       }
       this._updatedBlocks.set(key, {level, position, etag, checksum, waiting: false});
       this._scheduleBlockChecks();
+    }
+
+    /**
+     * Handle the update of a block once its running request is done, because
+     * this request might still return the version from before the update.
+     */
+    _handleOnceLoaded(key, update) {
+      let isWaiting = this._loadingUpdates.has(key);
+      this._loadingUpdates.set(key, update);
+      if (isWaiting) return;
+      this.cache.whenLoaded(update.scale_level, ...update.grid_position).then(() => {
+        // Layers that wait for the block should handle it first.
+        window.setTimeout(() => {
+          let lastUpdate = this._loadingUpdates.get(key);
+          this._loadingUpdates.delete(key);
+          this._handleUpdatedBlock(lastUpdate);
+        }, 0);
+      });
     }
 
     _scheduleBlockChecks() {
@@ -1268,20 +1301,25 @@
       }
     }
 
+    _handleUpdatedBlock(update) {
+      let {scale_level: level, grid_position: position, etag} = update;
+      let key = WritableStackEditor.blockKey(level, position);
+      let entry = this._edits.get(key);
+      let current = entry ? entry.etag : this.cache.getStateID(level, ...position);
+      if (current === etag) {
+        this._updatedBlocks.delete(key);
+      } else if (entry || this._loading.has(key)) {
+        this._reloadBlock(level, position);
+      } else if (this.cache.has(level, ...position) ||
+          this.cache.isLoading(level, ...position)) {
+        this._blockUpdated(update);
+      }
+    }
+
     _handleUpdatedBlocks(writableStackId, blocks, done) {
       if (writableStackId !== this.writableStack.id) return;
       for (let block of blocks) {
-        let {scale_level: level, grid_position: position, etag} = block;
-        let key = WritableStackEditor.blockKey(level, position);
-        let entry = this._edits.get(key);
-        let current = entry ? entry.etag : this.cache.getStateID(level, ...position);
-        if (current === etag) {
-          this._updatedBlocks.delete(key);
-        } else if (entry || this._loading.has(key)) {
-          this._reloadBlock(level, position);
-        } else if (this.cache.has(level, ...position)) {
-          this._blockUpdated(block);
-        }
+        this._handleUpdatedBlock(block);
       }
       if (done) {
         this._finishBlockUpdates();

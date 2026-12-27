@@ -16,6 +16,9 @@
     this.capacity = capacity;
     this.lifetime = lifetime ? lifetime : Infinity;
     this.resetLifetimeOnHit = false;
+    // An optional function that returns whether the entry of a key has to stay
+    // in the cache, even if there are more entries than the capacity allows.
+    this.isProtected = null;
     this._store = [];
 
     CATMAID.asEventSource(this);
@@ -88,12 +91,23 @@
   };
 
   /**
-   * Remove all items that don't fit in anymore.
+   * Remove all items that don't fit in anymore, except protected ones.
    */
   LRUCache.prototype.removeExcessItems = function() {
-    if (this._store.length > this.capacity) {
+    if (this._store.length <= this.capacity) return;
+
+    if (!this.isProtected) {
       this._removeFrom(this.capacity);
+      return;
     }
+
+    let removed = [];
+    for (let i = this._store.length - 1; i >= 0 && this._store.length > this.capacity; --i) {
+      if (!this.isProtected(this._store[i].key)) {
+        removed.push(this._store.splice(i, 1)[0]);
+      }
+    }
+    removed.forEach(({key, value}) => this.trigger(LRUCache.EVENT_EVICTED, key, value));
   };
 
   /**

@@ -49,6 +49,12 @@
 
 ### Bug fixes
 
+- Image blocks (N5, Neuroglancer Precomputed, painting layers): after a short
+  pause, changing the section could take up to three seconds to show in views of
+  many small blocks (e.g. 64x64x64 voxels), because prefetched blocks replaced
+  the shown ones in the cache. Shown blocks now stay cached and only as many
+  blocks are prefetched as there is room for.
+
 - Painting tool: blocks that were changed by a save while they were loading
   stayed outdated in the browser. Painting on them could cause a conflict, which
   reset the new changes.

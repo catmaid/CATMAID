@@ -98,6 +98,8 @@
       if (this._blockCache) {
         // Nothing will need the reads of this layer again soon.
         this._blockCache.abortUnused();
+        this._blockCache.setShownBlocks(this, []);
+        this._unregistered = true;
         this._blockCache.queue.get('prefetch' + this.stackViewer.getId()).length = 0;
         this._blockCache.off(
             CATMAID.ImageBlock.Cache.EVENT_BLOCK_CHANGED,
@@ -355,6 +357,7 @@
       this.batchContainer.scale.x = tileInfo.mag * tileInfo.anisotropy.x;
       this.batchContainer.scale.y = tileInfo.mag * tileInfo.anisotropy.y;
       var toLoad = [];
+      var shownBlocks = [];
       var loading = false;
       var y = 0;
       var zi = Math.floor(tileInfo.z / this.blockSizeZ);
@@ -380,6 +383,8 @@
           if (c >= tileInfo.firstCol && c <= tileInfo.lastCol && c >= 0 &&
               r >= tileInfo.firstRow && r <= tileInfo.lastRow && r >= 0 && showTiles) {
             var coord = [tileInfo.zoom, c, r, zi, tileInfo.z];
+            shownBlocks.push([tileInfo.zoom,
+                ...CATMAID.tools.permute([c, r, zi], this.recipDimPerm)]);
 
             if (!CATMAID.tools.arraysEqual(coord, tile.coord)) {
               tile.visible = false;
@@ -398,6 +403,12 @@
           x += this.tileWidth;
         }
         y += this.tileHeight;
+      }
+
+      // Keep the blocks of this view cached. Other sections often need the same
+      // blocks. Scheduled redraws can still run after the layer was removed.
+      if (!this._unregistered) {
+        this._blockCache.setShownBlocks(this, shownBlocks);
       }
 
       if (tileInfo.z    === this._oldZ &&
@@ -962,7 +973,9 @@
         .reduce((coords, p) => {
           coords.push(...this._centerFirst(p.coordinatesFor(this, scaledStackPosition)));
           return coords;
-        }, []);
+        }, [])
+        // More blocks would only replace each other in the cache.
+        .slice(0, this._blockCache.prefetchCapacity());
 
       let queue = this._blockCache.queue.get('prefetch' + this.stackViewer.getId());
       queue.length = 0;
@@ -970,7 +983,11 @@
       // prefetch them in the order of the prefetch policies.
       for (let i = coords.length - 1; i >= 0; --i) {
         let coord = coords[i];
-        if (this._blockCache.has(...coord)) continue;
+        if (this._blockCache.has(...coord)) {
+          // Mark the block as used, so that older blocks are evicted first.
+          this._blockCache.getCached(...coord);
+          continue;
+        }
         if (this._blockCache.isLoading(...coord)) {
           // Keep blocks loading that are still prefetched.
           this._blockCache.readBlock(...coord, readOptions).catch(ignoreAbortError);

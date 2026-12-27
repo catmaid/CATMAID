@@ -113,3 +113,155 @@ QUnit.test('Image block layer: blocks that change while a view loads', function(
     .catch(error => assert.ok(false, error.stack))
     .finally(done);
 });
+
+QUnit.test('LRU cache: protected entries', function(assert) {
+  let cache = new CATMAID.LRUCache(3);
+  let evicted = [];
+  cache.on(CATMAID.LRUCache.EVENT_EVICTED, key => evicted.push(key));
+  let keys = () => {
+    let list = [];
+    cache.forEachEntry(e => list.push(e.key));
+    return list.sort().join('');
+  };
+
+  let isProtected = new Set(['a', 'b']);
+  cache.isProtected = key => isProtected.has(key);
+  for (let key of ['a', 'b', 'c', 'd', 'e']) cache.set(key, key);
+  assert.strictEqual(keys(), 'abe', 'the oldest entries that are not protected are evicted');
+  assert.deepEqual(evicted, ['c', 'd'], 'evictions are announced');
+
+  ['a', 'b', 'e', 'f'].forEach(key => isProtected.add(key));
+  cache.set('f', 'f');
+  assert.strictEqual(keys(), 'abef', 'protected entries can exceed the capacity');
+
+  isProtected.clear();
+  cache.removeExcessItems();
+  assert.strictEqual(keys(), 'bef', 'entries are evicted once they are not protected anymore');
+
+  cache.isProtected = () => true;
+  cache.evictAll();
+  assert.strictEqual(keys(), '', 'evictAll() removes protected entries as well');
+});
+
+QUnit.test('Image block cache: shown blocks stay cached', function(assert) {
+  let done = assert.async();
+  let reads = [];
+  let cache = new CATMAID.ImageBlock.Cache({
+    prefersCombinedRequests: () => false,
+    readBlock: (...coord) => {
+      reads.push(coord.slice(0, 4).join('/'));
+      // Like the unpainted parts of painting layers, most blocks are missing.
+      return Promise.resolve({block: undefined, etag: undefined});
+    },
+  }, 10);
+  let row = (n, z) => Array.from({length: n}, (_, x) => [0, x, 0, z]);
+  let read = coords => Promise.all(coords.map(c => cache.readBlock(...c)));
+  let nCached = coords => coords.filter(c => cache.has(...c)).length;
+  let layerA = {}, layerB = {};
+
+  cache.setShownBlocks(layerA, row(4, 0));
+  assert.strictEqual(cache.prefetchCapacity(), 6, 'few shown blocks: regular capacity');
+  cache.setShownBlocks(layerA, row(9, 0));
+  assert.strictEqual(cache.prefetchCapacity(), 9, 'there is room for a neighboring view');
+  cache.setShownBlocks(layerA, row(30, 0));
+  assert.strictEqual(cache.prefetchCapacity(), 10, 'the additional room is limited');
+
+  read(row(30, 0))
+    .then(() => read(row(50, 1)))
+    .then(() => {
+      assert.strictEqual(nCached(row(30, 0)), 30, 'other blocks do not replace shown blocks');
+      assert.strictEqual(nCached(row(50, 1)), 10, 'other blocks replace each other');
+      reads = [];
+      return read(row(30, 0));
+    })
+    .then(() => {
+      assert.deepEqual(reads, [], 'shown blocks are not requested again');
+
+      cache.setShownBlocks(layerB, row(5, 2));
+      cache.setShownBlocks(layerA, []);
+      return read(row(5, 2)).then(() => read(row(50, 1)));
+    })
+    .then(() => {
+      assert.strictEqual(nCached(row(30, 0)), 0, 'blocks can be evicted once they are not shown');
+      assert.strictEqual(nCached(row(5, 2)), 5, 'blocks of other layers are kept');
+      assert.strictEqual(cache.cachedBlockKeys().size, 10, 'the cache has its regular size again');
+    })
+    .catch(error => assert.ok(false, error.stack))
+    .finally(done);
+});
+
+QUnit.test('Image block layer: prefetching keeps shown blocks', function(assert) {
+  let done = assert.async();
+  let reads = [];
+  let cache = new CATMAID.ImageBlock.Cache({
+    prefersCombinedRequests: () => false,
+    readBlock: (...coord) => {
+      reads.push(coord.slice(0, 4).join('/'));
+      return Promise.resolve({block: undefined, etag: undefined});
+    },
+  }, 10);
+
+  // An XZ view of 8 blocks: the y axis of the view is the z axis of the data.
+  let layer = Object.create(CATMAID.PixiImageBlockLayer.prototype);
+  let texture = () => ({baseTexture: {scaleMode: 0}});
+  let columns = [0, 1, 2, 3, 4, 5, 6, 7];
+  let z = 0;
+  Object.assign(layer, {
+    _blockCache: cache,
+    tileSource: {prefersCombinedRequests: () => false},
+    stack: {},
+    dimPerm: [0, 2, 1],
+    recipDimPerm: [0, 2, 1],
+    blockSizeZ: 64,
+    tileWidth: 2,
+    tileHeight: 2,
+    visible: true,
+    _anisotropy: {x: 1, y: 1},
+    _tileOrigR: 0,
+    _tileOrigC: 0,
+    _pixiInterpolationMode: 0,
+    _context: {renderer: {}},
+    batchContainer: {position: {}, scale: {}},
+    stackViewer: {z: 0, old_z: -1, s: 0, old_s: 0, viewWidth: 16, viewHeight: 2,
+        getId: () => 1, scaledPositionInStack: () => ({xc: 0, yc: 0, z, s: 0})},
+    _tiles: [columns.map(() => ({position: {}, scale: {}, coord: null, texture: texture()}))],
+    _tilesBuffer: [columns.map(() => ({coord: false, loaded: false, texture: texture()}))],
+    blocksDifferFromTiles: () => false,
+    tilesForLocation: () => ({firstCol: 0, lastCol: 7, firstRow: 3, lastRow: 3,
+        top: 0, left: 0, z, zoom: 0, mag: 1, anisotropy: {x: 1, y: 1}}),
+    _sliceBlock: () => null,
+    _sliceToTexture: () => {},
+    _renderIfReady: () => {},
+    _hidePreview: () => {},
+    // Far more blocks than the cache has room for
+    prefetchOrder: ['many'].map(() => ({
+      coordinatesFor: () => Array.from({length: 60}, (_, x) => [0, x, 1, 3]),
+    })),
+    prefetchDelay: 0,
+  });
+  layer.prefetch = new Set(layer.prefetchOrder);
+  let wait = () => new Promise(resolve => window.setTimeout(resolve, 50));
+  let shownKeys = columns.map(x => `0/${x}/0/3`);
+
+  layer.redraw();
+  wait()
+    .then(() => {
+      assert.deepEqual(reads.slice(0, 8).sort(), shownKeys, 'the view is loaded');
+      assert.strictEqual(reads.length, 16, 'only as many blocks as there is room for are prefetched');
+      assert.ok(shownKeys.every(k => cache.has(...k.split('/'))), 'shown blocks are still cached');
+      reads = [];
+      z = 1;
+      layer.redraw();
+      return wait();
+    })
+    .then(() => {
+      assert.deepEqual(reads, [], 'the next section of the same blocks needs no requests');
+      assert.ok(layer._tiles[0].every(t => t.coord[4] === 1), 'the next section is shown');
+    })
+    .catch(error => assert.ok(false, error.stack))
+    .finally(() => {
+      window.clearTimeout(layer._prefetchTimeout);
+      window.clearTimeout(layer._swapBuffersTimeout);
+      done();
+    });
+});

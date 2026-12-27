@@ -26,7 +26,11 @@
   ImageBlock.Cache = class Cache {
     constructor(source, capacity = ImageBlock.Cache.DEFAULT_CAPACITY) {
       this.source = source;
+      this.capacity = capacity;
       this._cache = new CATMAID.LRUCache(capacity);
+      this._cache.isProtected = blockKey => this._isShown(blockKey);
+      // Keys of the blocks each layer currently shows, by layer.
+      this._shownBlocks = new Map();
       this._stateIDs = new Map();
       this._dirty = new Set();
       // Blocks that must not be evicted, e.g. because they contain changes
@@ -199,6 +203,48 @@
       for (let request of new Set(this._requests.values())) {
         request.abortIfUnused();
       }
+    }
+
+    /**
+     * Set the blocks a layer currently shows. They stay in the cache until the
+     * layer shows other blocks, so that e.g. prefetched blocks can't replace
+     * them. If there are many, the cache grows to have room for as many other
+     * blocks (at most its regular capacity), e.g. a neighboring view.
+     *
+     * @param {Object}   layer       The layer that shows the blocks.
+     * @param {Number[]} blockCoords A list of [zoomLevel, x, y, z] coordinates,
+     *                               empty if the layer shows no blocks anymore.
+     */
+    setShownBlocks(layer, blockCoords) {
+      if (blockCoords.length > 0) {
+        this._shownBlocks.set(layer, new Set(blockCoords.map(c => c.join('/'))));
+      } else {
+        this._shownBlocks.delete(layer);
+      }
+      let nShown = this._numShownBlocks();
+      this._cache.capacity = Math.max(this.capacity,
+          nShown + Math.min(nShown, this.capacity));
+      this._cache.removeExcessItems();
+    }
+
+    /**
+     * How many blocks fit into the cache in addition to the shown ones.
+     */
+    prefetchCapacity() {
+      return this._cache.capacity - this._numShownBlocks();
+    }
+
+    _numShownBlocks() {
+      let nShown = 0;
+      for (let blockKeys of this._shownBlocks.values()) nShown += blockKeys.size;
+      return nShown;
+    }
+
+    _isShown(blockKey) {
+      for (let blockKeys of this._shownBlocks.values()) {
+        if (blockKeys.has(blockKey)) return true;
+      }
+      return false;
     }
 
     /**

@@ -16,7 +16,10 @@ None.
   of the full block. Coarser scale levels can be updated in the background after
   the request, `background` is true in the response then and they aren't part of
   its `blocks`. Blocks with `rebased` set to true were updated from finer scale
-  levels since the client read them and should be loaded again.
+  levels since the client read them. Written blocks in the response have a
+  `checksum`, the CRC32 of their uncompressed data (as stored in N5, big endian).
+  If a client has a block with the same checksum, it doesn't need to load it
+  again. It is null if it isn't known.
 
 ### Deprecations
 

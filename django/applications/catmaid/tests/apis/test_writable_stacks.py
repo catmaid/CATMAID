@@ -7,6 +7,7 @@ import os
 import struct
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -26,7 +27,7 @@ from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (Project, ProjectStack, Stack, User,
         WritableStack, WritableStackShare)
 from catmaid.n5 import (BACKGROUND_UPDATE_TIMEOUT, LabelVolume, PendingUpdates,
-        decode_n5_block, label_mode)
+        block_checksum, decode_n5_block, label_mode)
 from catmaid.n5 import encode_n5_block as encode_dataset_block
 
 from .common import CatmaidApiTestCase
@@ -230,6 +231,9 @@ class WritableStacksApiTests(CatmaidApiTestCase):
                 response = self.write(background['id'], level, [(position, etag, block, mask)])
             self.assertStatus(response)
             result = json.loads(response.content.decode('utf-8'))
+            volume = LabelVolume(root, 'volumes/main')
+            for block_info in result['blocks']:
+                self.assert_block_info(volume, block_info)
             if result['background']:
                 self.assertTrue(all(b['scale_level'] <= level for b in result['blocks']))
                 # Only one task is scheduled for multiple saves.
@@ -251,11 +255,32 @@ class WritableStacksApiTests(CatmaidApiTestCase):
                     self.assertEqual([False] * (len(messages) - 1) + [True],
                                      [m[2]['done'] for m in messages])
                     volume = LabelVolume(root, 'volumes/main')
-                    final = {(b['scale_level'], *b['grid_position']): b['etag']
+                    final = {(b['scale_level'], *b['grid_position']): b
                              for m in messages for b in m[2]['blocks']}
-                    for key, etag in final.items():
-                        self.assertEqual(volume.block_etag(key[0], key[1:]), etag)
+                    for block_info in final.values():
+                        self.assert_block_info(volume, block_info)
         self.assertGreater(n_tasks, 3)
+
+    def assert_block_info(self, volume, block_info):
+        """Clients get the state and the checksum of written blocks."""
+        level, position = block_info['scale_level'], block_info['grid_position']
+        self.assertEqual(volume.block_etag(level, position), block_info['etag'])
+        # Sent blocks without changes aren't written and have no checksum.
+        if 'checksum' in block_info:
+            data = volume.stored_block(level, position)
+            self.assertEqual(zlib.crc32(data.astype('>u4').tobytes(order='F')),
+                             block_info['checksum'])
+
+    def test_block_checksum(self):
+        data = np.arange(24).reshape(2, 3, 4)
+        for dtype in ('uint8', 'uint16', 'uint32', 'uint64', 'float32'):
+            expected = zlib.crc32(data.astype(np.dtype(dtype).newbyteorder('>')).tobytes(order='F'))
+            for compression in ({'type': 'gzip', 'level': -1}, {'type': 'raw'}):
+                encoded = encode_dataset_block(data, dtype, compression)
+                self.assertEqual(expected, block_checksum(encoded, compression))
+        compression = {'type': 'gzip', 'level': -1, 'useZlib': True}
+        self.assertIsNone(block_checksum(encode_dataset_block(data, 'uint8', compression),
+                                         compression))
 
     def paint_square(self, ws, value, size=4, **kwargs):
         block = np.full((size, size, 1), value, dtype=np.uint32)
@@ -345,8 +370,9 @@ class WritableStacksApiTests(CatmaidApiTestCase):
             self.assertStatus(response)
             result = [b for b in json.loads(response.content.decode('utf-8'))['blocks']
                       if b['scale_level'] == 1]
-            self.assertEqual([{'scale_level': 1, 'grid_position': [0, 0, 0],
-                               'etag': etag(1), 'rebased': True}], result)
+            self.assertEqual(1, len(result))
+            self.assertTrue(result[0]['rebased'])
+            self.assert_block_info(LabelVolume(root, 'volumes/main'), result[0])
             s1 = self.read_level(ws, 1)
             self.assertEqual(9, s1[3, 3, 0])
             self.assertTrue(np.all(s1[:2, :2, 0] == 5))

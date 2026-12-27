@@ -379,12 +379,78 @@
     return best;
   };
 
+  // CRC32 lookup tables, for the last and the three bytes before it.
+  const CRC_TABLES = [0, 1, 2, 3].map(() => new Uint32Array(256));
+  for (let i = 0; i < 256; ++i) {
+    let c = i;
+    for (let k = 0; k < 8; ++k) {
+      c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1;
+    }
+    CRC_TABLES[0][i] = c;
+  }
+  for (let i = 0; i < 256; ++i) {
+    for (let t = 1; t < 4; ++t) {
+      let c = CRC_TABLES[t - 1][i];
+      CRC_TABLES[t][i] = (c >>> 8) ^ CRC_TABLES[0][c & 255];
+    }
+  }
+
+  /**
+   * The CRC32 checksum of the data of a block, as it is stored in N5: big
+   * endian and with the first dimension fastest. The back-end
+   * (catmaid.n5.block_checksum) sends the same checksum for written blocks.
+   *
+   * @param {nj.NdArray} block The block, with the axes x, y, z
+   * @param {Array}      size  The part of the block to use, blocks at the end
+   *                           of a dataset can be larger in memory
+   * @returns {Number} The checksum or undefined, if the block is smaller or
+   *                   has another memory layout.
+   */
+  WritableStack.blockChecksum = function(block, size) {
+    let {data, offset, stride, shape} = block.selection;
+    if (!ArrayBuffer.isView(data) || stride[0] !== 1 || size.some((s, d) => shape[d] < s)) {
+      return undefined;
+    }
+    let nBytes = data.BYTES_PER_ELEMENT;
+    // Checksums need the bits of float values. 64 bit values are two 32 bit
+    // words, the lower one first (all supported platforms are little endian).
+    let WordType = nBytes === 1 ? Uint8Array : (nBytes === 2 ? Uint16Array : Uint32Array);
+    let words = new WordType(data.buffer, data.byteOffset, data.byteLength / WordType.BYTES_PER_ELEMENT);
+    let [t0, t1, t2, t3] = CRC_TABLES;
+    let crc = -1;
+    for (let z = 0; z < size[2]; ++z) {
+      for (let y = 0; y < size[1]; ++y) {
+        let start = offset + y * stride[1] + z * stride[2];
+        let end = start + size[0];
+        if (nBytes === 1) {
+          for (let i = start; i < end; ++i) {
+            crc = t0[(crc ^ words[i]) & 255] ^ (crc >>> 8);
+          }
+        } else if (nBytes === 2) {
+          for (let i = start; i < end; ++i) {
+            let v = words[i];
+            crc ^= (v >>> 8) | ((v & 255) << 8);
+            crc = t1[crc & 255] ^ t0[(crc >>> 8) & 255] ^ (crc >>> 16);
+          }
+        } else {
+          let swap = nBytes === 8 ? 1 : 0;
+          for (let i = start << swap, n = end << swap; i < n; ++i) {
+            let v = words[i ^ swap];
+            crc ^= (v >>> 24) | ((v >>> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24);
+            crc = t3[crc & 255] ^ t2[(crc >>> 8) & 255] ^ t1[(crc >>> 16) & 255] ^ t0[crc >>> 24];
+          }
+        }
+      }
+    }
+    return ~crc >>> 0;
+  };
+
   WritableStack.EVENT_WRITABLE_STACK_ADDED = 'writable_stack_added';
   WritableStack.EVENT_WRITABLE_STACK_CHANGED = 'writable_stack_changed';
   WritableStack.EVENT_WRITABLE_STACK_DELETED = 'writable_stack_deleted';
   // The back-end updated blocks from finer scale levels in the background:
-  // writable stack ID, list of blocks ({scale_level, grid_position, etag}) and
-  // whether no more updates are pending.
+  // writable stack ID, list of blocks ({scale_level, grid_position, etag,
+  // checksum}) and whether no more updates are pending.
   WritableStack.EVENT_BLOCKS_UPDATED = 'writable_stack_blocks_updated';
   CATMAID.asEventSource(WritableStack);
 
@@ -395,16 +461,21 @@
    * so that all layers showing it update, also on other scale levels. Edited
    * blocks are pinned in the cache and are sent to the back-end with their
    * state identifier (ETag) and a mask of the changed voxels. Only the region
-   * of a block that contains its changed voxels is sent. The back-end updates all other scale levels. If a block changed on the server in the
-   * meantime, the local changes of this block are discarded.
+   * of a block that contains its changed voxels is sent. The back-end updates
+   * all other scale levels. If a block changed on the server in the meantime,
+   * the local changes of this block are discarded.
    *
    * Sync requests are sent one after the other, each with the blocks of one
    * scale level.
    *
    * The back-end can update coarser scale levels in the background after a
-   * save. It sends a message for updated blocks (EVENT_BLOCKS_UPDATED), which
-   * are reloaded then. Without message (e.g. without WebSockets connection),
-   * they are reloaded after some time.
+   * save. It sends a message for updated blocks (EVENT_BLOCKS_UPDATED).
+   * Without message (e.g. without WebSockets connection), they are reloaded
+   * after some time.
+   *
+   * Cached blocks of other scale levels usually contain the changes already
+   * (see _propagateDisplay()). They are only reloaded after an update if their
+   * data doesn't have the checksum that the back-end sent along.
    */
   class WritableStackEditor {
     constructor(projectId, writableStack, tileSource, downsampleFactors) {
@@ -434,6 +505,11 @@
       // background: {level, min, max} (both inclusive) in voxels of the level.
       this._outdatedRegions = [];
       this._outdatedTimeout = null;
+      // Cached blocks that were updated on the server and still have to be
+      // compared to it, by block key: {level, position, etag, checksum,
+      // waiting}. Waiting blocks differ, but also contain unsaved changes.
+      this._updatedBlocks = new Map();
+      this._checkTimeout = null;
 
       CATMAID.asEventSource(this);
       WritableStack.on(WritableStack.EVENT_BLOCKS_UPDATED, this._handleUpdatedBlocks, this);
@@ -540,6 +616,11 @@
       if (entry) return Promise.resolve(entry);
       let loading = this._loading.get(key);
       if (loading) return loading;
+
+      // Changes need to be based on a known server version of the block.
+      if (this._updatedBlocks.has(key)) {
+        this._checkUpdatedBlock(key, false);
+      }
 
       let {blockSize} = this.levelInfo(level);
       loading = this.cache.readBlock(level, ...position)
@@ -709,8 +790,8 @@
 
     /**
      * Show changes on other scale levels right away, using cached blocks
-     * only. The back-end computes the stored data the same way and the
-     * affected blocks are reloaded after a sync.
+     * only. The back-end computes the stored data the same way. After a sync,
+     * affected blocks are only reloaded if they differ from it.
      */
     _propagateDisplay(level, coords, values) {
       let changedBlocks = new Set();
@@ -825,6 +906,7 @@
           .filter(e => e.version !== e.savedVersion);
       if (unsaved.length === 0) {
         this._setState(WritableStackEditor.STATE_SAVED);
+        this._checkWaitingBlocks();
         return Promise.resolve();
       }
 
@@ -960,7 +1042,7 @@
       let sent = new Set(batch);
       let rebases = [];
       if (background) {
-        this._expectBlockUpdates(level, batch);
+        this._expectBlockUpdates(batch);
       }
       for (let written of blocks) {
         let position = written.grid_position;
@@ -976,7 +1058,8 @@
           entry.outdated = false;
           if (outdated && entry.version === entry.savedVersion) {
             this._edits.delete(key);
-            this.cache.evict(written.scale_level, ...position);
+            this.cache.unpin(written.scale_level, ...position);
+            this._blockUpdated(written);
           } else if (outdated) {
             rebases.push(this._rebase(entry));
           } else if (entry.version === entry.savedVersion) {
@@ -990,8 +1073,8 @@
           // This block also has unsaved changes on another scale level.
           rebases.push(this._rebase(entry));
         } else if (!this._loading.has(key)) {
-          // Reload derived blocks of other scale levels.
-          this.cache.evict(written.scale_level, ...position);
+          // Derived blocks of other scale levels
+          this._blockUpdated(written);
         }
       }
       return Promise.all(rebases);
@@ -1027,15 +1110,8 @@
      * Remember that the coarser scale levels of saved blocks are updated in
      * the background, to reload them if no message arrives.
      */
-    _expectBlockUpdates(level, batch) {
-      let {blockSize} = this.levelInfo(level);
-      for (let {position, box} of batch) {
-        this._outdatedRegions.push({
-          level,
-          min: box.min.map((c, d) => c + position[d] * blockSize[d]),
-          max: box.max.map((c, d) => c + position[d] * blockSize[d]),
-        });
-      }
+    _expectBlockUpdates(batch) {
+      this._outdatedRegions.push(...this._editedRegions(batch));
       this._restartOutdatedTimeout();
     }
 
@@ -1052,6 +1128,123 @@
       if (this.destroyed) {
         WritableStack.off(WritableStack.EVENT_BLOCKS_UPDATED, this._handleUpdatedBlocks, this);
       }
+      this._checkWaitingBlocks();
+    }
+
+    /**
+     * Handle a new server version of a cached block without own edits. It is
+     * reloaded, unless its data is the same already. This is checked soon, but
+     * not right away, because it takes some milliseconds for big blocks.
+     */
+    _blockUpdated({scale_level: level, grid_position: position, etag, checksum}) {
+      let key = WritableStackEditor.blockKey(level, position);
+      this._updatedBlocks.delete(key);
+      if (typeof checksum !== 'number' || !this.cache.getCached(level, ...position)) {
+        this.cache.evict(level, ...position);
+        return;
+      }
+      this._updatedBlocks.set(key, {level, position, etag, checksum, waiting: false});
+      this._scheduleBlockChecks();
+    }
+
+    _scheduleBlockChecks() {
+      if (this._checkTimeout !== null) return;
+      this._checkTimeout = window.setTimeout(() => {
+        this._checkTimeout = null;
+        let start = performance.now();
+        for (let [key, {waiting}] of this._updatedBlocks) {
+          if (waiting) continue;
+          if (performance.now() - start > WritableStackEditor.MAX_CHECK_TIME) {
+            // Let the browser handle input and draw in between.
+            this._scheduleBlockChecks();
+            return;
+          }
+          this._checkUpdatedBlock(key);
+        }
+      }, 0);
+    }
+
+    /**
+     * Check blocks again that contained unsaved changes.
+     */
+    _checkWaitingBlocks() {
+      if (this._updatedBlocks.size === 0) return;
+      for (let updated of this._updatedBlocks.values()) {
+        updated.waiting = false;
+      }
+      this._scheduleBlockChecks();
+    }
+
+    /**
+     * Compare a cached block to its new server version. If it has the same
+     * data, only its state identifier is updated. Otherwise it is reloaded.
+     * If it can differ because it already shows changes that aren't part of
+     * this server version, it is checked again later, unless `wait` is false.
+     */
+    _checkUpdatedBlock(key, wait = true) {
+      let updated = this._updatedBlocks.get(key);
+      let {level, position, etag, checksum} = updated;
+      this._updatedBlocks.delete(key);
+      let block = this.cache.getCached(level, ...position);
+      if (!block || this.cache.getStateID(level, ...position) === etag) return;
+
+      if (this._edits.has(key) || this._loading.has(key)) {
+        this._reloadBlock(level, position);
+        return;
+      }
+      let {dims, blockSize} = this.levelInfo(level);
+      let size = blockSize.map((b, d) => Math.min(b, dims[d] - position[d] * b));
+      if (WritableStack.blockChecksum(block, size) === checksum) {
+        this.cache.setStateID(level, ...position, etag);
+      } else if (wait && this._hasPendingChanges(level, position)) {
+        updated.waiting = true;
+        this._updatedBlocks.set(key, updated);
+      } else {
+        this.cache.evict(level, ...position);
+      }
+    }
+
+    /**
+     * The regions of edited blocks that contain their changed voxels: {level,
+     * min, max} (both inclusive) in voxels of the level.
+     */
+    _editedRegions(entries) {
+      return entries.map(({level, position, box}) => {
+        let {blockSize} = this.levelInfo(level);
+        return {
+          level,
+          min: box.min.map((c, d) => c + position[d] * blockSize[d]),
+          max: box.max.map((c, d) => c + position[d] * blockSize[d]),
+        };
+      });
+    }
+
+    /**
+     * Whether a block contains voxels of a region that can be on another scale
+     * level.
+     */
+    _overlapsRegion(level, position, region) {
+      let {blockSize} = this.levelInfo(level);
+      let coarse = Math.max(level, region.level);
+      // Compare both in voxels of the finer scale level.
+      let blockRatio = level === coarse ? this.ratio(level, region.level) : [1, 1, 1];
+      let regionRatio = level === coarse ? [1, 1, 1] : this.ratio(region.level, level);
+      return position.every((p, d) => {
+        let size = blockSize[d] * blockRatio[d];
+        return (region.max[d] + 1) * regionRatio[d] > p * size &&
+            region.min[d] * regionRatio[d] < (p + 1) * size;
+      });
+    }
+
+    /**
+     * Whether a block can show changes that aren't saved yet or that aren't
+     * part of this scale level on the server yet.
+     */
+    _hasPendingChanges(level, position) {
+      let unsaved = Array.from(this._edits.values()).filter(e => e.version !== e.savedVersion);
+      return this._editedRegions(unsaved)
+          .concat(this._outdatedRegions.filter(r => r.level < level))
+          .some(region => this._overlapsRegion(level, position, region));
     }
 
     /**
@@ -1060,6 +1253,7 @@
      */
     _reloadBlock(level, position) {
       let key = WritableStackEditor.blockKey(level, position);
+      this._updatedBlocks.delete(key);
       let entry = this._edits.get(key);
       if (entry && entry.sending !== null) {
         entry.outdated = true;
@@ -1076,11 +1270,17 @@
 
     _handleUpdatedBlocks(writableStackId, blocks, done) {
       if (writableStackId !== this.writableStack.id) return;
-      for (let {scale_level, grid_position, etag} of blocks) {
-        let entry = this._edits.get(WritableStackEditor.blockKey(scale_level, grid_position));
-        let current = entry ? entry.etag : this.cache.getStateID(scale_level, ...grid_position);
-        if (current !== etag) {
-          this._reloadBlock(scale_level, grid_position);
+      for (let block of blocks) {
+        let {scale_level: level, grid_position: position, etag} = block;
+        let key = WritableStackEditor.blockKey(level, position);
+        let entry = this._edits.get(key);
+        let current = entry ? entry.etag : this.cache.getStateID(level, ...position);
+        if (current === etag) {
+          this._updatedBlocks.delete(key);
+        } else if (entry || this._loading.has(key)) {
+          this._reloadBlock(level, position);
+        } else if (this.cache.has(level, ...position)) {
+          this._blockUpdated(block);
         }
       }
       if (done) {
@@ -1100,13 +1300,7 @@
       for (let key of this.cache.cachedBlockKeys()) {
         let [level, ...position] = key.split('/').map(Number);
         let isOutdated = regions.some(region => {
-          if (level <= region.level) return false;
-          let ratio = this.ratio(level, region.level);
-          let {blockSize} = this.levelInfo(level);
-          return position.every((p, d) => {
-            let size = blockSize[d] * ratio[d];
-            return region.max[d] >= p * size && region.min[d] < (p + 1) * size;
-          });
+          return level > region.level && this._overlapsRegion(level, position, region);
         });
         if (isOutdated) this._reloadBlock(level, position);
       }
@@ -1136,6 +1330,7 @@
      * Reload all cached blocks without unsaved changes from the server.
      */
     reloadUnchanged() {
+      this._updatedBlocks.clear();
       for (let key of this.cache.cachedBlockKeys()) {
         if (this._edits.has(key) || this._loading.has(key)) continue;
         let [l, x, y, z] = key.split('/').map(Number);
@@ -1164,6 +1359,9 @@
   // Time in ms after which coarser scale levels are reloaded after a save, if
   // there was no message about their background update.
   WritableStackEditor.BLOCK_UPDATE_TIMEOUT = 15000;
+  // Time in ms after which comparing updated blocks to their server version is
+  // interrupted, so that the browser stays responsive.
+  WritableStackEditor.MAX_CHECK_TIME = 10;
   // Number of finer scale levels that are updated right away while painting.
   WritableStackEditor.MAX_DISPLAY_LEVELS = 3;
 

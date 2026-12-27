@@ -44,7 +44,8 @@
   all scale levels in parallel (new setting `WRITABLE_STACK_BLOCK_THREADS`, 4
   by default). With Celery, coarser scale levels are updated in the background
   after a save. This can be disabled with the new setting
-  `WRITABLE_STACK_BACKGROUND_SCALE_LEVELS`.
+  `WRITABLE_STACK_BACKGROUND_SCALE_LEVELS`. Blocks of other scale levels aren't
+  loaded again after a save anymore, if the browser already has the same data.
 
 ### Bug fixes
 

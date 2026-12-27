@@ -157,6 +157,21 @@ def decode_n5_block(data: bytes, dtype: str, compression: Dict[str, Any],
             .transpose().astype(np_dtype.newbyteorder('='))
 
 
+def block_checksum(data: bytes, compression: Dict[str, Any]) -> Optional[int]:
+    """The CRC32 checksum of the uncompressed voxel data (big endian, first
+    dimension fastest) of a block encoded by encode_n5_block(). Clients use it
+    to find out if they have the same data already. Returns None if it isn't
+    available without decompressing the block (zlib streams).
+    """
+    if compression.get('type', 'raw') == 'raw':
+        ndim = struct.unpack_from('>H', data, 2)[0]
+        return zlib.crc32(memoryview(data)[4 + 4 * ndim:])
+    if compression.get('useZlib'):
+        return None
+    # A gzip stream ends with the checksum and the size of its data.
+    return struct.unpack('<I', data[-8:-4])[0]
+
+
 def label_mode(values: np.ndarray, valid: np.ndarray) -> np.ndarray:
     """For each row, return the most frequent of its valid values. Ties are
     broken in favor of non-zero (non-background) labels and then the smaller
@@ -301,6 +316,8 @@ class LabelVolume:
         self._derived: Set[BlockKey] = set()
         # State identifiers of the blocks written by `flush()`
         self._written_etags: Dict[BlockKey, str] = {}
+        # Checksums of their data, see block_checksum()
+        self._written_checksums: Dict[BlockKey, Optional[int]] = {}
 
     @staticmethod
     def _read_json(path):
@@ -328,6 +345,16 @@ class LabelVolume:
             return etag
         data = read_locked(self.block_path(level, grid_position))
         return None if data is None else make_etag(data)
+
+    def written_block_info(self, level: int, grid_position) -> Dict[str, Any]:
+        """Describe the new state of a block written by `flush()` for clients."""
+        key = block_key(level, grid_position)
+        return {
+            'scale_level': key[0],
+            'grid_position': list(key[1:]),
+            'etag': self._written_etags[key],
+            'checksum': self._written_checksums[key],
+        }
 
     def is_valid_block(self, level: int, grid_position) -> bool:
         if level < 0 or level >= len(self.levels) or len(grid_position) != 3:
@@ -751,6 +778,8 @@ class LabelVolume:
         for key, data in zip(keys, self._map(self._encode_block, keys)):
             write_locked(self.block_path(key[0], key[1:]), data)
             self._written_etags[key] = make_etag(data)
+            self._written_checksums[key] = block_checksum(
+                    data, self.levels[key[0]].compression)
         self._dirty.clear()
         self._derived.clear()
         return [(key[0], list(key[1:])) for key in keys]

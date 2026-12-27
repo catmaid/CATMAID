@@ -346,7 +346,7 @@ QUnit.test('Painting sends only changed regions of blocks', function(assert) {
     projectId: 1, writableStack: {id: 1, name: 'Test'}, cache,
     downsampleFactors: [{x: 1, y: 1, z: 1}], syncDelay: 1e6, _edits: new Map(),
     _loading: new Map(), _syncTimeout: null, _sync: null, _failedSyncs: 0, _location: null,
-    destroyed: false,
+    destroyed: false, _updatedBlocks: new Map(), _outdatedRegions: [], _checkTimeout: null,
     tileSource: {
       dataType: () => 'uint32',
       numScaleLevels: () => 1,
@@ -500,6 +500,195 @@ QUnit.test('Painting with background updates of scale levels', function(assert) 
       assert.strictEqual(evicted.length, 1, 'and no more afterwards');
       done();
     })
+    .catch(error => {
+      assert.ok(false, error.stack);
+      done();
+    });
+});
+
+QUnit.test('Painting block checksums', function(assert) {
+  // The expected checksums were computed with Python's zlib.crc32() from the
+  // big endian data.
+  let size = [2, 3, 4], stride = [1, 2, 6];
+  let range = (ArrayType, f) => ArrayType.from({length: 24}, (_, i) => f(i));
+  let expected = [
+    [range(Uint8Array, i => i), 2190845590, 1759607344],
+    [range(Uint16Array, i => i * 300), 3880188364, 745646528],
+    [range(Uint32Array, i => i * 70000), 2429774187, 1559341291],
+    [range(BigUint64Array, i => BigInt(i) * BigInt(8589934597)), 4086917355, 558524327],
+    [range(Float32Array, i => i * 0.37), 1086193649, 965869223],
+  ];
+  let checksum = CATMAID.WritableStack.blockChecksum;
+  for (let [data, full, clipped] of expected) {
+    let name = data.constructor.name;
+    let block = new nj.NdArray(nj.ndarray(data, size, stride));
+    assert.strictEqual(checksum(block, size), full, `${name}: whole block`);
+    assert.strictEqual(checksum(block, [1, 3, 2]), clipped, `${name}: part of a block`);
+    assert.strictEqual(checksum(block, [2, 3, 5]), undefined, `${name}: too small block`);
+    // Data that starts within its buffer, like the one from WebAssembly
+    let shifted = new data.constructor(27);
+    shifted.set(data, 3);
+    block = new nj.NdArray(nj.ndarray(shifted.subarray(3), size, stride));
+    assert.strictEqual(checksum(block, size), full, `${name}: with buffer offset`);
+  }
+  let transposed = new nj.NdArray(nj.ndarray(new Uint8Array(24), size, [12, 4, 1]));
+  assert.strictEqual(checksum(transposed, size), undefined, 'other memory layouts');
+});
+
+QUnit.test('Painting reloads only blocks that differ from the server', function(assert) {
+  let done = assert.async();
+  let WS = CATMAID.WritableStack, Editor = CATMAID.WritableStackEditor;
+  let wait = () => new Promise(resolve => window.setTimeout(resolve, 20));
+  let blockSize = [4, 4, 1];
+  let makeBlock = (...values) => {
+    let data = new Uint32Array(16);
+    values.forEach(([i, v]) => { data[i] = v; });
+    return new nj.NdArray(nj.ndarray(data, blockSize, [1, 4, 16]));
+  };
+  let checksum = (...values) => WS.blockChecksum(makeBlock(...values), blockSize);
+  let update = (level, etag, sum) =>
+      ({scale_level: level, grid_position: [0, 0, 0], etag, checksum: sum});
+
+  let blocks = new Map(), etags = new Map(), evicted = [];
+  let k = key => key.join('/');
+  let cache = {
+    readBlock: (...key) => Promise.resolve(blocks.get(k(key))),
+    getCached: (...key) => blocks.get(k(key)),
+    getStateID: (...key) => etags.get(k(key)),
+    setStateID: (l, x, y, z, etag) => etags.set(k([l, x, y, z]), etag),
+    has: (...key) => blocks.has(k(key)),
+    evict: (...key) => {
+      evicted.push(k(key));
+      blocks.delete(k(key));
+      etags.delete(k(key));
+    },
+    cachedBlockKeys: () => new Set(blocks.keys()),
+    setBlock: (l, x, y, z, block) => blocks.set(k([l, x, y, z]), block),
+    blockChanged: () => {}, unpin: () => {},
+  };
+  let load = () => {
+    evicted = [];
+    for (let level of [0, 1, 2]) {
+      blocks.set(`${level}/0/0/0`, makeBlock());
+      etags.set(`${level}/0/0/0`, 'A');
+    }
+  };
+  load();
+
+  let originalGet = CATMAID.ImageBlock.GlobalCacheManager.get;
+  CATMAID.ImageBlock.GlobalCacheManager.get = () => cache;
+  let editor = new Editor(1, {id: 5, name: 'Test'}, {
+    dataType: () => 'uint32',
+    numScaleLevels: () => 3,
+    datasetAttributes: [16, 8, 4].map(n =>
+        ({get_dimensions: () => [n, n, 1], get_block_size: () => blockSize})),
+  }, [{x: 1, y: 1, z: 1}, {x: 2, y: 2, z: 1}, {x: 4, y: 4, z: 1}]);
+  CATMAID.ImageBlock.GlobalCacheManager.get = originalGet;
+  editor.syncDelay = 1e6;
+  let respond;
+  editor._sendBlocks = function(level, batch) {
+    batch.forEach(e => e.sending = e.version);
+    return new Promise(resolve => { respond = resolve; })
+        .then(result => this._handleWritten(level, batch, result));
+  };
+
+  // Two of four voxels: the label wins on level one, but not on level two.
+  let square = [[0, 0, 0], [1, 0, 0]];
+  let saved;
+  editor.paint(0, square, 7)
+    .then(() => {
+      saved = editor.sync();
+      respond({blocks: [update(0, 'B', checksum([0, 7], [1, 7])),
+          update(1, 'B', checksum([0, 7])), update(2, 'B', checksum([5, 1]))]});
+      return saved.then(wait);
+    })
+    .then(() => {
+      assert.deepEqual(evicted, ['2/0/0/0'], 'only the block with other data is reloaded');
+      assert.strictEqual(blocks.get('1/0/0/0').get(0, 0, 0), 7, 'the other block shows the stroke');
+      assert.strictEqual(etags.get('1/0/0/0'), 'B', 'and has the new state');
+      assert.strictEqual(editor._updatedBlocks.size, 0, 'nothing left to check');
+
+      // More is painted while a save is running.
+      load();
+      return editor.paint(0, square, 7);
+    })
+    .then(() => {
+      saved = editor.sync();
+      return editor.paint(0, [[2, 0, 0], [3, 0, 0]], 8);
+    })
+    .then(() => {
+      let respondFirst = respond;
+      respondFirst({blocks: [update(0, 'B'), update(1, 'B', checksum([0, 7]))]});
+      return wait();
+    })
+    .then(() => {
+      assert.deepEqual(evicted, [], 'a block with newer unsaved changes is kept');
+      assert.strictEqual(etags.get('1/0/0/0'), 'A', 'with its old state');
+      assert.ok(editor._updatedBlocks.get('1/0/0/0').waiting, 'it is checked again later');
+      respond({blocks: [update(0, 'C'), update(1, 'C', checksum([0, 7], [1, 8]))]});
+      return saved.then(wait);
+    })
+    .then(() => {
+      assert.deepEqual(evicted, [], 'not reloaded after the second save');
+      assert.strictEqual(etags.get('1/0/0/0'), 'C', 'it has the latest state');
+
+      // The second save doesn't change the waiting block, which differs.
+      load();
+      return editor.paint(0, square, 7);
+    })
+    .then(() => { saved = editor.sync(); return editor.paint(0, [[2, 0, 0]], 8); })
+    .then(() => {
+      respond({blocks: [update(0, 'B'), update(1, 'B', checksum([0, 7], [5, 1]))]});
+      return wait();
+    })
+    .then(() => {
+      assert.deepEqual(evicted, [], 'waits for the unsaved changes');
+      respond({blocks: [update(0, 'C')]});
+      return saved.then(wait);
+    })
+    .then(() => {
+      assert.deepEqual(evicted, ['1/0/0/0'], 'reloaded once everything is saved');
+
+      // Painting on a scale level whose block wasn't compared yet
+      load();
+      blocks.set('1/0/0/0', makeBlock([3, 9]));
+      editor._blockUpdated(update(1, 'B', checksum()));
+      editor._blockUpdated(update(2, 'B', checksum()));
+      let painted = editor.paint(1, [[0, 0, 0]], 5);
+      assert.deepEqual(evicted, ['1/0/0/0'], 'it is compared right away and reloaded');
+      return painted.then(() => editor.paint(2, [[1, 1, 0]], 5));
+    })
+    .then(() => {
+      assert.strictEqual(editor._edits.get('2/0/0/0').etag, 'B', 'edits use the new state');
+      editor._edits.clear();
+      window.clearTimeout(editor._syncTimeout);
+      editor._syncTimeout = null;
+
+      // Background updates
+      load();
+      return editor.paint(0, square, 7);
+    })
+    .then(() => {
+      saved = editor.sync();
+      respond({background: true, blocks: [update(0, 'B')]});
+      return saved;
+    })
+    .then(() => {
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, [update(1, 'B', checksum([0, 7]))], false);
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, [update(2, 'B', checksum([5, 1]))], false);
+      return wait();
+    })
+    .then(() => {
+      assert.strictEqual(etags.get('1/0/0/0'), 'B', 'same data after a background update');
+      assert.deepEqual(evicted, [], 'other data can be from before the last save');
+      WS.trigger(WS.EVENT_BLOCKS_UPDATED, 5, [], true);
+      return wait();
+    })
+    .then(() => {
+      assert.deepEqual(evicted, ['2/0/0/0'], 'reloaded after the last update');
+      return editor.destroy();
+    })
+    .then(done)
     .catch(error => {
       assert.ok(false, error.stack);
       done();

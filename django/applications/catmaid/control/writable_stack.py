@@ -690,11 +690,8 @@ def update_pending_scale_levels(writable_stack_id: int, single_level: bool = Fal
         msg_user(writable_stack.user_id, 'writable-stack-blocks-changed', {
             'project_id': writable_stack.project_id,
             'writable_stack_id': writable_stack.id,
-            'blocks': [{
-                'scale_level': level,
-                'grid_position': grid_position,
-                'etag': volume.block_etag(level, grid_position),
-            } for level, grid_position in written],
+            'blocks': [volume.written_block_info(level, grid_position)
+                       for level, grid_position in written],
             'done': not has_more,
         })
     except Exception as e:
@@ -731,7 +728,8 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
     The write fails with status 409 (BlockStateMatchingError), if the state
     identifier (ETag) of any of the blocks doesn't match its current one, and
     nothing is written then. The response lists the new state identifiers of
-    all written blocks.
+    all written blocks and the checksums of their data, so that clients only
+    have to load blocks they don't have already.
 
     Coarser scale levels are updated by a Celery task shortly afterwards, if
     Celery is available and WRITABLE_STACK_BACKGROUND_SCALE_LEVELS isn't
@@ -890,11 +888,8 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
         result_blocks: Dict[BlockKey, Dict[str, Any]] = {}
         for level_index, grid_position in written:
-            result_blocks[block_key(level_index, grid_position)] = {
-                'scale_level': level_index,
-                'grid_position': grid_position,
-                'etag': volume.block_etag(level_index, grid_position),
-            }
+            result_blocks[block_key(level_index, grid_position)] = \
+                    volume.written_block_info(level_index, grid_position)
         # Report the state of all sent blocks, also if nothing changed.
         for grid_position, _, _, _ in decoded:
             key = block_key(scale_level, grid_position)

@@ -20,7 +20,9 @@ from django.test import override_settings
 from guardian.shortcuts import assign_perm
 
 from catmaid.control.writable_stack import (ADVISORY_LOCK_NAMESPACE,
-        decode_n5_block, get_writable_stack_path, label_mode, stream_n5_zip)
+        LabelVolume, decode_n5_block, get_writable_stack_path, label_mode,
+        stream_n5_zip)
+from catmaid.control.writable_stack import encode_n5_block as encode_dataset_block
 from catmaid.fields import Double3D, Integer3D
 from catmaid.models import (Project, ProjectStack, Stack, User,
         WritableStack, WritableStackShare)
@@ -70,15 +72,18 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         return json.loads(response.content.decode('utf-8'))
 
     def write(self, ws_id, scale_level, blocks, dtype='uint32', location=None):
-        """Blocks are tuples of grid position, etag, data and mask."""
+        """Blocks are tuples of grid position, etag, data, mask and optionally
+        the offset of the data and mask in the block.
+        """
         data = {
             'scale_level': scale_level,
-            'blocks': json.dumps([{'grid_position': list(b[0]), 'etag': b[1]}
+            'blocks': json.dumps([{'grid_position': list(b[0]), 'etag': b[1],
+                                   **({'offset': b[4]} if len(b) > 4 else {})}
                                   for b in blocks]),
         }
         if location is not None:
             data['location'] = location if isinstance(location, str) else json.dumps(location)
-        for i, (_, _, block, mask) in enumerate(blocks):
+        for i, (_, _, block, mask, *_) in enumerate(blocks):
             data[f'block{i}'] = SimpleUploadedFile(f'block{i}', encode_n5_block(block, dtype))
             data[f'mask{i}'] = SimpleUploadedFile(f'mask{i}', encode_n5_block(mask, 'uint8'))
         return self.client.post(f'/{self.test_project_id}/writable-stacks/{ws_id}/blocks', data)
@@ -112,6 +117,103 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         with self.assertRaises(ValueError):
             decode_n5_block(encode_n5_block(data, 'uint64'), 'uint64',
                             {'type': 'gzip'}, 12)
+
+    def test_encode_n5_block(self):
+        # A block at the edge of the dataset, i.e. smaller than the block size
+        data = np.arange(24).reshape((4, 3, 2))
+        for dtype in ('uint8', 'uint16', 'uint32', 'uint64', 'float32'):
+            block = data.astype(dtype) * (2**40 if dtype == 'uint64' else 1)
+            for compression in ({'type': 'gzip', 'level': -1}, {'type': 'raw'},
+                                {'type': 'gzip', 'useZlib': True}):
+                # The memory layout must not matter.
+                for order in ('C', 'F'):
+                    encoded = encode_dataset_block(np.array(block, order=order),
+                                                   dtype, compression)
+                    decoded = decode_n5_block(encoded, dtype, compression, 24)
+                    self.assertEqual(np.dtype(dtype), decoded.dtype)
+                    self.assertTrue(np.array_equal(block, decoded))
+        with self.assertRaises(ValueError):
+            encode_dataset_block(data, 'uint32', {'type': 'lz4'})
+
+    def test_write_block_regions(self):
+        """Regions of blocks give the same result as full blocks on all scale
+        levels, for all data types and with and without threads. Blocks are
+        compatible with pyn5 in both directions.
+        """
+        self.fake_authentication()
+        rng = np.random.RandomState(0)
+        for dtype, n_threads in (('uint8', 1), ('uint16', 4), ('uint32', 4),
+                                 ('uint32', 1), ('uint64', 4), ('float32', 4)):
+            with override_settings(WRITABLE_STACK_BLOCK_THREADS=n_threads):
+                # The stack has 20x12x3 voxels, blocks at the end are cut off.
+                full = self.create_writable_stack(dtype, block_size=(8, 8, 2))
+                cropped = self.create_writable_stack(dtype, block_size=(8, 8, 2))
+                # Existing data, written by pyn5
+                existing = np.asfortranarray(rng.randint(0, 3, (20, 12, 3)).astype(dtype))
+                for ws in (full, cropped):
+                    pyn5.open(get_writable_stack_path(ws['path']), 'volumes/main/s0',
+                              dtype.upper(), False).write_ndarray([0, 0, 0], existing, 0)
+
+                expected = existing.copy()
+                full_blocks, cropped_blocks = [], []
+                volume = LabelVolume(get_writable_stack_path(full['path']), 'volumes/main')
+                for position, offset, size in (((0, 0, 0), [1, 2, 0], (5, 3, 2)),
+                                               ((1, 0, 0), [0, 7, 1], (8, 1, 1)),
+                                               # Partly outside of the stack
+                                               ((2, 1, 1), [2, 1, 0], (6, 7, 2))):
+                    block = np.zeros((8, 8, 2), dtype=dtype)
+                    mask = np.zeros((8, 8, 2), dtype=np.uint8)
+                    region = tuple(slice(o, o + n) for o, n in zip(offset, size))
+                    block[region] = rng.randint(0, 5, size)
+                    mask[region] = rng.randint(0, 2, size)
+                    etag = volume.block_etag(0, position)
+                    full_blocks.append((position, etag, block, mask))
+                    cropped_blocks.append((position, etag, block[region], mask[region], offset))
+                    for x, y, z in np.argwhere(mask):
+                        voxel = (position[0] * 8 + x, position[1] * 8 + y, position[2] * 2 + z)
+                        if voxel[0] < 20 and voxel[1] < 12 and voxel[2] < 3:
+                            expected[voxel] = block[x, y, z]
+
+                results = []
+                for ws, blocks in ((full, full_blocks), (cropped, cropped_blocks)):
+                    response = self.write(ws['id'], 0, blocks, dtype)
+                    self.assertStatus(response)
+                    results.append(json.loads(response.content.decode('utf-8')))
+                self.assertEqual(results[0], results[1])
+                self.assertEqual(int((expected != existing).sum()), results[1]['n_changed_voxels'])
+                self.assertTrue(np.array_equal(expected, self.read_level(cropped, 0)))
+                for level in (1, 2):
+                    self.assertTrue(np.array_equal(self.read_level(full, level),
+                                                   self.read_level(cropped, level)))
+                # The returned states are the ones of the written files.
+                volume = LabelVolume(get_writable_stack_path(cropped['path']), 'volumes/main')
+                for b in results[1]['blocks']:
+                    self.assertEqual(volume.block_etag(b['scale_level'], b['grid_position']),
+                                     b['etag'])
+
+    def test_invalid_block_regions(self):
+        self.fake_authentication()
+        ws = self.create_writable_stack()
+        data = np.ones((2, 2, 1), dtype=np.uint32)
+        mask = np.ones((2, 2, 1), dtype=np.uint8)
+        for offset in ([-1, 0, 0], [3, 0, 0], [0, 3, 0], [0, 0, 1], [0, 0], 0, ['a', 0, 0]):
+            response = self.write(ws['id'], 0, [((0, 0, 0), None, data, mask, offset)])
+            self.assertEqual(400, response.status_code, offset)
+        # Without offset, only full blocks are allowed.
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, data, mask)])
+        self.assertEqual(400, response.status_code)
+        # The mask needs to have the size of the data.
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, data, mask[:1], [0, 0, 0])])
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(0, self.read_level(ws, 0).sum())
+
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, data, mask, [2, 2, 0])])
+        self.assertStatus(response)
+        self.assertEqual(4, self.read_level(ws, 0)[2:4, 2:4, 0].sum())
+        # A stale state is also found for regions.
+        response = self.write(ws['id'], 0, [((0, 0, 0), None, data, mask, [0, 0, 0])])
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(4, self.read_level(ws, 0).sum())
 
     def test_create_writable_stack(self):
         self.fake_authentication()

@@ -24,7 +24,8 @@ import struct
 import time
 import zipfile
 import zlib
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -92,6 +93,10 @@ ADVISORY_LOCK_NAMESPACE = 0x4e35
 # The maximum number of blocks a single write request can contain
 MAX_BLOCKS_PER_WRITE = 64
 
+# Default of the setting WRITABLE_STACK_BLOCK_THREADS, the number of threads
+# that read and compress the blocks of a write in parallel.
+DEFAULT_BLOCK_THREADS = 4
+
 # Writable stacks that are created from volumes in the background (see
 # catmaid.control.painting_volumes) have this "status" in their metadata until
 # they are complete. Their data can't be changed until then.
@@ -158,6 +163,41 @@ def read_locked(path: str) -> Optional[bytes]:
         return None
 
 
+def write_locked(path: str, data: bytes) -> None:
+    """Replace the content of a file while holding an exclusive lock, like
+    rust-n5 does it. This is the counterpart of read_locked().
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    with open(fd, 'r+b') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            # Truncate only with the lock, not when opening the file.
+            f.truncate(0)
+            f.write(data)
+            f.flush()
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def encode_n5_block(block: np.ndarray, dtype: str, compression: Dict[str, Any]) -> bytes:
+    """Encode an array whose axes are the N5 dimensions (x, y, z) in the N5
+    block format, the counterpart of decode_n5_block().
+    """
+    header = struct.pack(f'>HH{block.ndim}I', 0, block.ndim, *block.shape)
+    # N5 stores the first dimension fastest.
+    payload = block.astype(np.dtype(N5_DTYPES[dtype])).tobytes(order='F')
+    compression_type = compression.get('type', 'raw')
+    if compression_type == 'gzip':
+        # Window bits: 15 for a zlib header, +16 for a gzip header.
+        compressor = zlib.compressobj(compression.get('level', -1), zlib.DEFLATED,
+                                      15 if compression.get('useZlib') else 31)
+        payload = compressor.compress(payload) + compressor.flush()
+    elif compression_type != 'raw':
+        raise ValueError(f'Unsupported N5 compression: {compression_type}')
+    return header + payload
+
+
 def decode_n5_block(data: bytes, dtype: str, compression: Dict[str, Any],
                     max_num_elements: int) -> np.ndarray:
     """Decode a block in the N5 block format (header and compressed data, like
@@ -191,7 +231,8 @@ def decode_n5_block(data: bytes, dtype: str, compression: Dict[str, Any],
         raise ValueError(f'Expected {expected_length} bytes of block data, '
                          f'got {len(payload)}')
 
-    # N5 stores the first dimension fastest, i.e. the reversed shape in C order.
+    # N5 stores the first dimension fastest, i.e. the reversed shape in C
+    # order. The result keeps this memory layout (Fortran order).
     return np.frombuffer(payload, dtype=np_dtype).reshape(size[::-1]) \
             .transpose().astype(np_dtype.newbyteorder('='))
 
@@ -241,8 +282,9 @@ class ScaleLevel:
 
 class LabelVolume:
     """Block-wise access to all scale levels of the N5 dataset of a writable
-    stack. Blocks are read and written with pyn5 (rust-n5). Changed blocks are
-    kept in memory until `flush()` writes them.
+    stack. Blocks are kept in memory in the N5 memory layout (Fortran order).
+    Changed blocks are only written by `flush()`. Blocks are read and encoded
+    by multiple threads (zlib and NumPy release the GIL for most of it).
     """
 
     def __init__(self, root: str, dataset: str):
@@ -264,28 +306,37 @@ class LabelVolume:
         if not self.levels:
             raise ValueError(f'No scale levels found in dataset {dataset}')
 
-        self._datasets: Dict[int, Any] = {}
+        self.n_threads = max(1, int(getattr(settings, 'WRITABLE_STACK_BLOCK_THREADS',
+                                            DEFAULT_BLOCK_THREADS)))
         self._blocks: Dict[BlockKey, np.ndarray] = {}
         self._dirty: Set[BlockKey] = set()
+        # State identifiers of the blocks written by `flush()`
+        self._written_etags: Dict[BlockKey, str] = {}
 
     @staticmethod
     def _read_json(path):
         data = read_locked(path)
         return None if data is None else json.loads(data)
 
-    def _dataset(self, level: int):
-        ds = self._datasets.get(level)
-        if ds is None:
-            lvl = self.levels[level]
-            ds = pyn5.open(self.root, lvl.path, lvl.dtype.upper(), False)
-            self._datasets[level] = ds
-        return ds
+    def _map(self, func: Callable, items: List[Any]) -> List[Any]:
+        """Call a function for each item, in parallel if there are multiple.
+        The threads only live as long as this call, so nothing is shared
+        between forked server processes.
+        """
+        n_threads = min(self.n_threads, len(items))
+        if n_threads <= 1:
+            return [func(item) for item in items]
+        with ThreadPoolExecutor(n_threads) as executor:
+            return list(executor.map(func, items))
 
     def block_path(self, level: int, grid_position) -> str:
         return os.path.join(self.root, self.levels[level].path,
                             *[str(int(c)) for c in grid_position])
 
     def block_etag(self, level: int, grid_position) -> Optional[str]:
+        etag = self._written_etags.get(block_key(level, grid_position))
+        if etag is not None:
+            return etag
         data = read_locked(self.block_path(level, grid_position))
         return None if data is None else make_etag(data)
 
@@ -302,20 +353,36 @@ class LabelVolume:
         size = np.minimum(lvl.block_size, lvl.dims - offset)
         return offset, size
 
+    def _read_block(self, key: BlockKey) -> np.ndarray:
+        level, grid_position = key[0], key[1:]
+        lvl = self.levels[level]
+        block_size = tuple(lvl.block_size.tolist())
+        _, size = self._block_region(level, grid_position)
+        data = read_locked(self.block_path(level, grid_position))
+        stored = None if data is None else decode_n5_block(data, lvl.dtype,
+                lvl.compression, math.prod(block_size))
+        if stored is not None and stored.shape == block_size and \
+                np.array_equal(size, lvl.block_size):
+            return stored
+        block = np.zeros(block_size, dtype=np.dtype(lvl.dtype), order='F')
+        if stored is not None:
+            region = tuple(slice(0, min(a, int(b))) for a, b in zip(stored.shape, size))
+            block[region] = stored[region]
+        return block
+
+    def load_blocks(self, keys: Iterable[BlockKey]) -> None:
+        """Read blocks into memory that aren't there yet, in parallel."""
+        missing = [key for key in dict.fromkeys(keys) if key not in self._blocks]
+        for key, block in zip(missing, self._map(self._read_block, missing)):
+            self._blocks[key] = block
+
     def block(self, level: int, grid_position) -> np.ndarray:
         """A full size block (x, y, z), zero padded beyond the dataset
         dimensions. Missing blocks are all zero.
         """
         key = block_key(level, grid_position)
-        block = self._blocks.get(key)
-        if block is None:
-            lvl = self.levels[level]
-            block = np.zeros(lvl.block_size, dtype=np.dtype(lvl.dtype))
-            offset, size = self._block_region(level, grid_position)
-            data = self._dataset(level).read_ndarray(offset.tolist(), size.tolist())
-            block[:size[0], :size[1], :size[2]] = data
-            self._blocks[key] = block
-        return block
+        self.load_blocks([key])
+        return self._blocks[key]
 
     def written_blocks(self, level: int) -> np.ndarray:
         """Grid positions (N x 3) of the blocks of a scale level that have been
@@ -387,6 +454,7 @@ class LabelVolume:
         block_coords = coords // lvl.block_size
         unique_blocks, inverse = np.unique(block_coords, axis=0, return_inverse=True)
         inverse = inverse.reshape(-1)
+        self.load_blocks(block_key(level, p) for p in unique_blocks)
         for i, grid_position in enumerate(unique_blocks):
             selection = inverse == i
             local = coords[selection] - grid_position * lvl.block_size
@@ -402,6 +470,7 @@ class LabelVolume:
         block_coords = coords // lvl.block_size
         unique_blocks, inverse = np.unique(block_coords, axis=0, return_inverse=True)
         inverse = inverse.reshape(-1)
+        self.load_blocks(block_key(level, p) for p in unique_blocks)
         for i, grid_position in enumerate(unique_blocks):
             selection = inverse == i
             local = coords[selection] - grid_position * lvl.block_size
@@ -410,22 +479,27 @@ class LabelVolume:
             self._dirty.add(block_key(level, grid_position))
 
     def apply_masked_block(self, level: int, grid_position, data: np.ndarray,
-                           mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+                           mask: np.ndarray, start=(0, 0, 0)) -> Tuple[np.ndarray, np.ndarray]:
         """Set the voxels of a block where mask is non-zero to the values in
-        data. Both are full size blocks. Return the coordinates and values of
-        voxels whose value changed.
+        data. Both have the same size and cover the region of the block that
+        begins at the block voxel `start`. Return the coordinates and values
+        of voxels whose value changed.
         """
         block = self.block(level, grid_position)
         offset, size = self._block_region(level, grid_position)
-        in_bounds = np.zeros(block.shape, dtype=bool)
-        in_bounds[:size[0], :size[1], :size[2]] = True
-        changed = (mask != 0) & in_bounds & (block != data)
+        lo = np.array(start, dtype=np.int64)
+        # Ignore voxels beyond the dataset dimensions
+        extent = np.maximum(np.minimum(lo + data.shape, size) - lo, 0)
+        inside = tuple(slice(0, n) for n in extent)
+        data, mask = data[inside], mask[inside]
+        region = block[tuple(slice(a, a + n) for a, n in zip(lo, extent))]
+        changed = (mask != 0) & (region != data)
         local = np.argwhere(changed)
         values = data[changed].astype(block.dtype)
         if len(local):
-            block[changed] = values
+            region[changed] = values
             self._dirty.add(block_key(level, grid_position))
-        return local + offset, values
+        return local + lo + offset, values
 
     def set_block(self, level: int, grid_position, data: np.ndarray):
         """Replace a whole block (full size, values beyond the dataset
@@ -469,7 +543,13 @@ class LabelVolume:
             self.set_voxels(fine, *self._clip(fine, fine_coords, fine_values))
 
         changed = coords
+        loaded_until = level
         for coarse in range(level + 1, len(self.levels)):
+            if coarse > loaded_until:
+                # Each level depends on the one before, but the blocks can
+                # be read ahead: as many levels as there are threads.
+                loaded_until = min(coarse + self.n_threads, len(self.levels)) - 1
+                self._load_coarser_blocks(coarse - 1, changed, loaded_until)
             ratio = self._ratio(coarse, coarse - 1)
             coarse_coords = np.unique(changed // ratio, axis=0)
             coarse_coords, _ = self._clip(coarse, coarse_coords, coarse_coords[:, 0])
@@ -489,6 +569,18 @@ class LabelVolume:
                 break
             changed = coarse_coords[differs]
             self.set_voxels(coarse, changed, new_values[differs])
+
+    def _load_coarser_blocks(self, level: int, coords: np.ndarray, last_level: int):
+        """Load the blocks of all scale levels after `level`, up to and with
+        `last_level`, that contain the passed in voxels of `level`.
+        """
+        keys: List[BlockKey] = []
+        for coarse in range(level + 1, last_level + 1):
+            coords = np.unique(coords // self._ratio(coarse, coarse - 1), axis=0)
+            coords, _ = self._clip(coarse, coords, coords[:, 0])
+            blocks = np.unique(coords // self.levels[coarse].block_size, axis=0)
+            keys.extend(block_key(coarse, p) for p in blocks)
+        self.load_blocks(keys)
 
     def clear_cache(self):
         """Forget cached blocks without unwritten changes, e.g. to limit the
@@ -526,17 +618,21 @@ class LabelVolume:
         return n_changed, written
 
     def flush(self) -> List[Tuple[int, List[int]]]:
-        """Write all changed blocks with pyn5 and return their keys."""
-        written = []
-        for key in sorted(self._dirty):
-            level, grid_position = key[0], list(key[1:])
-            offset, size = self._block_region(level, grid_position)
-            block = self._blocks[key]
-            region = np.asfortranarray(block[:size[0], :size[1], :size[2]])
-            self._dataset(level).write_ndarray(offset.tolist(), region, 0)
-            written.append((level, grid_position))
+        """Write all changed blocks and return their keys. Nothing is written
+        if a block can't be encoded.
+        """
+        keys = sorted(self._dirty)
+        for key, data in zip(keys, self._map(self._encode_block, keys)):
+            write_locked(self.block_path(key[0], key[1:]), data)
+            self._written_etags[key] = make_etag(data)
         self._dirty.clear()
-        return written
+        return [(key[0], list(key[1:])) for key in keys]
+
+    def _encode_block(self, key: BlockKey) -> bytes:
+        lvl = self.levels[key[0]]
+        _, size = self._block_region(key[0], key[1:])
+        block = self._blocks[key][:size[0], :size[1], :size[2]]
+        return encode_n5_block(block, lvl.dtype, lvl.compression)
 
 
 def default_downsample_factors(stack: Stack) -> List[List[int]]:
@@ -1100,8 +1196,10 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
     Each block is sent as file in the N5 block format (`block<i>`), together
     with a uint8 N5 block (`mask<i>`) in which non-zero values mark the voxels
-    to write. Other voxels keep their current value. Both are full size blocks
-    of the scale level, encoded like the dataset (e.g. by n5-wasm).
+    to write. Other voxels keep their current value. Both are encoded like the
+    dataset (e.g. by n5-wasm) and are either full size blocks of the scale
+    level or only cover the region of the block that contains the voxels to
+    write. The position of this region in the block is its "offset" then.
 
     The write fails with status 409 (BlockStateMatchingError), if the state
     identifier (ETag) of any of the blocks doesn't match its current one, and
@@ -1118,6 +1216,8 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
       description: |
         JSON list of objects with the "grid_position" ([x, y, z]) and the
         "etag" (state identifier, null for blocks that don't exist yet) of each
+        block. If the data and mask of a block only cover a part of it, its
+        "offset" is the first voxel ([x, y, z]) of this part, relative to the
         block. The data of the i-th block is the file block<i> and its mask
         is the file mask<i>.
       type: string
@@ -1198,11 +1298,27 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
                                    level.compression, max_num_elements)
             mask = decode_n5_block(mask_file.read(), 'uint8',
                                    level.compression, max_num_elements)
-            if not np.array_equal(data.shape, level.block_size) or \
-                    not np.array_equal(mask.shape, level.block_size):
-                raise ValueError(f'Block {grid_position} and its mask need to have '
-                                 f'the block size {level.block_size.tolist()}')
-            decoded.append((grid_position, data, mask))
+            offset = block_info.get('offset')
+            if offset is None:
+                offset = [0, 0, 0]
+                if not np.array_equal(data.shape, level.block_size) or \
+                        not np.array_equal(mask.shape, level.block_size):
+                    raise ValueError(f'Block {grid_position} and its mask need to have '
+                                     f'the block size {level.block_size.tolist()}, '
+                                     'if they have no offset')
+            else:
+                if not isinstance(offset, list) or len(offset) != 3:
+                    raise ValueError(f'Invalid offset of block {grid_position}: {offset}')
+                offset = [int(c) for c in offset]
+                if data.shape != mask.shape:
+                    raise ValueError(f'Block {grid_position} and its mask need to '
+                                     'have the same size')
+                if min(offset) < 0 or any(o + n > b for o, n, b in
+                        zip(offset, data.shape, level.block_size.tolist())):
+                    raise ValueError(f'The data of block {grid_position} with size '
+                                     f'{list(data.shape)} and offset {offset} doesn\'t fit into '
+                                     f'the block size {level.block_size.tolist()}')
+            decoded.append((grid_position, data, mask, offset))
 
         if stale:
             raise BlockStateMatchingError('Some blocks were changed in the '
@@ -1210,9 +1326,10 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
 
         changed_coords = []
         changed_values = []
-        for grid_position, data, mask in decoded:
-            coords, values = volume.apply_masked_block(scale_level,
-                                                       grid_position, data, mask)
+        volume.load_blocks(block_key(scale_level, d[0]) for d in decoded)
+        for grid_position, data, mask, offset in decoded:
+            coords, values = volume.apply_masked_block(scale_level, grid_position,
+                                                       data, mask, offset)
             changed_coords.append(coords)
             changed_values.append(values)
         coords = np.concatenate(changed_coords)
@@ -1228,7 +1345,7 @@ def write_blocks(request:HttpRequest, project_id, writable_stack_id) -> JsonResp
                 'etag': volume.block_etag(level_index, grid_position),
             }
         # Report the state of all sent blocks, also if nothing changed.
-        for grid_position, _, _ in decoded:
+        for grid_position, _, _, _ in decoded:
             key = (scale_level, *grid_position)
             if key not in result_blocks:
                 result_blocks[key] = {

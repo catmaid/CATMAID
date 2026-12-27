@@ -258,6 +258,9 @@ MEDIA_WRITABLE_STACK_SUBDIRECTORY = 'writable_stacks'
 # process that removes them, other changes (e.g. project permissions) and
 # other processes with their own cache take up to this long.
 WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT = 60
+# Saving into a painting layer changes blocks on all scale levels. They are
+# read and compressed by this many threads per request.
+WRITABLE_STACK_BLOCK_THREADS = 4
 # Volumes are rasterized into painting layers on scale level zero, whose
 # bounding box can have at most this many voxels. If it has more than
 # WRITABLE_STACK_SYNC_EXPORT_VOXELS, a Celery task rasterizes them.

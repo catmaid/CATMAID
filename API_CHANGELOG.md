@@ -10,7 +10,10 @@ None.
 
 ### Modifications
 
-None.
+- `POST /{project_id}/writable-stacks/{writable_stack_id}/blocks`:
+  Blocks can have an `offset` (`[x, y, z]`, relative to the block). Their data
+  and mask then only cover the region of the block that starts there, instead
+  of the full block.
 
 ### Deprecations
 

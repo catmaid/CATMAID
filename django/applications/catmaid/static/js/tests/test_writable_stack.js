@@ -305,3 +305,93 @@ QUnit.test('Painting copy-match', function(assert) {
   shape = C.shape(model, model.tolerance, model.growth, 55 + width * 40);
   assert.ok(sum(shape) < sum(truth), 'the cursor selects the part');
 });
+
+QUnit.test('Painting sends only changed regions of blocks', function(assert) {
+  let done = assert.async();
+  let Editor = CATMAID.WritableStackEditor;
+
+  let blockSize = [8, 6, 4];
+  let index = (x, y, z) => x + 8 * (y + 6 * z);
+  for (let ArrayType of [Uint8Array, Uint32Array, BigUint64Array, Float32Array]) {
+    let value = v => ArrayType === BigUint64Array ? BigInt(v) : v;
+    let data = new ArrayType(8 * 6 * 4).fill(value(3));
+    let mask = new Uint8Array(data.length);
+    let box = {min: blockSize.slice(), max: [-1, -1, -1]};
+    for (let [x, y, z] of [[2, 1, 3], [4, 0, 3], [3, 1, 2]]) {
+      data[index(x, y, z)] = value(9);
+      mask[index(x, y, z)] = 1;
+      Editor.extendBox(box, x, y, z);
+    }
+    assert.deepEqual(box, {min: [2, 0, 2], max: [4, 1, 3]}, 'bounding box of all voxels');
+    let region = Editor.cropBlock(data, mask, blockSize, box);
+    assert.deepEqual(region.size, [3, 2, 2], 'region size');
+    assert.deepEqual(Array.from(region.mask), [0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0], 'region of the mask');
+    assert.strictEqual(region.data.constructor, ArrayType, 'data type is kept');
+    assert.deepEqual(Array.from(region.data, Number), [0, 0, 0, 0, 9, 0, 0, 0, 9, 9, 0, 0],
+        'data outside of the mask is zero');
+  }
+
+  // Paint into an editor whose first save is still running.
+  let cache = {
+    readBlock: () => Promise.resolve(undefined),
+    getStateID: () => undefined,
+    getCached: () => undefined,
+    has: () => false,
+  };
+  for (let name of ['setBlock', 'blockChanged', 'unpin', 'setStateID', 'evict']) {
+    cache[name] = () => {};
+  }
+  let editor = Object.create(Editor.prototype);
+  Object.assign(editor, {
+    projectId: 1, writableStack: {id: 1, name: 'Test'}, cache,
+    downsampleFactors: [{x: 1, y: 1, z: 1}], syncDelay: 1e6, _edits: new Map(),
+    _loading: new Map(), _syncTimeout: null, _sync: null, _failedSyncs: 0, _location: null,
+    destroyed: false,
+    tileSource: {
+      dataType: () => 'uint32',
+      numScaleLevels: () => 1,
+      datasetAttributes: [{get_dimensions: () => [16, 12, 8], get_block_size: () => blockSize}],
+    },
+  });
+  CATMAID.asEventSource(editor);
+
+  let sent = [], finish = [];
+  editor._sendBlocks = function(level, batch) {
+    sent.push(batch.map(e => {
+      e.sending = e.version;
+      return Editor.cropBlock(e.data, e.mask, blockSize, e.box);
+    }));
+    return new Promise(resolve => finish.push(resolve))
+        .then(() => this._handleWritten(level, batch, batch.map(e =>
+            ({scale_level: level, grid_position: e.position, etag: '"a"'}))));
+  };
+
+  let saved;
+  editor.paint(0, [[9, 1, 0]], 5)
+    .then(() => {
+      saved = editor.sync();
+      return editor.paint(0, [[11, 2, 0]], 5);
+    })
+    .then(() => {
+      assert.strictEqual(sent.length, 1, 'first save is running');
+      finish[0]();
+      return new Promise(resolve => window.setTimeout(resolve, 0));
+    })
+    .then(() => {
+      assert.strictEqual(sent.length, 2, 'voxels painted during a save are saved afterwards');
+      assert.deepEqual(sent[0][0].size, [1, 1, 1], 'first save: one voxel');
+      assert.deepEqual(sent[1][0].size, [3, 2, 1], 'second save: region of both strokes');
+      assert.deepEqual(Array.from(sent[1][0].mask), [1, 0, 0, 0, 0, 1], 'second save: both voxels');
+      finish[1]();
+      return saved;
+    })
+    .then(() => {
+      assert.strictEqual(editor._edits.size, 0, 'everything is saved');
+      window.clearTimeout(editor._syncTimeout);
+      done();
+    })
+    .catch(error => {
+      assert.ok(false, error.stack);
+      done();
+    });
+});

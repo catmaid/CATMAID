@@ -390,8 +390,8 @@
    * the shared block cache of the writable stack's block source right away,
    * so that all layers showing it update, also on other scale levels. Edited
    * blocks are pinned in the cache and are sent to the back-end with their
-   * state identifier (ETag) and a mask of the changed voxels. The back-end
-   * updates all other scale levels. If a block changed on the server in the
+   * state identifier (ETag) and a mask of the changed voxels. Only the region
+   * of a block that contains its changed voxels is sent. The back-end updates all other scale levels. If a block changed on the server in the
    * meantime, the local changes of this block are discarded.
    *
    * Sync requests are sent one after the other, each with the blocks of one
@@ -409,7 +409,8 @@
       this.syncDelay = WritableStackEditor.SYNC_DELAY;
 
       // Blocks with changes, by block key: {level, position, data (N5 order,
-      // first dimension fastest), mask, etag, version, savedVersion}.
+      // first dimension fastest), mask, box, etag, version, savedVersion}. The
+      // box is the bounding box of the mask, {min, max} (both inclusive).
       this._edits = new Map();
       // Promises for edit entries that are being created, by block key.
       this._loading = new Map();
@@ -535,6 +536,7 @@
             position: position.slice(),
             data: this._toFullBlock(block, blockSize),
             mask: new Uint8Array(blockSize[0] * blockSize[1] * blockSize[2]),
+            box: {min: blockSize.slice(), max: [-1, -1, -1]},
             // A block without state doesn't exist on the server yet.
             etag: (block && etag) ? etag : null,
             version: 0,
@@ -602,13 +604,15 @@
           let oz = group.position[2] * blockSize[2];
           let changed = false;
           for (let c of group.coords) {
-            let i = (c[0] - ox) + bx * ((c[1] - oy) + by * (c[2] - oz));
+            let x = c[0] - ox, y = c[1] - oy, z = c[2] - oz;
+            let i = x + bx * (y + by * z);
             let current = entry.data[i];
             if (current === value) continue;
             if (onlyLabel !== undefined && current !== onlyLabel) continue;
             if (!overwrite && current !== zero) continue;
             entry.data[i] = value;
             entry.mask[i] = 1;
+            WritableStackEditor.extendBox(entry.box, x, y, z);
             changed = true;
             changedCoords.push(c);
             changedValues.push(value);
@@ -834,6 +838,46 @@
       return this._sync;
     }
 
+    /**
+     * Extend a bounding box {min, max} (both inclusive) to include a voxel.
+     */
+    static extendBox(box, x, y, z) {
+      let {min, max} = box;
+      if (x < min[0]) min[0] = x;
+      if (y < min[1]) min[1] = y;
+      if (z < min[2]) min[2] = z;
+      if (x > max[0]) max[0] = x;
+      if (y > max[1]) max[1] = y;
+      if (z > max[2]) max[2] = z;
+    }
+
+    /**
+     * Copy the region of a block (N5 order) in a bounding box, along with the
+     * same region of its mask. Data outside of the mask isn't used by the
+     * back-end and is set to zero, because this compresses better.
+     *
+     * @returns {Object} {size, data, mask} of the region.
+     */
+    static cropBlock(data, mask, blockSize, {min, max}) {
+      let [bx, by] = blockSize;
+      let size = [0, 1, 2].map(d => max[d] - min[d] + 1);
+      let croppedData = new data.constructor(size[0] * size[1] * size[2]);
+      let croppedMask = new Uint8Array(croppedData.length);
+      let target = 0;
+      for (let z = min[2]; z <= max[2]; ++z) {
+        for (let y = min[1]; y <= max[1]; ++y) {
+          let source = min[0] + bx * (y + by * z);
+          for (let x = 0; x < size[0]; ++x, ++source, ++target) {
+            if (mask[source]) {
+              croppedData[target] = data[source];
+              croppedMask[target] = 1;
+            }
+          }
+        }
+      }
+      return {size, data: croppedData, mask: croppedMask};
+    }
+
     _sendBlocks(level, batch) {
       return CATMAID.N5ImageBlockSource.loadN5()
         .then(n5wasm => {
@@ -850,8 +894,10 @@
           try {
             batch.forEach((entry, i) => {
               let gridPosition = entry.position.map(BigInt);
-              let block = new BlockType(Uint32Array.from(blockSize), gridPosition, entry.data);
-              let mask = new n5wasm.VecDataBlockUINT8(Uint32Array.from(blockSize), gridPosition, entry.mask);
+              let region = WritableStackEditor.cropBlock(entry.data, entry.mask, blockSize, entry.box);
+              let size = Uint32Array.from(region.size);
+              let block = new BlockType(size, gridPosition, region.data);
+              let mask = new n5wasm.VecDataBlockUINT8(size, gridPosition, region.mask);
               try {
                 form.append(`block${i}`, new Blob([block.encode(attrs)]), `block${i}`);
                 form.append(`mask${i}`, new Blob([mask.encode(maskAttrs)]), `mask${i}`);
@@ -859,7 +905,11 @@
                 block.free();
                 mask.free();
               }
-              blocks.push({grid_position: entry.position, etag: entry.etag});
+              blocks.push({
+                grid_position: entry.position,
+                etag: entry.etag,
+                offset: entry.box.min.slice(),
+              });
               entry.sending = entry.version;
             });
           } finally {

@@ -35,6 +35,12 @@
   blocks), and copy-match works in orthogonal views as well. It is also
   available while painting in the Tracing Tool.
 
+- Painting tool: saving is faster, especially with big blocks (e.g.
+  128x128x128 voxels). Only the region of a block that contains the changed
+  voxels is sent, and the back-end reads and compresses the changed blocks of
+  all scale levels in parallel (new setting `WRITABLE_STACK_BLOCK_THREADS`, 4
+  by default).
+
 ### Bug fixes
 
 - Painting tool: painting in orthogonal views (XZ, ZY) changed the wrong

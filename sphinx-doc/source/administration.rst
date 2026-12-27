@@ -394,6 +394,12 @@ Painting tool
   layer is cached for ``WRITABLE_STACK_READ_ACCESS_CACHE_TIMEOUT`` seconds (60
   by default) to make block requests cheaper.
 
+* Saving painted voxels updates the changed blocks on all scale levels, which
+  takes mostly CPU time to compress them. A request uses up to
+  ``WRITABLE_STACK_BLOCK_THREADS`` threads for this (4 by default). A lower
+  value leaves more CPU time to other requests, but saving big blocks (e.g.
+  128x128x128 voxels) takes longer.
+
 * Exports of painting layers (zip files of their N5 data) are streamed by the
   regular uWSGI workers while they are created, with the response header
   ``X-Accel-Buffering: no``, so that Nginx passes them on right away. A big

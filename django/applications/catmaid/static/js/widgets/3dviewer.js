@@ -3509,6 +3509,10 @@
     this.loadedVolumes = loadedVolumes;
     this.container = container; // used by MouseControls
     this.options = options;
+
+    // Keep track of rendering state to not queue up rendering calls.
+    this.renderPending = false;
+
     // FIXME: If the expected container configuration isn't found, we create a
     // disconnected element to not have the scale bar constructor fail.
     this.scaleBar = new CATMAID.ScaleBar(this.container.children[0] || document.createElement('div'));
@@ -5014,6 +5018,10 @@
 
     this.mouse = {position: new THREE.Vector2(),
                   is_mouse_down: false};
+
+    // Keep track of the reduced resolution while zooming.
+    this.zoomTimeout = null;
+    this.resetZoomResolution = null;
 
     this.initRenderer();
 

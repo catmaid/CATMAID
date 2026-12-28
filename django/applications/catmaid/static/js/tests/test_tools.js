@@ -172,7 +172,8 @@ QUnit.test('Utilities test', function( assert ) {
 
   // Test dateToString
   (function () {
-    const d = new Date('January 1, 2020 00:00:01Z');
+    // Dates are printed in local time, so the test date has to be local as well.
+    const d = new Date(2020, 0, 1, 0, 0, 1);
     assert.ok(CATMAID.tools.dateToString(d) === '2020-01-01 00:00:01');
     assert.ok(CATMAID.tools.dateToString(d, "T", "") === '2020-01-01T000001');
   })();

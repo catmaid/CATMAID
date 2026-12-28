@@ -265,3 +265,42 @@ QUnit.test('Image block layer: prefetching keeps shown blocks', function(assert)
       done();
     });
 });
+
+QUnit.test('Image block cache: size from settings', function(assert) {
+  let originalSettings = CATMAID.StackLayer.Settings;
+  let settings = {image_block_cache_capacity: 20};
+  let source = {prefersCombinedRequests: () => false};
+  let fill = cache => {
+    for (let x = 0; x < 50; ++x) cache.setBlock(0, x, 0, 0, nj.zeros([1, 1, 1]), {pin: false});
+    return cache.cachedBlockKeys().size;
+  };
+
+  try {
+    CATMAID.StackLayer.Settings = {session: settings};
+    let manager = new CATMAID.ImageBlock.CacheManager();
+    let cache = manager.get(Object.assign({id: 1}, source));
+    let fixed = manager.get(Object.assign({id: 2}, source), 5);
+    assert.strictEqual(fill(cache), 20, 'the setting is the default size');
+    assert.strictEqual(fill(fixed), 5, 'an explicit size has precedence');
+
+    settings.image_block_cache_capacity = 8;
+    manager.updateCapacities();
+    assert.strictEqual(cache.cachedBlockKeys().size, 8, 'existing caches shrink');
+    assert.strictEqual(fixed.cachedBlockKeys().size, 5, 'an explicit size is kept');
+
+    settings.image_block_cache_capacity = 30;
+    cache.setShownBlocks({}, [[0, 0, 0, 0]]);
+    assert.strictEqual(fill(cache), 30, 'a new size is used once a layer is drawn');
+
+    for (let invalid of [0, -5, null, undefined, 'abc', Infinity]) {
+      settings.image_block_cache_capacity = invalid;
+      assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 256,
+          `invalid setting ${invalid}: default size`);
+    }
+    CATMAID.StackLayer.Settings = {};
+    assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 256,
+        'default size before the settings are loaded');
+  } finally {
+    CATMAID.StackLayer.Settings = originalSettings;
+  }
+});

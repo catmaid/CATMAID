@@ -713,6 +713,11 @@
           // level while a view loads.
           image_block_coarse_preview: {
             default: false
+          },
+          // How many image blocks are cached per source, see
+          // CATMAID.ImageBlock.Cache.
+          image_block_cache_capacity: {
+            default: 256
           }
         },
         migrations: {}

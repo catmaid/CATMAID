@@ -19,18 +19,31 @@
 
       return cache;
     }
+
+    /**
+     * Apply a changed default capacity to all caches right away, rather than
+     * the next time their layers are drawn.
+     */
+    updateCapacities() {
+      for (let cache of this.caches.values()) cache.updateCapacity();
+    }
   };
 
   ImageBlock.GlobalCacheManager = new ImageBlock.CacheManager();
 
   ImageBlock.Cache = class Cache {
-    constructor(source, capacity = ImageBlock.Cache.DEFAULT_CAPACITY) {
+    /**
+     * @param {Object} source   The image block source to cache blocks of.
+     * @param {Number} capacity (optional) How many blocks to cache. By default,
+     *                          this follows the user's settings.
+     */
+    constructor(source, capacity = undefined) {
       this.source = source;
       this.capacity = capacity;
-      this._cache = new CATMAID.LRUCache(capacity);
-      this._cache.isProtected = blockKey => this._isShown(blockKey);
       // Keys of the blocks each layer currently shows, by layer.
       this._shownBlocks = new Map();
+      this._cache = new CATMAID.LRUCache(this.regularCapacity());
+      this._cache.isProtected = blockKey => this._isShown(blockKey);
       this._stateIDs = new Map();
       this._dirty = new Set();
       // Blocks that must not be evicted, e.g. because they contain changes
@@ -221,9 +234,25 @@
       } else {
         this._shownBlocks.delete(layer);
       }
+      this.updateCapacity();
+    }
+
+    /**
+     * The number of blocks to cache, regardless of how many are shown.
+     */
+    regularCapacity() {
+      return this.capacity === undefined ?
+          ImageBlock.Cache.defaultCapacity() : this.capacity;
+    }
+
+    /**
+     * Adjust the cache to its regular capacity and the number of shown blocks,
+     * and evict blocks that don't fit in anymore.
+     */
+    updateCapacity() {
+      let capacity = this.regularCapacity();
       let nShown = this._numShownBlocks();
-      this._cache.capacity = Math.max(this.capacity,
-          nShown + Math.min(nShown, this.capacity));
+      this._cache.capacity = Math.max(capacity, nShown + Math.min(nShown, capacity));
       this._cache.removeExcessItems();
     }
 
@@ -379,6 +408,17 @@
   };
 
   ImageBlock.Cache.DEFAULT_CAPACITY = 256;
+
+  /**
+   * The capacity of caches without explicit capacity: the user's setting, if
+   * it is valid.
+   */
+  ImageBlock.Cache.defaultCapacity = function () {
+    let settings = CATMAID.StackLayer.Settings.session;
+    let capacity = settings ? Math.floor(settings.image_block_cache_capacity) : NaN;
+    return capacity >= 1 && Number.isFinite(capacity) ?
+        capacity : ImageBlock.Cache.DEFAULT_CAPACITY;
+  };
 
   // Blocks that are needed for the current view are loaded before blocks that
   // are only prefetched. Requests that nobody needs anymore have the lowest

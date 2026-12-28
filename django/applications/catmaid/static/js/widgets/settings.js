@@ -395,6 +395,43 @@
           'image_block_coarse_preview',
           SETTINGS_SCOPE));
 
+      // Open image block layers use a new cache size right away.
+      let updateImageBlockCaches = () => CATMAID.StackLayer.Settings.load()
+          .then(() => CATMAID.ImageBlock.GlobalCacheManager.updateCapacities());
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createNumericInputSetting(
+              "Image block cache size",
+              CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_capacity,
+              1,
+              'The number of blocks kept in memory for each image block source ' +
+              '(e.g. N5 or Neuroglancer Precomputed mirrors and painting ' +
+              'layers). More blocks avoid loading data again, but need more ' +
+              'memory: 256 blocks of 128x128x128 voxels take up to 512 MB with ' +
+              '8 bit and 2 GB with 32 bit per voxel. The blocks of the current ' +
+              'view are always kept, views of many blocks can therefore exceed ' +
+              'this number.',
+              function() {
+                let capacity = Number(this.value);
+                if (!Number.isInteger(capacity) || capacity < 1) {
+                  CATMAID.warn('The image block cache size needs to be a whole number above zero');
+                  this.value = CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_capacity;
+                  return;
+                }
+                CATMAID.StackLayer.Settings
+                    .set(
+                      'image_block_cache_capacity',
+                      capacity,
+                      SETTINGS_SCOPE)
+                    .then(updateImageBlockCaches)
+                    .catch(CATMAID.handleError);
+              },
+              1),
+          CATMAID.StackLayer.Settings,
+          'image_block_cache_capacity',
+          SETTINGS_SCOPE,
+          updateImageBlockCaches));
+
       ds.append(wrapSettingsControl(
           CATMAID.DOM.createCheckboxSetting(
               "Display overview by default",

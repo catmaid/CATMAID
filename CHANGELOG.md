@@ -55,6 +55,10 @@
   `WRITABLE_STACK_BACKGROUND_SCALE_LEVELS`. Blocks of other scale levels aren't
   loaded again after a save anymore, if the browser already has the same data.
 
+- The number of image blocks (N5, Neuroglancer Precomputed, painting layers) kept
+  in memory per source can be changed in the Settings widget ("Image block cache
+  size", default 256). The blocks of the current view are always kept.
+
 ### Bug fixes
 
 - Image blocks (N5, Neuroglancer Precomputed, painting layers): after a short

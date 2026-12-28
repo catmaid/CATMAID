@@ -90,6 +90,9 @@
   `SYSTEM_USER_ID` is now tested as part of Django's system checks, e.g. by
   `manage.py runserver` and `manage.py check`.
 
+- 3D Viewer: volumetric lines are now also drawn if both smoothing and
+  resampling are enabled. In this case, skeletons are only smoothed.
+
 
 
 ## 2026.12.18

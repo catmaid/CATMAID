@@ -8479,15 +8479,8 @@
     this.nodeTable = new CATMAID.SkeletonNodeTable(edgeNodes, edgePositions);
     this.createRadiusVolumes(edgePositions, edgeRadii, radiusSpheres, options,
         preventSceneUpdate);
-    if (options.resample_skeletons) {
-      if (options.smooth_skeletons) {
-        // Can't both smooth and resample
-        if (!this.triangulated_lines) {
-          this.geometry['neurite'].setAttribute('position',
-              new THREE.BufferAttribute(edgePositions, 3));
-        }
-        return;
-      }
+    // Can't both smooth and resample, smoothing has precedence
+    if (options.resample_skeletons && !options.smooth_skeletons) {
       // WARNING: node IDs no longer resemble actual skeleton IDs.
       // All node IDs will now have negative values to avoid accidental similarities.
       var arbor = createArborFromEdges(edgeNodes);

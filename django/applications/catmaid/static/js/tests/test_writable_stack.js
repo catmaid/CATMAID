@@ -306,6 +306,235 @@ QUnit.test('Painting copy-match', function(assert) {
   assert.ok(sum(shape) < sum(truth), 'the cursor selects the part');
 });
 
+QUnit.test('Painting interpolation of shapes', function(assert) {
+  let I = CATMAID.PaintingInterpolation;
+  let disc = (cx, cy, r, ry = r) => {
+    let shape = {x0: cx - r, y0: cy - ry, width: 2 * r + 1, height: 2 * ry + 1};
+    shape.mask = new Uint8Array(shape.width * shape.height);
+    for (let y = -ry; y <= ry; ++y) {
+      for (let x = -r; x <= r; ++x) {
+        if (x * x / (r * r) + y * y / (ry * ry) <= 1) shape.mask[x + r + shape.width * (y + ry)] = 1;
+      }
+    }
+    return shape;
+  };
+  let area = shape => shape.mask.reduce((s, v) => s + v, 0);
+  let radius = shape => Math.sqrt(area(shape) / Math.PI);
+
+  let a = disc(50, 50, 10), b = disc(50, 50, 30);
+  let between = I.interpolator(a, b);
+  assert.ok(Math.abs(radius(between(0.5)) - 20) < 1, `halfway (radius ${radius(between(0.5)).toFixed(2)})`);
+  assert.ok(Math.abs(radius(between(0.25)) - 15) < 1, 'closer to the first shape');
+  assert.deepEqual(I.crop(between(0)), a, 'the first shape at 0');
+  assert.deepEqual(I.crop(between(1)), b, 'the second shape at 1');
+  assert.deepEqual(I.crop(I.interpolator(a, a)(0.3)), a, 'equal shapes stay the same');
+
+  // Shifted shapes
+  a = disc(45, 50, 15);
+  b = disc(55, 50, 15);
+  let middle = I.crop(I.interpolator(a, b)(0.5));
+  assert.strictEqual(middle.x0 + (middle.width - 1) / 2, 50, 'moves between both shapes');
+  let valid = true;
+  for (let y = 0; y < 100; ++y) {
+    for (let x = 0; x < 100; ++x) {
+      let inA = I.contains(a, x, y), inB = I.contains(b, x, y), inMiddle = I.contains(middle, x, y);
+      if ((inA && inB && !inMiddle) || (inMiddle && !inA && !inB)) valid = false;
+    }
+  }
+  assert.ok(valid, 'contains the overlap and stays within the union');
+  assert.strictEqual(I.interpolator(disc(20, 20, 5), disc(50, 50, 5)), null, 'needs overlap');
+
+  // The same shapes with voxels that are five times as large along y
+  middle = I.crop(I.interpolator(disc(50, 50, 10, 2), disc(50, 50, 30, 6), [1, 5])(0.5));
+  assert.ok(Math.abs(middle.width - 41) <= 3 && Math.abs(middle.height - 9) <= 1,
+      `anisotropic voxels (${middle.width} x ${middle.height})`);
+
+  // Scale levels
+  let fine = {x: 1, y: 1}, coarse = {x: 2, y: 2};
+  let square = {x0: 4, y0: 6, width: 4, height: 2, mask: new Uint8Array(8).fill(1)};
+  assert.deepEqual(I.crop(I.resample(square, coarse, fine)),
+      {x0: 8, y0: 12, width: 8, height: 4, mask: new Uint8Array(32).fill(1)}, 'to a finer level');
+  assert.deepEqual(I.crop(I.resample(square, fine, coarse)),
+      {x0: 2, y0: 3, width: 2, height: 1, mask: Uint8Array.from([1, 1])}, 'to a coarser level');
+  let single = {x0: 4, y0: 4, width: 1, height: 1, mask: Uint8Array.from([1])};
+  assert.strictEqual(area(I.resample(single, fine, coarse)), 1, 'thin shapes are kept');
+});
+
+QUnit.test('Painting interpolation of sections', function(assert) {
+  let done = assert.async();
+  let I = CATMAID.PaintingInterpolation, STATES = I.STATES;
+  const W = 120, H = 100, D = 20;
+
+  // A painting layer and editor in memory, with 64 bit labels
+  let zero = BigInt(0), label = BigInt('9007199254740993'), other = BigInt(7);
+  let data = new BigUint64Array(W * H * D);
+  let index = (x, y, z) => x + W * (y + H * z);
+  let editor = {
+    zero: () => zero,
+    sync: () => Promise.resolve(),
+    paint: (level, coords, value, {overwrite, onlyLabel}) => {
+      let changed = 0;
+      for (let c of coords) {
+        let i = index(...c);
+        if (data[i] === value || (!overwrite && data[i] !== zero) ||
+            (onlyLabel !== undefined && data[i] !== onlyLabel)) continue;
+        data[i] = value;
+        ++changed;
+      }
+      return Promise.resolve(changed);
+    },
+  };
+  let layer = {
+    paintingTool: {getEditor: () => editor},
+    stack: {resolution: {x: 4, y: 4, z: 40}},
+    viewDims: () => [W, H, D],
+    toData: c => c,
+    readLabels: (level, x0, y0, width, height, z) => {
+      let labels = new BigUint64Array(width * height);
+      for (let y = 0; y < height; ++y) {
+        for (let x = 0; x < width; ++x) labels[x + width * y] = data[index(x0 + x, y0 + y, z)];
+      }
+      return Promise.resolve(labels);
+    },
+  };
+  let history = new I.PaintedSections([{x: 1, y: 1, z: 1}]);
+  let interpolation = new I.Interpolation(history);
+  let rectangle = (x0, y0, x1, y1) => {
+    let voxels = [];
+    for (let y = y0; y <= y1; ++y) {
+      for (let x = x0; x <= x1; ++x) voxels.push([x, y]);
+    }
+    return voxels;
+  };
+  let set = (z, value, ...bounds) => {
+    let voxels = rectangle(...bounds);
+    for (let [x, y] of voxels) data[index(x, y, z)] = value;
+    if (value === label) {
+      history.add(label, 0, z, voxels);
+    } else {
+      history.sectionChanged(0, z);
+    }
+  };
+  let count = (z, value = label) => {
+    let n = 0;
+    for (let i = W * H * z; i < W * H * (z + 1); ++i) n += data[i] === value ? 1 : 0;
+    return n;
+  };
+  let bounds = z => {
+    let xs = [], ys = [];
+    for (let y = 0; y < H; ++y) {
+      for (let x = 0; x < W; ++x) {
+        if (data[index(x, y, z)] === label) {
+          xs.push(x);
+          ys.push(y);
+        }
+      }
+    }
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  let update = aborted => interpolation.update(layer, label, aborted);
+
+  update()
+    .then(result => {
+      assert.strictEqual(result.state, STATES.NOTHING_PAINTED, 'nothing painted');
+      set(4, label, 40, 40, 59, 59);
+      return update();
+    })
+    .then(result => {
+      assert.strictEqual(result.state, STATES.ONE_SECTION, 'only one section');
+      // An area of the label that wasn't painted now, and another label
+      for (let [x, y] of rectangle(100, 80, 110, 90)) {
+        data[index(x, y, 4)] = data[index(x, y, 8)] = label;
+      }
+      for (let [x, y] of rectangle(45, 45, 49, 49)) data[index(x, y, 6)] = other;
+      set(8, label, 40, 40, 59, 59);
+      return update();
+    })
+    .then(result => {
+      assert.deepEqual([result.state, result.from, result.to], [STATES.DONE, 4, 8], 'interpolates');
+      assert.deepEqual([count(5), count(6), count(7)], [400, 375, 400], 'all sections in between');
+      assert.deepEqual(bounds(5), [40, 40, 59, 59], 'only the painted area');
+      assert.strictEqual(count(6, other), 25, 'other labels are kept');
+      assert.strictEqual(count(3) + count(9), 0, 'no other sections');
+      assert.strictEqual(result.changed, 1175, 'number of changed voxels');
+      // A second stroke in the same section
+      set(8, label, 60, 40, 79, 59);
+      return update();
+    })
+    .then(() => {
+      assert.deepEqual(bounds(8), [40, 40, 110, 90], 'painted section');
+      let [x0, y0, x1, y1] = bounds(6);
+      assert.ok(x0 === 40 && y0 === 40 && y1 === 59 && x1 > 62 && x1 < 78,
+          `the second stroke is interpolated, too (to ${x1})`);
+      assert.ok(bounds(5)[2] < x1 && x1 < bounds(7)[2], 'grows from section to section');
+      // Erase the second stroke again, and an interpolated part by hand.
+      set(8, zero, 60, 40, 79, 59);
+      set(5, zero, 40, 40, 41, 59);
+      return update();
+    })
+    .then(() => {
+      assert.deepEqual(bounds(6), [40, 40, 59, 59], 'shrinks after erasing');
+      assert.deepEqual(bounds(5), [42, 40, 59, 59], 'voxels erased by hand stay erased');
+      return update();
+    })
+    .then(result => {
+      assert.strictEqual(result.changed, 0, 'nothing changes without painting');
+      assert.strictEqual(history.lastOther(label, 0, 8).z, 4, 'previous section');
+      assert.strictEqual(history.lastOther(label, 0, 12).z, 8, 'previous section for a new one');
+      set(12, label, 40, 40, 49, 59);
+      return update(() => true);
+    })
+    .then(result => {
+      assert.strictEqual(result.state, STATES.ABORTED, 'can be aborted');
+      assert.strictEqual(count(10), 0, 'nothing painted if aborted');
+      return update();
+    })
+    .then(result => {
+      assert.deepEqual([result.from, result.to], [8, 12], 'continues from the last section');
+      assert.deepEqual(bounds(6), [40, 40, 59, 59], 'older results are kept');
+      assert.ok(count(10) > 200 && count(10) < 400, 'interpolates the next sections');
+      set(13, label, 40, 40, 49, 59);
+      return update();
+    })
+    .then(result => {
+      assert.strictEqual(result.state, STATES.ADJACENT, 'no section in between');
+      set(16, label, 0, 0, 5, 5);
+      return update();
+    })
+    .then(result => {
+      assert.strictEqual(result.state, STATES.NO_OVERLAP, 'no overlap');
+      assert.strictEqual(count(14) + count(15), 0, 'nothing painted without overlap');
+      set(16, zero, 0, 0, 5, 5);
+      return update();
+    })
+    .then(result => {
+      assert.strictEqual(result.state, STATES.ERASED, 'everything erased');
+      assert.strictEqual(history.get(label)[0].z, 13, 'erased sections are forgotten');
+    })
+    .catch(error => assert.ok(false, error.stack))
+    .then(done);
+});
+
+QUnit.test('Painted sections on different scale levels', function(assert) {
+  let history = new CATMAID.PaintingInterpolation.PaintedSections(
+      [{x: 1, y: 1, z: 1}, {x: 2, y: 2, z: 1}, {x: 4, y: 4, z: 2}]);
+  history.add(1, 1, 5, [[10, 10]]);
+  history.add(1, 0, 5, [[30, 20]]);
+  assert.strictEqual(history.get(1).length, 1, 'the same section');
+  let entry = history.get(1)[0];
+  assert.deepEqual([entry.level, entry.x0, entry.y0, entry.width, entry.height, entry.mixedLevels],
+      [0, 20, 20, 11, 2, true], 'uses the finer level');
+  assert.ok(history.isSection(entry, 2, 2) && !history.isSection(entry, 2, 3), 'coarser sections');
+  let version = entry.version;
+  history.sectionChanged(2, 2);
+  assert.strictEqual(entry.version, version + 1, 'changes on coarser levels');
+  history.add(1, 0, 9, [[0, 0]]);
+  history.add(2, 0, 7, [[0, 0]]);
+  assert.strictEqual(history.lastOther(1, 0, 9), entry, 'sections are stored by label');
+  history.add(1, 0, 5, [[0, 0]]);
+  assert.strictEqual(history.get(1)[0], entry, 'the section painted last comes first');
+});
+
 QUnit.test('Painting sends only changed regions of blocks', function(assert) {
   let done = assert.async();
   let Editor = CATMAID.WritableStackEditor;

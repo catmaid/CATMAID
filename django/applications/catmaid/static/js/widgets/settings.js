@@ -2477,6 +2477,36 @@
           'remember_last_used',
           SETTINGS_SCOPE));
 
+      // Unlike other settings, this doesn't reset the brush and label in use.
+      var redrawPaintingLayer = function() {
+        return settings.load().then(function() {
+          var tool = project ? project.getTool() : null;
+          var controller = tool && CATMAID.tools.isFn(tool.getPaintingController) ?
+              tool.getPaintingController() : null;
+          if (controller) {
+            controller.redraw();
+          }
+        });
+      };
+
+      ds.append(wrapSettingsControl(
+          CATMAID.DOM.createCheckboxSetting(
+              "Show previous label while interpolating",
+              settings[SETTINGS_SCOPE].show_interpolation_overlay,
+              "If enabled, the interpolation mode of the painting tool shows " +
+              "a faint overlay of the active label in the section it was " +
+              "painted last, other than the shown one. Painting " +
+              "interpolates to this area.",
+              function() {
+                settings.set('show_interpolation_overlay', this.checked, SETTINGS_SCOPE)
+                  .then(redrawPaintingLayer)
+                  .catch(CATMAID.handleError);
+              }),
+          settings,
+          'show_interpolation_overlay',
+          SETTINGS_SCOPE,
+          redrawPaintingLayer));
+
       ds.append(wrapSettingsControl(
           CATMAID.DOM.createSelectSetting(
               "Default volume type",

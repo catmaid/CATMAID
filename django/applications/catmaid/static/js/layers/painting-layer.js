@@ -1066,11 +1066,17 @@ vec4 labelColor(uvec4 s) {
   };
 
   /**
-   * Show the outline of the brush at the pointer position.
+   * Show the outline of the brush at the pointer position, on top of a shown
+   * copy-match and, while interpolating, the previous area of the label.
    */
   PaintingLayer.prototype.drawCursor = function() {
     let ctx = this.context;
     ctx.clearRect(0, 0, this.view.width, this.view.height);
+    let previousLabel = this.paintingTool.getInterpolationOverlay ?
+        this.paintingTool.getInterpolationOverlay() : null;
+    if (previousLabel) {
+      previousLabel.draw(ctx, this);
+    }
     let copyMatch = this.paintingTool.getCopyMatch ? this.paintingTool.getCopyMatch() : null;
     if (copyMatch) {
       copyMatch.draw(ctx);

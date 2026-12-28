@@ -85,6 +85,17 @@
     // The stack viewer and its section (z) that was painted in last.
     // Copy-match prefers to copy from there.
     let lastPaintedSection = null;
+    // Whether the active label is interpolated between painted sections.
+    let interpolating = false;
+    // The painted sections and the last interpolation (see
+    // CATMAID.PaintingInterpolation) of a painting layer in a stack viewer:
+    // {stackViewer, writableStackId, history, interpolation}.
+    let interpolationContext = null;
+    // Increased for each interpolation, only the last one is needed.
+    let interpolationRequest = 0;
+    // The overlay of the previous label: {layer, label, entry, version,
+    // color, overlay}. The overlay is null until it is loaded.
+    let previousLabel = null;
 
     const actions = [];
 
@@ -210,6 +221,19 @@
       keyShortcuts: { "Y": [ "y" ] },
       run: e => {
         this.startCopyMatch();
+        return true;
+      }
+    }));
+
+    actions.push(new CATMAID.Action({
+      helpText: "Toggle interpolation (continue a label): sections between the last two sections " +
+          "painted with the active label are filled with interpolated shapes, and updated with " +
+          "each stroke",
+      keyShortcuts: { "C": [ "c" ] },
+      buttonName: "interpolate",
+      buttonID: 'paint_button_interpolate',
+      run: e => {
+        this.toggleInterpolation();
         return true;
       }
     }));
@@ -559,6 +583,8 @@
       }
       shareActiveLabel();
       this.trigger(PaintingController.EVENT_CHANGED);
+      // Show the color and, while interpolating, the previous area of the label.
+      this.redraw();
     };
 
     /**
@@ -709,6 +735,7 @@
         .then(() => CATMAID.WritableStack.mergeLabels(project.id, ws.id, source, target))
         .then(result => {
           CATMAID.PaintingDataLayer.reload(ws);
+          forgetPaintedSections();
           this.setActiveLabel(target);
           CATMAID.status(`Painting layer "${ws.name}": merged label ${source} into ` +
               `${target} (${result.n_changed_voxels} voxels)`);
@@ -869,19 +896,246 @@
       if (activePaintingLayer) activePaintingLayer.drawCursor();
       let value = CATMAID.WritableStack.formatLabelValue(match.label, this.getDtype());
       lastPaintedSection = {stackViewer: match.layer.stackViewer, z: match.stackZ};
-      return queuePaint(() => match.apply(this.getOverwrite())
+      let painted = queuePaint(() => match.apply(this.getOverwrite())
         .then(changed => {
+          let voxels = [];
+          for (let y = 0, i = 0; y < match.height; ++y) {
+            for (let x = 0; x < match.width; ++x, ++i) {
+              if (match.shape[i]) voxels.push([match.x0 + x, match.y0 + y]);
+            }
+          }
+          notePainted(match.layer, match.level, match.z, voxels, match.label);
           if (activeWritableStackId === match.editor.writableStack.id) {
             this.setActiveLabel(value);
           }
           CATMAID.status(`Copy-match: painted ${this.getLabelName(value)} (${changed} voxels changed)`);
         }));
+      updateInterpolation();
+      return painted;
     };
 
     this.cancelCopyMatch = function() {
       ++copyMatchRequest;
       if (!copyMatch) return;
       copyMatch = null;
+      if (activePaintingLayer) activePaintingLayer.drawCursor();
+    };
+
+    /**
+     * Whether the active label is interpolated between painted sections.
+     */
+    this.isInterpolating = function() {
+      return interpolating;
+    };
+
+    /**
+     * Turn interpolation on or off. Turning it on interpolates between the
+     * last two sections painted with the active label right away.
+     */
+    this.toggleInterpolation = function() {
+      if (!interpolating && !activePaintingLayer) {
+        CATMAID.warn('Please select a painting layer first');
+        return Promise.resolve();
+      }
+      interpolating = !interpolating;
+      this.trigger(PaintingController.EVENT_CHANGED);
+      this.redraw();
+      if (!interpolating) {
+        CATMAID.status('Interpolation off');
+        return Promise.resolve();
+      }
+      return this.interpolate(true);
+    };
+
+    /**
+     * Interpolate the active label between the last two sections painted with
+     * it, once all painting so far is applied. Problems are shown as warning
+     * if the user asked for it (`explicit`). Otherwise, e.g. after the first
+     * of multiple strokes, the status bar is enough.
+     */
+    this.interpolate = function(explicit = false) {
+      let request = ++interpolationRequest;
+      let layer = activePaintingLayer;
+      // Painting goes first, it updates the interpolation again.
+      let aborted = () => request !== interpolationRequest || isDrawing ||
+          layer !== activePaintingLayer || !interpolating;
+      return queuePaint(() => {
+        if (!layer || !editor || merging || aborted()) return;
+        let label = this.getActiveLabel();
+        if (label === null) {
+          if (explicit) {
+            CATMAID.status('Interpolation on: paint a label in two sections');
+          }
+          return;
+        }
+        let name = this.getLabelName(label);
+        let value = CATMAID.WritableStack.parseLabelValue(label, this.getDtype());
+        return getInterpolationContext(layer).interpolation.update(layer, value, aborted)
+          .then(({state, from, to, changed}) => {
+            const STATES = CATMAID.PaintingInterpolation.STATES;
+            let sections = `sections ${from} and ${to}`;
+            let problem = null;
+            switch (state) {
+              case STATES.DONE:
+                CATMAID.status(`Interpolated ${name} between ${sections} (${changed} voxels changed)`);
+                break;
+              case STATES.NOTHING_PAINTED:
+              case STATES.ONE_SECTION:
+              case STATES.ADJACENT:
+                if (explicit) {
+                  CATMAID.status(`Interpolation on: ` + (state === STATES.ADJACENT ?
+                      `there is no section between ${sections}` :
+                      `paint ${name} in ${state === STATES.ONE_SECTION ? 'another section' : 'two sections'}`));
+                }
+                break;
+              case STATES.TOO_FAR:
+                problem = `${sections} are more than ` +
+                    `${CATMAID.PaintingInterpolation.MAX_SECTION_DISTANCE} sections apart`;
+                break;
+              case STATES.NO_OVERLAP:
+                problem = `the areas of ${name} in ${sections} don't overlap`;
+                break;
+            }
+            if (problem) {
+              let text = `Can't interpolate: ${problem}`;
+              if (explicit) {
+                CATMAID.warn(text);
+              } else {
+                CATMAID.status(text);
+              }
+            }
+            this.redraw();
+          });
+      });
+    };
+
+    let updateInterpolation = () => {
+      if (interpolating) this.interpolate();
+    };
+
+    /**
+     * The painted sections of the active painting layer in its stack viewer.
+     */
+    let getInterpolationContext = layer => {
+      let context = interpolationContext;
+      if (!context || context.stackViewer !== layer.stackViewer ||
+          context.stack !== layer.stack || context.writableStackId !== activeWritableStackId) {
+        let history = new CATMAID.PaintingInterpolation.PaintedSections(
+            layer.stack.downsample_factors);
+        context = interpolationContext = {
+          stackViewer: layer.stackViewer,
+          stack: layer.stack,
+          writableStackId: activeWritableStackId,
+          history,
+          interpolation: new CATMAID.PaintingInterpolation.Interpolation(history),
+        };
+      }
+      return context;
+    };
+
+    let forgetPaintedSections = () => {
+      interpolationContext = null;
+      previousLabel = null;
+    };
+
+    /**
+     * Remember voxels ([x, y], view coordinates) of a section that were
+     * painted with a value, for interpolation. Erasing (0) only marks the
+     * section as changed.
+     */
+    let notePainted = (layer, level, z, voxels, value) => {
+      if (layer !== activePaintingLayer) return;
+      let {history} = getInterpolationContext(layer);
+      if (value == 0) {
+        history.sectionChanged(level, z);
+      } else {
+        let dims = layer.viewDims(level);
+        history.add(value, level, z, voxels.filter(([x, y]) =>
+            x >= 0 && y >= 0 && x < dims[0] && y < dims[1]));
+      }
+    };
+
+    /**
+     * Paint the voxels of a stroke (see PaintingLayer.strokeVoxels()) and
+     * remember them.
+     */
+    let paintStroke = (layer, stroke, value) => {
+      return layer.paintVoxels(Object.assign(stroke, {value})).then(changed => {
+        let voxels = stroke.coords.map(c => layer.toView(c));
+        if (voxels.length > 0) {
+          notePainted(layer, stroke.level, voxels[0][2], voxels, value);
+        }
+        return changed;
+      });
+    };
+
+    let paintFill = (layer, fill, value) => {
+      return layer.fill(Object.assign(fill, {value})).then(changed => {
+        if (changed > 0) {
+          notePainted(layer, fill.level, fill.seed[2], [fill.seed], value);
+        }
+        return changed;
+      });
+    };
+
+    /**
+     * While interpolating, the painted area of the active label in the
+     * section painted last, other than the shown one: painting here
+     * interpolates to it. Returns null if there is none, if it isn't loaded
+     * yet (the painting layer is redrawn then) or if the overlay is disabled
+     * in the settings.
+     */
+    this.getInterpolationOverlay = function() {
+      let layer = activePaintingLayer;
+      if (!interpolating || !layer || !editor ||
+          !PaintingController.Settings.session.show_interpolation_overlay) {
+        return null;
+      }
+      let active = this.getActiveLabel();
+      if (active === null || !CATMAID.WritableStack.isValidLabelValue(active, this.getDtype())) {
+        return null;
+      }
+      let label = CATMAID.WritableStack.parseLabelValue(active, this.getDtype());
+      let {history} = getInterpolationContext(layer);
+      let level = layer.getPaintLevel();
+      let z = Math.floor(activeStackViewer.z / layer.stack.downsample_factors[level].z);
+      let entry = history.lastOther(label, level, z);
+      if (!entry) return null;
+
+      let color = this.getLabelColor(active);
+      let last = previousLabel;
+      let sameEntry = last && last.layer === layer && last.label === label && last.entry === entry;
+      if (sameEntry && last.version === entry.version && last.color === color) {
+        return last.overlay;
+      }
+      // Until a changed area is loaded, the last one is shown.
+      let next = {layer, label, entry, color, version: entry.version,
+          overlay: sameEntry ? last.overlay : null};
+      previousLabel = next;
+      CATMAID.PaintingInterpolation.paintedArea(layer, entry, label)
+        .then(shape => {
+          if (next !== previousLabel) return;
+          next.overlay = shape ?
+              new CATMAID.PaintingInterpolation.ShapeOverlay(shape, color) : null;
+          if (!shape && next.version === entry.version) {
+            // Everything painted there was erased.
+            history.remove(label, entry);
+          }
+          this.redraw();
+        })
+        .catch(error => {
+          if (next !== previousLabel) return;
+          next.overlay = null;
+          CATMAID.handleError(error);
+        });
+      return next.overlay;
+    };
+
+    /**
+     * Redraw the painting layer: the brush and shapes shown on top of the
+     * labels.
+     */
+    this.redraw = function() {
       if (activePaintingLayer) activePaintingLayer.drawCursor();
     };
 
@@ -1117,6 +1371,7 @@
     this.refreshPaintingLayer = function() {
       if (!activeStackViewer) return;
       this.cancelCopyMatch();
+      previousLabel = null;
       removePaintingLayer(activeStackViewer);
       activeDataLayer = null;
       if (addedDataLayerId !== null && addedDataLayerId !== activeWritableStackId) {
@@ -1298,14 +1553,15 @@
                 // Alt+click only erases areas of the active label.
                 fill.requiredLabel = settings.options.onlyLabel;
               }
-              queuePaint(withValue(settings, value => layer.fill(Object.assign(fill, {value}))));
+              queuePaint(withValue(settings, value => paintFill(layer, fill, value)));
+              updateInterpolation();
             } else {
               strokeSettings = settings;
               isDrawing = true;
               lastPosition = [x, y];
               view.setPointerCapture(e.pointerId);
               let stroke = layer.strokeVoxels(x, y, x, y, strokeSettings);
-              queuePaint(withValue(settings, value => layer.paintVoxels(Object.assign(stroke, {value}))));
+              queuePaint(withValue(settings, value => paintStroke(layer, stroke, value)));
             }
             return;
           }
@@ -1331,7 +1587,7 @@
             // queued painting runs.
             let settings = strokeSettings;
             let stroke = layer.strokeVoxels(x0, y0, x, y, settings);
-            queuePaint(withValue(settings, value => layer.paintVoxels(Object.assign(stroke, {value}))));
+            queuePaint(withValue(settings, value => paintStroke(layer, stroke, value)));
           }
         },
         pointerup: e => {
@@ -1342,6 +1598,7 @@
             if (view.hasPointerCapture(e.pointerId)) {
               view.releasePointerCapture(e.pointerId);
             }
+            updateInterpolation();
           }
         },
         pointerleave: e => {
@@ -1477,6 +1734,7 @@
      */
     this.detach = function(restoreBindings = true) {
       this.cancelCopyMatch();
+      previousLabel = null;
       let saved = this.closeEditor();
 
       project.getStackViewers().forEach(stackViewer => {
@@ -1711,6 +1969,10 @@
           },
           default_block_size: {
             default: [256, 256, 1]
+          },
+          // Show the area interpolation continues from in other sections.
+          show_interpolation_overlay: {
+            default: true
           },
           // Where painting layers color labels: 'cpu' or 'gpu'.
           label_coloring: {

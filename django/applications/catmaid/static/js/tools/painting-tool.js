@@ -28,7 +28,8 @@
 
     // Painting is done by the controller.
     for (let name of ['setInteractionMode', 'isPainting', 'getBrush',
-        'setBrushType', 'setBrushSize', 'isFilling', 'toggleFill', 'reloadDefaults', 'getEditor',
+        'setBrushType', 'setBrushSize', 'isFilling', 'toggleFill',
+        'isInterpolating', 'toggleInterpolation', 'reloadDefaults', 'getEditor',
         'getActiveWritableStackId', 'getActiveWritableStack', 'getActiveLabel',
         'setActiveLabel', 'getPaintValue', 'getPaintOptions', 'getCursorColor',
         'activateWritableStack', 'closeEditor', 'addWritableStack',
@@ -318,6 +319,11 @@
       let fillButton = document.getElementById('paint_button_fill');
       if (fillButton) {
         fillButton.className = filling ? 'button_active' : 'button';
+      }
+      // Interpolation can be combined with all modes.
+      let interpolateButton = document.getElementById('paint_button_interpolate');
+      if (interpolateButton) {
+        interpolateButton.className = this.isInterpolating() ? 'button_active' : 'button';
       }
     };
 

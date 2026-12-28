@@ -604,6 +604,63 @@
     return {mask, min, max, area};
   };
 
+  /**
+   * Render masks of a region into an image (canvas) with one pixel per voxel.
+   * Outlines are drawn over filled areas, those of the first shapes on top.
+   *
+   * @param {Array} shapes List of {mask, color, outline, fill}, the last two
+   *                       being opacities (0 - 255)
+   */
+  PaintingCopyMatch.renderShapes = function(width, height, shapes) {
+    let canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    let context = canvas.getContext('2d');
+    let imageData = context.createImageData(width, height);
+    let pixels = new Uint32Array(imageData.data.buffer);
+    let isEdge = (m, x, y) => m[x + width * y] && (x === 0 || y === 0 ||
+        x === width - 1 || y === height - 1 || !m[x - 1 + width * y] ||
+        !m[x + 1 + width * y] || !m[x + width * (y - 1)] || !m[x + width * (y + 1)]);
+    let layers = shapes.map(({mask, color, outline, fill}) => {
+      let c = new THREE.Color(color);
+      let rgb = Math.round(c.r * 255) | (Math.round(c.g * 255) << 8) |
+          (Math.round(c.b * 255) << 16);
+      return {mask, outline: (rgb | (outline << 24)) >>> 0, fill: fill ? (rgb | (fill << 24)) >>> 0 : 0};
+    });
+    for (let y = 0, i = 0; y < height; ++y) {
+      for (let x = 0; x < width; ++x, ++i) {
+        let edge = layers.find(l => isEdge(l.mask, x, y));
+        if (edge) {
+          pixels[i] = edge.outline;
+        } else {
+          let area = layers.find(l => l.fill && l.mask[i]);
+          if (area) pixels[i] = area.fill;
+        }
+      }
+    }
+    context.putImageData(imageData, 0, 0);
+    return canvas;
+  };
+
+  /**
+   * Draw the image of a region of a scale level (view coordinates) at its
+   * current position on the canvas context of a painting layer.
+   */
+  PaintingCopyMatch.drawRegion = function(ctx, layer, image, level, x0, y0, width, height) {
+    let {stackViewer, stack} = layer;
+    let factors = stack.downsample_factors[level];
+    let screenPosition = stackViewer.screenPosition();
+    let sx = stackViewer.scale * stack.anisotropy(0).x;
+    let sy = stackViewer.scale * stack.anisotropy(0).y;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image,
+        (x0 * factors.x - screenPosition.left) * sx,
+        (y0 * factors.y - screenPosition.top) * sy,
+        width * factors.x * sx, height * factors.y * sy);
+    ctx.restore();
+  };
+
   // Shapes can grow by at most this many voxels.
   PaintingCopyMatch.MAX_GROWTH = 64;
   // Labels at most this many screen pixels away from the cursor are copied.
@@ -705,33 +762,10 @@
      * outline of the copied shape (white) into an image of the region.
      */
     _render() {
-      let {width, height, shape, mask} = this;
-      let canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      let context = canvas.getContext('2d');
-      let imageData = context.createImageData(width, height);
-      let pixels = new Uint32Array(imageData.data.buffer);
-      let color = new THREE.Color(this.color);
-      let rgb = (Math.round(color.r * 255)) | (Math.round(color.g * 255) << 8) |
-          (Math.round(color.b * 255) << 16);
-      let isEdge = (m, x, y) => m[x + width * y] && (x === 0 || y === 0 ||
-          x === width - 1 || y === height - 1 || !m[x - 1 + width * y] ||
-          !m[x + 1 + width * y] || !m[x + width * (y - 1)] || !m[x + width * (y + 1)]);
-      for (let y = 0; y < height; ++y) {
-        for (let x = 0; x < width; ++x) {
-          let i = x + width * y;
-          if (isEdge(shape, x, y)) {
-            pixels[i] = (rgb | (255 << 24)) >>> 0;
-          } else if (isEdge(mask, x, y)) {
-            pixels[i] = (0xffffff | (200 << 24)) >>> 0;
-          } else if (shape[i]) {
-            pixels[i] = (rgb | (90 << 24)) >>> 0;
-          }
-        }
-      }
-      context.putImageData(imageData, 0, 0);
-      return canvas;
+      return PaintingCopyMatch.renderShapes(this.width, this.height, [
+        {mask: this.shape, color: this.color, outline: 255, fill: 90},
+        {mask: this.mask, color: '#ffffff', outline: 200, fill: 0},
+      ]);
     }
 
     /**
@@ -741,19 +775,8 @@
       if (!this._image) {
         this._image = this._render();
       }
-      let stackViewer = this.layer.stackViewer;
-      let stack = this.layer.stack;
-      let factors = stack.downsample_factors[this.level];
-      let screenPosition = stackViewer.screenPosition();
-      let sx = stackViewer.scale * stack.anisotropy(0).x;
-      let sy = stackViewer.scale * stack.anisotropy(0).y;
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this._image,
-          (this.x0 * factors.x - screenPosition.left) * sx,
-          (this.y0 * factors.y - screenPosition.top) * sy,
-          this.width * factors.x * sx, this.height * factors.y * sy);
-      ctx.restore();
+      PaintingCopyMatch.drawRegion(ctx, this.layer, this._image, this.level,
+          this.x0, this.y0, this.width, this.height);
     }
 
     /**

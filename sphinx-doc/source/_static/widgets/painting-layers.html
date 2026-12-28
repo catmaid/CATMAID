@@ -66,15 +66,31 @@ location of this layer closest to the current one.
 </p>
 
 <p>
+Labels don't have to be painted in each section: the interpolation mode
+(<kbd>C</kbd> as in <em>continue</em> or its button, again to turn it off) fills
+the sections between the last two sections painted with the active label. The
+shapes in between are computed from distance transforms, like in TrakEM2. While
+the mode is on, the result is updated after each stroke, so a section can be
+painted with multiple strokes, and painting continues from section to section.
+Only connected areas that were painted since the painting layer was opened are
+used, and they have to overlap. One stroke on an area painted earlier is enough
+to use it. Only unlabeled voxels are filled, also if <em>Overwrite</em> is
+checked. Interpolated voxels that you erase aren't filled again while you
+continue with the same two sections. A faint overlay shows the area that is
+interpolated to: the one in the section painted last, other than the shown one.
+It can be disabled in the <em>Painting tool</em> section of the Settings widget.
+</p>
+
+<p>
 The tracing tool can paint as well: the brush button after the distance
 measurement button turns painting on and off and opens a menu to select the
-painting layer, the label, the brush type and size and to switch erase and
-overwrite mode on and off.
+painting layer, the label, the brush type and size and to switch erase,
+overwrite and interpolation mode on and off.
 <em>Closest location</em> in this menu moves the view to the painted location of
 the painting layer closest to the current one.
 A right click on the button only opens the menu. While painting is on, the left
 mouse button paints instead of tracing and <kbd>P</kbd>, <kbd>O</kbd>,
-<kbd>I</kbd>, <kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd> to <kbd>8</kbd> are
+<kbd>I</kbd>, <kbd>C</kbd>, <kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>[</kbd>, <kbd>]</kbd> and <kbd>1</kbd> to <kbd>8</kbd> are
 painting shortcuts. Brush, size and label are the
 same as in the painting tool.
 </p>

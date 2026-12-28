@@ -38,6 +38,14 @@
   blocks), and copy-match works in orthogonal views as well. It is also
   available while painting in the Tracing Tool.
 
+- Painting tool: a new interpolation mode (`C` or its button in the tool bar)
+  fills the sections between the last two sections painted with the active
+  label, based on distance transforms like in TrakEM2. While it is on, each
+  stroke updates the result. Only unlabeled voxels are filled. A faint overlay
+  shows the area that is interpolated to, which can be disabled in the painting
+  tool section of the Settings widget. The mode is also available while painting
+  in the Tracing Tool.
+
 - Painting tool: saving is faster, especially with big blocks (e.g.
   128x128x128 voxels). Only the region of a block that contains the changed
   voxels is sent, and the back-end reads and compresses the changed blocks of

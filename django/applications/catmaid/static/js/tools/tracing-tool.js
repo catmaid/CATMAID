@@ -788,6 +788,15 @@
             action: choose(() => controller.toggleOverwrite()),
           });
 
+          if (paintingEnabled) {
+            items.push({
+              title: 'Interpolate',
+              note: 'C',
+              active: controller.isInterpolating(),
+              action: choose(() => controller.toggleInterpolation()),
+            });
+          }
+
           let menu = new Menu();
           menu.update(items);
           if (show) {
@@ -1548,7 +1557,8 @@
       this.addAction(new CATMAID.Action({
         helpText: "Paint into a painting layer (left click: on/off and menu, right " +
             "click: menu). While painting, <kbd>P</kbd>, <kbd>O</kbd>, <kbd>I</kbd>, " +
-            "<kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>Y</kbd> (copy-match), <kbd>[</kbd>, " +
+            "<kbd>N</kbd>, <kbd>A</kbd>, <kbd>D</kbd>, <kbd>Y</kbd> (copy-match), " +
+            "<kbd>C</kbd> (interpolate), <kbd>[</kbd>, " +
             "<kbd>]</kbd> and <kbd>1</kbd>-<kbd>8</kbd> are painting shortcuts.",
         buttonName: "paint",
         buttonID: "trace_button_paint",

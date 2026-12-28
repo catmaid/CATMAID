@@ -105,10 +105,12 @@
     }
 
     setColor(i, r, g, b, a = 1) {
-      this.colors[4 * i] = Math.round(r * 255);
-      this.colors[4 * i + 1] = Math.round(g * 255);
-      this.colors[4 * i + 2] = Math.round(b * 255);
-      this.colors[4 * i + 3] = Math.round(a * 255);
+      // Values above one are possible, e.g. with a shading scale, and would wrap
+      // around in a byte array.
+      this.colors[4 * i] = Math.min(255, Math.round(r * 255));
+      this.colors[4 * i + 1] = Math.min(255, Math.round(g * 255));
+      this.colors[4 * i + 2] = Math.min(255, Math.round(b * 255));
+      this.colors[4 * i + 3] = Math.min(255, Math.round(a * 255));
     }
 
     /**

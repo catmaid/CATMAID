@@ -3,11 +3,8 @@
   "use strict";
 
   /**
-   * A least-recently used, limited lifetime cache of key-value pairs.
-   *
-   * This cache is designed to be simple and generic. Consequently it prefers
-   * clarity over performance and is not suitable for use in tight loops or
-   * with large capacities.
+   * A least-recently used, limited lifetime cache of key-value pairs. The time
+   * to access an entry doesn't depend on the size of the cache.
    *
    * @param {number}  capacity Size of the cache.
    * @param {number=} lifetime Lifetime for cache entries in ms (optional).
@@ -19,7 +16,9 @@
     // An optional function that returns whether the entry of a key has to stay
     // in the cache, even if there are more entries than the capacity allows.
     this.isProtected = null;
-    this._store = [];
+    // Entries by key. Maps iterate in insertion order and used entries are
+    // inserted again, so the least recently used entry comes first.
+    this._store = new Map();
 
     CATMAID.asEventSource(this);
   }
@@ -33,25 +32,22 @@
    * @return {Object}     Value if a valid hit was in the cache, else undefined.
    */
   LRUCache.prototype.get = function (key) {
-    var now = Date.now();
-    for (var i = 0; i < this._store.length; ++i) {
-      var entry = this._store[i];
+    let entry = this._store.get(key);
+    if (!entry) return;
 
-      if (entry && entry.key === key) {
-        this._store.splice(i, 1);
+    this._store.delete(key);
 
-        if (now - entry.timestamp <= this.lifetime) {
-          // Value is valid. Move it to top of the cache.
-          if (this.resetLifetimeOnHit) entry.timestamp = now;
-          this._store.unshift(entry);
-          return entry.value;
-        } else {
-          this.trigger(LRUCache.EVENT_EVICTED, key, entry.value);
-          // Value is expired. Leave it out of the cache and return undefined.
-          return;
-        }
-      }
+    let now = Date.now();
+    if (now - entry.timestamp > this.lifetime) {
+      // Value is expired. Leave it out of the cache and return undefined.
+      this.trigger(LRUCache.EVENT_EVICTED, key, entry.value);
+      return;
     }
+
+    // Value is valid. Mark it as most recently used.
+    if (this.resetLifetimeOnHit) entry.timestamp = now;
+    this._store.set(key, entry);
+    return entry.value;
   };
 
   /**
@@ -61,16 +57,8 @@
    * @return {boolean}     Whether the query key is a hit.
    */
   LRUCache.prototype.has = function (key) {
-    var now = Date.now();
-    for (var i = 0; i < this._store.length; ++i) {
-      var entry = this._store[i];
-
-      if (entry && entry.key === key) {
-        return now - entry.timestamp <= this.lifetime;
-      }
-    }
-
-    return false;
+    let entry = this._store.get(key);
+    return !!entry && Date.now() - entry.timestamp <= this.lifetime;
   };
 
   /**
@@ -80,13 +68,13 @@
    * @param {Object} value
    */
   LRUCache.prototype.set = function (key, value) {
-    this.delete(key);
-    var entry = {
+    // Replacing an entry wouldn't change its position.
+    this._store.delete(key);
+    this._store.set(key, {
       key: key,
       value: value,
       timestamp: Date.now()
-    };
-    this._store.unshift(entry);
+    });
     this.removeExcessItems();
   };
 
@@ -94,20 +82,16 @@
    * Remove all items that don't fit in anymore, except protected ones.
    */
   LRUCache.prototype.removeExcessItems = function() {
-    if (this._store.length <= this.capacity) return;
-
-    if (!this.isProtected) {
-      this._removeFrom(this.capacity);
-      return;
-    }
+    if (this._store.size <= this.capacity) return;
 
     let removed = [];
-    for (let i = this._store.length - 1; i >= 0 && this._store.length > this.capacity; --i) {
-      if (!this.isProtected(this._store[i].key)) {
-        removed.push(this._store.splice(i, 1)[0]);
-      }
+    for (let entry of this._store.values()) {
+      if (this.isProtected && this.isProtected(entry.key)) continue;
+      this._store.delete(entry.key);
+      removed.push(entry);
+      if (this._store.size <= this.capacity) break;
     }
-    removed.forEach(({key, value}) => this.trigger(LRUCache.EVENT_EVICTED, key, value));
+    this._announceEvictions(removed);
   };
 
   /**
@@ -116,42 +100,34 @@
    * @param  {Object} key
    */
   LRUCache.prototype.delete = function (key) {
-   for (var i = 0; i < this._store.length; ++i) {
-      var entry = this._store[i];
-
-      if (entry && entry.key === key) {
-        // Note that eviction events *must not* be fired on explicit deletion.
-        this._store.splice(i, 1);
-        return;
-      }
-    }
+    // Note that eviction events *must not* be fired on explicit deletion.
+    this._store.delete(key);
   };
 
   /**
    * Evict all entries from the cache.
    */
   LRUCache.prototype.evictAll = function () {
-    this._removeFrom(0);
+    let removed = this._store.values();
+    this._store = new Map();
+    this._announceEvictions(removed);
   };
 
-  LRUCache.prototype._removeFrom = function (index) {
-    // If there are no eviction listeners, the removal can be done more quickly.
-    if (this.hasListeners()) {
-      let removed = this._store.splice(index);
-      removed.forEach(({key, value}) => this.trigger(LRUCache.EVENT_EVICTED, key, value));
-    } else {
-      this._store.length = index;
+  LRUCache.prototype._announceEvictions = function (entries) {
+    if (!this.hasListeners()) return;
+    for (let {key, value} of entries) {
+      this.trigger(LRUCache.EVENT_EVICTED, key, value);
     }
   };
 
   /**
-   * Execue <fn> for each entry without marking it as accessed.
+   * Execute <fn> for each entry without marking it as accessed, beginning with
+   * the most recently used one.
    */
   LRUCache.prototype.forEachEntry = function(fn) {
-    var now = Date.now();
-    for (var i = 0; i < this._store.length; ++i) {
-      var entry = this._store[i];
-      if (entry && (now - entry.timestamp <= this.lifetime)) {
+    let now = Date.now();
+    for (let entry of Array.from(this._store.values()).reverse()) {
+      if (now - entry.timestamp <= this.lifetime) {
         fn(entry);
       }
     }

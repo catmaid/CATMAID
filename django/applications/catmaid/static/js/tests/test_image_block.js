@@ -114,6 +114,47 @@ QUnit.test('Image block layer: blocks that change while a view loads', function(
     .finally(done);
 });
 
+QUnit.test('LRU cache: usage order and lifetime', function(assert) {
+  let keys = cache => {
+    let list = [];
+    cache.forEachEntry(e => list.push(e.key));
+    return list.join('');
+  };
+
+  let cache = new CATMAID.LRUCache(3);
+  for (let key of ['a', 'b', 'c']) cache.set(key, key);
+  assert.strictEqual(keys(cache), 'cba', 'entries are listed from the most recently used one');
+  assert.strictEqual(cache.get('a'), 'a', 'a cached value is returned');
+  assert.strictEqual(keys(cache), 'acb', 'reading an entry marks it as used');
+  assert.ok(cache.has('b'), 'an entry is found');
+  assert.strictEqual(keys(cache), 'acb', 'testing for an entry does not mark it as used');
+  cache.set('d', 'd');
+  assert.strictEqual(keys(cache), 'dac', 'the least recently used entry is evicted');
+  cache.set('c', 'e');
+  assert.strictEqual(keys(cache), 'cda', 'replacing an entry marks it as used');
+  assert.strictEqual(cache.get('c'), 'e', 'a replaced value is returned');
+  cache.set('u', undefined);
+  assert.ok(cache.has('u'), 'undefined can be cached');
+
+  let originalNow = Date.now;
+  try {
+    let now = 1000;
+    Date.now = () => now;
+    let evicted = [];
+    let limited = new CATMAID.LRUCache(3, 100);
+    limited.on(CATMAID.LRUCache.EVENT_EVICTED, key => evicted.push(key));
+    limited.set('a', 'a');
+    now += 100;
+    assert.strictEqual(limited.get('a'), 'a', 'an entry is valid until the end of its lifetime');
+    now += 1;
+    assert.notOk(limited.has('a'), 'an expired entry is not found');
+    assert.strictEqual(limited.get('a'), undefined, 'an expired value is not returned');
+    assert.deepEqual(evicted, ['a'], 'an expired entry is evicted');
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 QUnit.test('LRU cache: protected entries', function(assert) {
   let cache = new CATMAID.LRUCache(3);
   let evicted = [];

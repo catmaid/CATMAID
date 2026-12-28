@@ -821,11 +821,10 @@
           down = 0;
         }
         var axon_nodes = skeleton.axon.edges;
-        var nodeMetaData = skeleton.nodeMetaData;
         // This could be improved by being able to iterate only unique nodes
         // (instead of edge ends).
-        for (var i=0; i<nodeMetaData.length; i+=2) {
-          var node_id = nodeMetaData[i].node_id;
+        for (var i=0; i<skeleton.nodeTable.length; i+=2) {
+          var node_id = skeleton.nodeTable.getNodeId(i);
           node_weights[node_id] = axon_nodes[node_id] ? down : up;
         }
 

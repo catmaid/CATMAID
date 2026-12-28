@@ -6,7 +6,8 @@
    * A least-recently used, limited lifetime cache of key-value pairs. The time
    * to access an entry doesn't depend on the size of the cache.
    *
-   * @param {number}  capacity Size of the cache.
+   * @param {number}  capacity Size of the cache, by default the number of
+   *                           entries. See `entrySize` for other units.
    * @param {number=} lifetime Lifetime for cache entries in ms (optional).
    */
   function LRUCache(capacity, lifetime) {
@@ -16,6 +17,12 @@
     // An optional function that returns whether the entry of a key has to stay
     // in the cache, even if there are more entries than the capacity allows.
     this.isProtected = null;
+    // An optional function that returns the size of a value in the unit of the
+    // capacity, e.g. bytes. Without it, each entry has a size of one. It has to
+    // be set before entries are added.
+    this.entrySize = null;
+    // The total size of all entries.
+    this.size = 0;
     // Entries by key. Maps iterate in insertion order and used entries are
     // inserted again, so the least recently used entry comes first.
     this._store = new Map();
@@ -40,6 +47,7 @@
     let now = Date.now();
     if (now - entry.timestamp > this.lifetime) {
       // Value is expired. Leave it out of the cache and return undefined.
+      this.size -= entry.size;
       this.trigger(LRUCache.EVENT_EVICTED, key, entry.value);
       return;
     }
@@ -62,6 +70,17 @@
   };
 
   /**
+   * Get the size of an entry without updating its usage.
+   *
+   * @param  {Object} key
+   * @return {number}     The size, undefined if there is no such entry.
+   */
+  LRUCache.prototype.sizeOf = function (key) {
+    let entry = this._store.get(key);
+    return entry && entry.size;
+  };
+
+  /**
    * Set a cached value in the cache by its key.
    *
    * @param {Object} key
@@ -69,12 +88,15 @@
    */
   LRUCache.prototype.set = function (key, value) {
     // Replacing an entry wouldn't change its position.
-    this._store.delete(key);
+    this.delete(key);
+    let size = this.entrySize ? this.entrySize(value) : 1;
     this._store.set(key, {
       key: key,
       value: value,
+      size: size,
       timestamp: Date.now()
     });
+    this.size += size;
     this.removeExcessItems();
   };
 
@@ -82,14 +104,14 @@
    * Remove all items that don't fit in anymore, except protected ones.
    */
   LRUCache.prototype.removeExcessItems = function() {
-    if (this._store.size <= this.capacity) return;
+    if (this.size <= this.capacity) return;
 
     let removed = [];
     for (let entry of this._store.values()) {
       if (this.isProtected && this.isProtected(entry.key)) continue;
-      this._store.delete(entry.key);
+      this.delete(entry.key);
       removed.push(entry);
-      if (this._store.size <= this.capacity) break;
+      if (this.size <= this.capacity) break;
     }
     this._announceEvictions(removed);
   };
@@ -101,7 +123,10 @@
    */
   LRUCache.prototype.delete = function (key) {
     // Note that eviction events *must not* be fired on explicit deletion.
+    let entry = this._store.get(key);
+    if (!entry) return;
     this._store.delete(key);
+    this.size -= entry.size;
   };
 
   /**
@@ -110,6 +135,7 @@
   LRUCache.prototype.evictAll = function () {
     let removed = this._store.values();
     this._store = new Map();
+    this.size = 0;
     this._announceEvictions(removed);
   };
 

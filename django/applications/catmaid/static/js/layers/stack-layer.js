@@ -714,10 +714,10 @@
           image_block_coarse_preview: {
             default: false
           },
-          // How many image blocks are cached per source, see
+          // Memory for cached image blocks per source in MB, see
           // CATMAID.ImageBlock.Cache.
-          image_block_cache_capacity: {
-            default: 256
+          image_block_cache_memory: {
+            default: 512
           }
         },
         migrations: {}

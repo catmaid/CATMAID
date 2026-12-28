@@ -12,7 +12,7 @@ QUnit.test('Image block cache: missing blocks', function(assert) {
       return Promise.resolve(exists ? {block: block, etag: '"a"'} : {block: undefined, etag: undefined});
     },
   };
-  let cache = new CATMAID.ImageBlock.Cache(source, 10);
+  let cache = new CATMAID.ImageBlock.Cache(source, 1e6);
 
   cache.readBlock(0, 0, 0, 0)
     .then(b => {
@@ -47,7 +47,9 @@ QUnit.test('Image block layer: blocks that change while a view loads', function(
   let cache = new CATMAID.ImageBlock.Cache({
     prefersCombinedRequests: () => false,
     readBlock: (zoomLevel, x) => new Promise(resolve => requests.set(x, resolve)),
-  }, 10);
+    dataType: () => 'float64',
+    blockSize: () => [2, 2, 1],
+  }, 1e6);
 
   // A layer with two blocks next to each other. Only the drawing is replaced.
   let layer = Object.create(CATMAID.PixiImageBlockLayer.prototype);
@@ -184,30 +186,85 @@ QUnit.test('LRU cache: protected entries', function(assert) {
   assert.strictEqual(keys(), '', 'evictAll() removes protected entries as well');
 });
 
+QUnit.test('LRU cache: entries of different size', function(assert) {
+  let cache = new CATMAID.LRUCache(10);
+  cache.entrySize = value => value;
+  let keys = () => {
+    let list = [];
+    cache.forEachEntry(e => list.push(e.key));
+    return list.sort().join('');
+  };
+
+  cache.set('a', 4);
+  cache.set('b', 3);
+  cache.set('c', 3);
+  assert.strictEqual(keys(), 'abc', 'entries can use the whole capacity');
+  assert.strictEqual(cache.size, 10, 'the sizes are added up');
+  assert.strictEqual(cache.sizeOf('a'), 4, 'the size of an entry is available');
+  assert.strictEqual(cache.sizeOf('x'), undefined, 'there is no size without entry');
+  cache.set('d', 5);
+  assert.strictEqual(keys(), 'cd', 'as many entries as needed are evicted');
+  assert.strictEqual(cache.size, 8, 'evicted entries are subtracted');
+  cache.set('c', 1);
+  assert.strictEqual(cache.size, 6, 'a replaced entry is only counted once');
+  cache.delete('c');
+  cache.delete('x');
+  assert.strictEqual(cache.size, 5, 'deleted entries are subtracted');
+  cache.evictAll();
+  assert.strictEqual(cache.size, 0, 'an empty cache has no size');
+
+  let originalNow = Date.now;
+  try {
+    let now = 1000;
+    Date.now = () => now;
+    let limited = new CATMAID.LRUCache(10, 100);
+    limited.entrySize = value => value;
+    limited.set('a', 4);
+    now += 101;
+    limited.get('a');
+    assert.strictEqual(limited.size, 0, 'expired entries are subtracted');
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+// A source of blocks that need 2000 bytes in the cache each
+let makeBlockSource = (reads, exists = () => true) => ({
+  prefersCombinedRequests: () => false,
+  dataType: () => 'uint8',
+  blockSize: () => [976, 1, 1],
+  readBlock: (...coord) => {
+    reads.push(coord.slice(0, 4).join('/'));
+    let block = exists(...coord) ? nj.zeros([976, 1, 1], 'uint8') : undefined;
+    return Promise.resolve({block, etag: undefined});
+  },
+});
+
 QUnit.test('Image block cache: shown blocks stay cached', function(assert) {
   let done = assert.async();
   let reads = [];
-  let cache = new CATMAID.ImageBlock.Cache({
-    prefersCombinedRequests: () => false,
-    readBlock: (...coord) => {
-      reads.push(coord.slice(0, 4).join('/'));
-      // Like the unpainted parts of painting layers, most blocks are missing.
-      return Promise.resolve({block: undefined, etag: undefined});
-    },
-  }, 10);
+  let cache = new CATMAID.ImageBlock.Cache(makeBlockSource(reads), 20000);
   let row = (n, z) => Array.from({length: n}, (_, x) => [0, x, 0, z]);
   let read = coords => Promise.all(coords.map(c => cache.readBlock(...c)));
   let nCached = coords => coords.filter(c => cache.has(...c)).length;
   let layerA = {}, layerB = {};
 
-  cache.setShownBlocks(layerA, row(4, 0));
-  assert.strictEqual(cache.prefetchCapacity(), 6, 'few shown blocks: regular capacity');
-  cache.setShownBlocks(layerA, row(9, 0));
-  assert.strictEqual(cache.prefetchCapacity(), 9, 'there is room for a neighboring view');
-  cache.setShownBlocks(layerA, row(30, 0));
-  assert.strictEqual(cache.prefetchCapacity(), 10, 'the additional room is limited');
+  let nFitting = () => cache.selectFitting(row(50, 1)).length;
 
   read(row(30, 0))
+    .then(() => {
+      assert.strictEqual(nCached(row(30, 0)), 10, 'as many blocks are cached as fit');
+      return read(row(4, 0));
+    })
+    .then(() => {
+      cache.setShownBlocks(layerA, row(4, 0));
+      assert.strictEqual(nFitting(), 6, 'few shown blocks: regular capacity');
+      cache.setShownBlocks(layerA, row(30, 0));
+      return read(row(30, 0));
+    })
+    .then(() => {
+      assert.strictEqual(nFitting(), 10, 'the additional room is limited to the regular capacity');
+    })
     .then(() => read(row(50, 1)))
     .then(() => {
       assert.strictEqual(nCached(row(30, 0)), 30, 'other blocks do not replace shown blocks');
@@ -231,16 +288,40 @@ QUnit.test('Image block cache: shown blocks stay cached', function(assert) {
     .finally(done);
 });
 
+QUnit.test('Image block cache: memory of missing blocks', function(assert) {
+  let done = assert.async();
+  let reads = [];
+  // Like in painting layers, most blocks are missing.
+  let cache = new CATMAID.ImageBlock.Cache(Object.assign(
+      makeBlockSource(reads, (zoomLevel, x) => x === 0), {
+        blockSize: () => [128, 128, 128],
+        dataType: () => 'uint32',
+      }), 100 * 1024 * 1024);
+  let row = (n, z) => Array.from({length: n}, (_, x) => [0, x, 0, z]);
+
+  assert.strictEqual(cache.selectFitting(row(100, 0)).length, 12,
+      'unknown blocks are expected to be complete');
+  Promise.all(row(100, 0).map(c => cache.readBlock(...c)))
+    .then(() => {
+      assert.strictEqual(cache.cachedBlockKeys().size, 100, 'missing blocks need little memory');
+      assert.strictEqual(cache.selectFitting(row(100, 0)).length, 100, 'known sizes are used');
+      assert.strictEqual(cache.selectFitting(row(100, 0).concat(row(100, 1))).length, 112,
+          'known and unknown blocks can be combined');
+      cache.setShownBlocks({}, row(100, 0));
+      assert.strictEqual(cache.selectFitting(row(100, 0).concat(row(100, 1))).length, 112,
+          'shown blocks are not counted twice');
+      let first = [0, 0, 0, 1];
+      assert.strictEqual(cache.selectFitting(Array(50).fill(first)).length, 50,
+          'repeated blocks are only counted once');
+    })
+    .catch(error => assert.ok(false, error.stack))
+    .finally(done);
+});
+
 QUnit.test('Image block layer: prefetching keeps shown blocks', function(assert) {
   let done = assert.async();
   let reads = [];
-  let cache = new CATMAID.ImageBlock.Cache({
-    prefersCombinedRequests: () => false,
-    readBlock: (...coord) => {
-      reads.push(coord.slice(0, 4).join('/'));
-      return Promise.resolve({block: undefined, etag: undefined});
-    },
-  }, 10);
+  let cache = new CATMAID.ImageBlock.Cache(makeBlockSource(reads), 20000);
 
   // An XZ view of 8 blocks: the y axis of the view is the z axis of the data.
   let layer = Object.create(CATMAID.PixiImageBlockLayer.prototype);
@@ -309,10 +390,13 @@ QUnit.test('Image block layer: prefetching keeps shown blocks', function(assert)
 
 QUnit.test('Image block cache: size from settings', function(assert) {
   let originalSettings = CATMAID.StackLayer.Settings;
-  let settings = {image_block_cache_capacity: 20};
-  let source = {prefersCombinedRequests: () => false};
+  let settings = {image_block_cache_memory: 20};
+  let source = makeBlockSource([]);
+  const MB = 1024 * 1024;
+  // Together with its entry, a block needs exactly one MB.
+  let block = nj.zeros([MB - CATMAID.ImageBlock.Cache.ENTRY_SIZE, 1, 1], 'uint8');
   let fill = cache => {
-    for (let x = 0; x < 50; ++x) cache.setBlock(0, x, 0, 0, nj.zeros([1, 1, 1]), {pin: false});
+    for (let x = 0; x < 50; ++x) cache.setBlock(0, x, 0, 0, block, {pin: false});
     return cache.cachedBlockKeys().size;
   };
 
@@ -320,26 +404,26 @@ QUnit.test('Image block cache: size from settings', function(assert) {
     CATMAID.StackLayer.Settings = {session: settings};
     let manager = new CATMAID.ImageBlock.CacheManager();
     let cache = manager.get(Object.assign({id: 1}, source));
-    let fixed = manager.get(Object.assign({id: 2}, source), 5);
+    let fixed = manager.get(Object.assign({id: 2}, source), 5 * MB);
     assert.strictEqual(fill(cache), 20, 'the setting is the default size');
     assert.strictEqual(fill(fixed), 5, 'an explicit size has precedence');
 
-    settings.image_block_cache_capacity = 8;
+    settings.image_block_cache_memory = 8;
     manager.updateCapacities();
     assert.strictEqual(cache.cachedBlockKeys().size, 8, 'existing caches shrink');
     assert.strictEqual(fixed.cachedBlockKeys().size, 5, 'an explicit size is kept');
 
-    settings.image_block_cache_capacity = 30;
+    settings.image_block_cache_memory = 30;
     cache.setShownBlocks({}, [[0, 0, 0, 0]]);
     assert.strictEqual(fill(cache), 30, 'a new size is used once a layer is drawn');
 
     for (let invalid of [0, -5, null, undefined, 'abc', Infinity]) {
-      settings.image_block_cache_capacity = invalid;
-      assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 256,
+      settings.image_block_cache_memory = invalid;
+      assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 512 * MB,
           `invalid setting ${invalid}: default size`);
     }
     CATMAID.StackLayer.Settings = {};
-    assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 256,
+    assert.strictEqual(CATMAID.ImageBlock.Cache.defaultCapacity(), 512 * MB,
         'default size before the settings are loaded');
   } finally {
     CATMAID.StackLayer.Settings = originalSettings;

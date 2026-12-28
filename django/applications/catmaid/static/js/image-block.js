@@ -34,8 +34,8 @@
   ImageBlock.Cache = class Cache {
     /**
      * @param {Object} source   The image block source to cache blocks of.
-     * @param {Number} capacity (optional) How many blocks to cache. By default,
-     *                          this follows the user's settings.
+     * @param {Number} capacity (optional) How many bytes of blocks to cache.
+     *                          By default, this follows the user's settings.
      */
     constructor(source, capacity = undefined) {
       this.source = source;
@@ -44,6 +44,7 @@
       this._shownBlocks = new Map();
       this._cache = new CATMAID.LRUCache(this.regularCapacity());
       this._cache.isProtected = blockKey => this._isShown(blockKey);
+      this._cache.entrySize = ImageBlock.Cache.sizeOfBlock;
       this._stateIDs = new Map();
       this._dirty = new Set();
       // Blocks that must not be evicted, e.g. because they contain changes
@@ -221,8 +222,8 @@
     /**
      * Set the blocks a layer currently shows. They stay in the cache until the
      * layer shows other blocks, so that e.g. prefetched blocks can't replace
-     * them. If there are many, the cache grows to have room for as many other
-     * blocks (at most its regular capacity), e.g. a neighboring view.
+     * them. If they need much memory, the cache grows to have room for as much
+     * again (at most its regular capacity), e.g. for a neighboring view.
      *
      * @param {Object}   layer       The layer that shows the blocks.
      * @param {Number[]} blockCoords A list of [zoomLevel, x, y, z] coordinates,
@@ -238,7 +239,7 @@
     }
 
     /**
-     * The number of blocks to cache, regardless of how many are shown.
+     * The memory for cached blocks in bytes, regardless of the shown blocks.
      */
     regularCapacity() {
       return this.capacity === undefined ?
@@ -246,27 +247,55 @@
     }
 
     /**
-     * Adjust the cache to its regular capacity and the number of shown blocks,
-     * and evict blocks that don't fit in anymore.
+     * Adjust the cache to its regular capacity and the size of the shown
+     * blocks, and evict blocks that don't fit in anymore.
+     *
+     * @returns {Number} How many bytes there are for blocks that aren't shown.
      */
     updateCapacity() {
       let capacity = this.regularCapacity();
-      let nShown = this._numShownBlocks();
-      this._cache.capacity = Math.max(capacity, nShown + Math.min(nShown, capacity));
+      let shownSize = 0;
+      for (let blockKey of new Set([...this._shownBlocks.values()].flatMap(keys => [...keys]))) {
+        shownSize += this._expectedSize(blockKey);
+      }
+      this._cache.capacity = Math.max(capacity, shownSize + Math.min(shownSize, capacity));
       this._cache.removeExcessItems();
+      return this._cache.capacity - shownSize;
     }
 
     /**
-     * How many blocks fit into the cache in addition to the shown ones.
+     * Get the first blocks of a list that fit into the cache together, in
+     * addition to the shown ones.
+     *
+     * @param {Number[]} blockCoords A list of [zoomLevel, x, y, z] coordinates,
+     *                               the most important ones first.
      */
-    prefetchCapacity() {
-      return this._cache.capacity - this._numShownBlocks();
+    selectFitting(blockCoords) {
+      // Sizes are known better now than when the shown blocks were set.
+      let available = this.updateCapacity();
+      let counted = new Set();
+      let end = blockCoords.findIndex(coord => {
+        let blockKey = coord.join('/');
+        if (counted.has(blockKey) || this._isShown(blockKey)) return false;
+        counted.add(blockKey);
+        available -= this._expectedSize(blockKey);
+        return available < 0;
+      });
+      return end === -1 ? blockCoords : blockCoords.slice(0, end);
     }
 
-    _numShownBlocks() {
-      let nShown = 0;
-      for (let blockKeys of this._shownBlocks.values()) nShown += blockKeys.size;
-      return nShown;
+    /**
+     * The size of a block in bytes. Blocks that aren't cached are expected to
+     * exist and to be complete, which is the most they can need.
+     */
+    _expectedSize(blockKey) {
+      let size = this._cache.sizeOf(blockKey);
+      if (size !== undefined) return size;
+      let zoomLevel = Number(blockKey.split('/', 1)[0]);
+      // The data type is unknown until the source is ready.
+      let [bits] = (this.source.dataType() || 'uint8').match(/\d+$/);
+      let nVoxels = this.source.blockSize(zoomLevel).reduce((n, s) => n * Number(s), 1);
+      return ImageBlock.Cache.ENTRY_SIZE + nVoxels * Number(bits) / 8;
     }
 
     _isShown(blockKey) {
@@ -407,17 +436,35 @@
     }
   };
 
-  ImageBlock.Cache.DEFAULT_CAPACITY = 256;
+  // In MB, like the setting
+  ImageBlock.Cache.DEFAULT_CAPACITY = 512;
+
+  // A rough estimate of what an entry in the cache needs in addition to the data
+  // of its block, in bytes. This limits how many missing blocks are remembered.
+  ImageBlock.Cache.ENTRY_SIZE = 1024;
 
   /**
-   * The capacity of caches without explicit capacity: the user's setting, if
-   * it is valid.
+   * The memory a cached block needs in bytes.
+   *
+   * @param {nj.NdArray} block The block, undefined if it is missing.
+   */
+  ImageBlock.Cache.sizeOfBlock = function (block) {
+    if (!block) return ImageBlock.Cache.ENTRY_SIZE;
+    let data = block.selection.data;
+    // NumJs uses regular arrays if no data type is given.
+    let size = ArrayBuffer.isView(data) ? data.byteLength : 8 * data.length;
+    return ImageBlock.Cache.ENTRY_SIZE + size;
+  };
+
+  /**
+   * The capacity in bytes of caches without explicit capacity: the user's
+   * setting, if it is valid.
    */
   ImageBlock.Cache.defaultCapacity = function () {
     let settings = CATMAID.StackLayer.Settings.session;
-    let capacity = settings ? Math.floor(settings.image_block_cache_capacity) : NaN;
-    return capacity >= 1 && Number.isFinite(capacity) ?
-        capacity : ImageBlock.Cache.DEFAULT_CAPACITY;
+    let capacity = settings ? Math.floor(settings.image_block_cache_memory) : NaN;
+    return 1024 * 1024 * (capacity >= 1 && Number.isFinite(capacity) ?
+        capacity : ImageBlock.Cache.DEFAULT_CAPACITY);
   };
 
   // Blocks that are needed for the current view are loaded before blocks that

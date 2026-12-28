@@ -401,26 +401,25 @@
 
       ds.append(wrapSettingsControl(
           CATMAID.DOM.createNumericInputSetting(
-              "Image block cache size",
-              CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_capacity,
+              "Image block cache size (MB)",
+              CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_memory,
               1,
-              'The number of blocks kept in memory for each image block source ' +
+              'The memory used to keep the blocks of each image block source ' +
               '(e.g. N5 or Neuroglancer Precomputed mirrors and painting ' +
-              'layers). More blocks avoid loading data again, but need more ' +
-              'memory: 256 blocks of 128x128x128 voxels take up to 512 MB with ' +
-              '8 bit and 2 GB with 32 bit per voxel. The blocks of the current ' +
-              'view are always kept, views of many blocks can therefore exceed ' +
-              'this number.',
+              'layers). More memory avoids loading data again. A block of ' +
+              '128x128x128 voxels needs 2 MB with 8 bit and 8 MB with 32 bit ' +
+              'per voxel. The blocks of the current view are always kept, ' +
+              'large views can therefore exceed this limit.',
               function() {
                 let capacity = Number(this.value);
                 if (!Number.isInteger(capacity) || capacity < 1) {
                   CATMAID.warn('The image block cache size needs to be a whole number above zero');
-                  this.value = CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_capacity;
+                  this.value = CATMAID.StackLayer.Settings[SETTINGS_SCOPE].image_block_cache_memory;
                   return;
                 }
                 CATMAID.StackLayer.Settings
                     .set(
-                      'image_block_cache_capacity',
+                      'image_block_cache_memory',
                       capacity,
                       SETTINGS_SCOPE)
                     .then(updateImageBlockCaches)
@@ -428,7 +427,7 @@
               },
               1),
           CATMAID.StackLayer.Settings,
-          'image_block_cache_capacity',
+          'image_block_cache_memory',
           SETTINGS_SCOPE,
           updateImageBlockCaches));
 

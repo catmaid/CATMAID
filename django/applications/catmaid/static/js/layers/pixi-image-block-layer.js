@@ -968,14 +968,13 @@
         signal: prefetchRequests.signal,
       };
 
-      let coords = this.prefetchOrder
+      // More blocks than fit would only replace each other in the cache.
+      let coords = this._blockCache.selectFitting(this.prefetchOrder
         .filter(p => this.prefetch.has(p))
         .reduce((coords, p) => {
           coords.push(...this._centerFirst(p.coordinatesFor(this, scaledStackPosition)));
           return coords;
-        }, [])
-        // More blocks would only replace each other in the cache.
-        .slice(0, this._blockCache.prefetchCapacity());
+        }, []));
 
       let queue = this._blockCache.queue.get('prefetch' + this.stackViewer.getId());
       queue.length = 0;

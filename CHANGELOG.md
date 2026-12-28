@@ -60,6 +60,23 @@
   default 512). It applies to each source and replaces the fixed limit of 256
   blocks. The blocks of the current view are always kept.
 
+- 3D Viewer: large scenes are faster and need less memory. Skeleton nodes,
+  node radii and connector links are stored in typed arrays instead of an
+  object per node or link, and all radii of a skeleton are drawn with at most
+  two draw calls. While dragging or zooming, the view is rendered at most once
+  per frame and without native resolution on HiDPI displays. The native
+  resolution is used again right afterwards.
+
+- 3D Viewer: antialiasing and the logarithmic depth buffer of the perspective
+  camera can now be disabled in the "View settings" tab, which can speed up
+  rendering. Without logarithmic depth buffer, close surfaces might flicker and
+  objects very close to the camera are cut off. Both are enabled by default.
+
+- 3D Viewer: some details of node radii changed. Transparent radius volumes of
+  the same skeleton don't hide each other anymore, cylinders follow smoothed
+  skeletons, and the radii of root and soma nodes stay visible if radii are
+  hidden. The skeleton CSV export includes radii also if they are hidden.
+
 ### Bug fixes
 
 - Image blocks (N5, Neuroglancer Precomputed, painting layers): after a short
@@ -92,6 +109,19 @@
 
 - 3D Viewer: volumetric lines are now also drawn if both smoothing and
   resampling are enabled. In this case, skeletons are only smoothed.
+
+- 3D Viewer: the visibility of mitochondrion links is now independent of
+  desmosome links and is restored after catalog exports and animations. Gap
+  junction links are now hidden together with their skeleton and respect the
+  connector filter.
+
+- 3D Viewer: connector lines could have the wrong color if a node had more than
+  one connector link, and the SVG export could fail in this case. Connector
+  spheres can now also be selected if a connector filter is used.
+
+- Selection Table: the checkbox to show or hide a skeleton now also changes its
+  desmosome and mitochondrion links. This checkbox and the one for all skeletons
+  don't turn on text labels anymore.
 
 
 

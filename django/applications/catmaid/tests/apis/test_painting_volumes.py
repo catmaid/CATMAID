@@ -7,8 +7,13 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
-import pyn5
 import trimesh
+
+try:
+    import pyn5
+except ImportError:
+    # Optional dependency, not available for PyPy
+    pyn5 = None
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -61,6 +66,8 @@ class PaintingVolumesApiTests(CatmaidApiTestCase):
         return json.loads(response.content.decode('utf-8'))['volume_id']
 
     def read_level(self, ws, level):
+        if pyn5 is None:
+            self.skipTest('pyn5 is not installed')
         root = get_writable_stack_path(ws['path'])
         dataset = pyn5.open(root, f'volumes/main/s{level}', ws['metadata']['dtype'].upper(), True)
         attrs = json.load(open(os.path.join(root, f'volumes/main/s{level}', 'attributes.json')))

@@ -13,7 +13,12 @@ from unittest import mock
 
 import numpy as np
 import psycopg
-import pyn5
+
+try:
+    import pyn5
+except ImportError:
+    # Optional dependency, not available for PyPy
+    pyn5 = None
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -92,6 +97,8 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         return self.client.post(f'/{self.test_project_id}/writable-stacks/{ws_id}/blocks', data)
 
     def read_level(self, ws, level):
+        if pyn5 is None:
+            self.skipTest('pyn5 is not installed')
         root = get_writable_stack_path(ws['path'])
         dataset = pyn5.open(root, f'volumes/main/s{level}', ws['metadata']['dtype'].upper(), True)
         attrs = json.load(open(os.path.join(root, f'volumes/main/s{level}', 'attributes.json')))
@@ -143,6 +150,8 @@ class WritableStacksApiTests(CatmaidApiTestCase):
         levels, for all data types and with and without threads. Blocks are
         compatible with pyn5 in both directions.
         """
+        if pyn5 is None:
+            self.skipTest('pyn5 is not installed')
         self.fake_authentication()
         rng = np.random.RandomState(0)
         for dtype, n_threads in (('uint8', 1), ('uint16', 4), ('uint32', 4),

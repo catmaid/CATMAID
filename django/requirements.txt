@@ -14,7 +14,7 @@ drf-spectacular==0.30.0
 drf-spectacular-sidecar==2026.10.1
 kombu==5.4.2
 matplotlib==3.10.9; platform_python_implementation != 'PyPy'
-msgpack==1.2.3; platform_python_implementation != 'PyPy'
+msgpack==1.2.3
 networkx==3.0; platform_python_implementation != 'PyPy'
 networkx==2.5.1; platform_python_implementation == 'PyPy'
 numpy==1.26.4

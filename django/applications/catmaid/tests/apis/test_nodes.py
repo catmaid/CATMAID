@@ -2,6 +2,7 @@
 
 import json
 import msgpack
+from importlib.util import find_spec
 
 from django.db import connection
 
@@ -542,6 +543,8 @@ class NodesApiTests(CatmaidApiTestCase):
         response = create_node_response(cached, params, 'msgpack', target_options, 'msgpack')
         self.assertEqual(cached, response.content)
 
-        response = create_node_response(cached, params, 'png', target_options, 'msgpack')
-        self.assertStatus(response)
-        self.assertEqual('image/png', response['Content-Type'])
+        # The optional aggdraw module isn't available for PyPy
+        if find_spec('aggdraw'):
+            response = create_node_response(cached, params, 'png', target_options, 'msgpack')
+            self.assertStatus(response)
+            self.assertEqual('image/png', response['Content-Type'])

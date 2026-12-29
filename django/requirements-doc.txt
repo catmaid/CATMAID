@@ -2,5 +2,5 @@ docutils==0.21.2
 Markdown==3.8.1
 Pygments==2.20.0
 Sphinx==7.3.7
-sphinxcontrib-images==0.9.4
+sphinxcontrib-images==1.0.1
 watchdog[watchmedo]==4.0.1

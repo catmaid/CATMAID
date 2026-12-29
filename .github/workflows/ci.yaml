@@ -40,7 +40,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # For PyPy use 'pypy-3.11'. It is disabled by default due to long build times.
         python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v2
@@ -57,8 +56,6 @@ jobs:
       - run: pip install ./django[test,async,optional] coveralls
       - run: bash scripts/travis/setup_database.sh
       - run: bash scripts/travis/configure_catmaid.sh
-      - run: bash scripts/travis/configure_pypy_libs.sh
-        if: ${{ matrix.python-version == 'pypy3' }}
       - run: django/projects/manage.py migrate --noinput
         name: Apply migrations
       - run: django/projects/manage.py makemigrations catmaid

@@ -1,0 +1,46 @@
+# Tests the back-end with PyPy. NumPy and SciPy have no PyPy wheels for the
+# versions used and have to be built. This takes too long for every push.
+name: PyPy
+
+on:
+  schedule:
+    # Every Monday at 02:37 UTC
+    - cron: '37 2 * * 1'
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      # PyPy 3.12 needs newer NumPy and SciPy versions
+      PYTHON_VERSION: 'pypy-3.11'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Scheduled runs always use the default branch, but should test the
+          # current development version.
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: bash scripts/travis/install_postgres.sh
+      - run: sudo apt-get install -y -qq $(< packagelist-ubuntu-apt.txt) libopenblas-dev
+        name: Install ubuntu requirements
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ env.PYTHON_VERSION }}-${{ hashFiles('django/requirements*.txt') }}
+      # Some of the optional requirements don't support PyPy
+      - run: pip install './django[test,async]'
+        name: Install Python requirements
+      - run: bash scripts/travis/setup_database.sh
+      - run: bash scripts/travis/configure_catmaid.sh
+      - run: python django/projects/manage.py migrate --noinput
+        name: Apply migrations
+      - run: python django/projects/manage.py test catmaid.tests
+        name: Run tests

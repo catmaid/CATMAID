@@ -10,6 +10,7 @@ import os.path
 import math
 import numpy as np
 from PIL import Image as PILImage, TiffImagePlugin
+import re
 import requests
 from time import time
 from typing import Dict, List, Tuple
@@ -51,6 +52,10 @@ file_extension = settings.CROPPING_OUTPUT_FILE_EXTENSION
 # The path were cropped files get stored in
 crop_output_path = os.path.join(settings.MEDIA_ROOT,
     settings.MEDIA_CROPPING_SUBDIRECTORY)
+# Matches the names of the files that are generated for cropping jobs, i.e. the
+# prefix, the random part created by id_generator() and the extension.
+crop_file_name_pattern = re.compile(re.escape(file_prefix) + '[a-z0-9]+' +
+    re.escape('.' + file_extension))
 # Whether SSL certificates should be verified
 verify_ssl = getattr(settings, 'CROPPING_VERIFY_CERTIFICATES', True)
 
@@ -804,12 +809,16 @@ def download_crop(request:HttpRequest, file_path=None) -> HttpResponse:
     if getattr(settings, 'CROP_AUTO_CLEANUP', False):
         cleanup()
 
+    # Only files created by cropping jobs can be downloaded. All other names are
+    # treated like files that don't exist.
+    is_crop_file = crop_file_name_pattern.fullmatch(file_path or '') is not None
+    path = os.path.join(crop_output_path, file_path) if is_crop_file else None
+
     # Check if the requested file exists
-    path = os.path.join(crop_output_path, file_path)
-    if not os.path.exists(path):
+    if path is None or not os.path.isfile(path):
         # Create error response
         err_response = HttpResponse("Sorry, the requested file (%s) was not " \
-                "found." % file_path)
+                "found." % file_path, content_type='text/plain')
         return err_response
 
     # Return the actual file content

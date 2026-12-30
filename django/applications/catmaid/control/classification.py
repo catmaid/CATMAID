@@ -13,6 +13,7 @@ from django.db.models import Q
 from django.conf import settings
 from django.forms.widgets import CheckboxSelectMultiple
 from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.utils.html import escape
 from django.views.generic.base import TemplateView
 from django.shortcuts import get_object_or_404, render
 from django.contrib.contenttypes.models import ContentType
@@ -717,7 +718,7 @@ def list_classification_graph(request:HttpRequest, workspace_pid, project_id=Non
             else:
                 root_name = cls_graph.class_column.class_name
             if roi_html:
-                title = "%s %s" % (root_name, roi_html)
+                title = "%s %s" % (escape(root_name), roi_html)
             else:
                 title = root_name
 
@@ -768,7 +769,7 @@ def list_classification_graph(request:HttpRequest, workspace_pid, project_id=Non
                 if roi_html:
                     name = get_class_name(child.class_column.id, child.class_column,
                             relation_map)
-                    title = "%s %s" % (name, roi_html)
+                    title = "%s %s" % (escape(name), roi_html)
                 else:
                     title = child.name if child.name else get_class_name(
                         child.class_column.id, child.class_column.class_name, relation_map)

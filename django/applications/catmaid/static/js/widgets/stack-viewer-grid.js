@@ -714,7 +714,7 @@
           // show note if it exists
           var noteElem = panel.querySelector('.note');
           if (target.note) {
-            noteElem.innerHTML = target.note;
+            noteElem.textContent = target.note;
             noteElem.style.display = 'initial';
           } else {
             noteElem.style.display = 'none';
@@ -723,7 +723,7 @@
           // show sort value if it exists
           var sortValElem = panel.querySelector('.sort-val');
           if (target.sortVal) {
-            sortValElem.innerHTML = target.sortVal;
+            sortValElem.textContent = target.sortVal;
             sortValElem.style.display = 'initial';
           } else {
             sortValElem.style.display = 'none';

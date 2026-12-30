@@ -116,6 +116,7 @@
           {
             "bSearchable": false,
             "bSortable": false,
+            "mRender": CATMAID.tools.renderText
           }, // description
           {
             "sClass": "center",

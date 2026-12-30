@@ -746,6 +746,7 @@ annotations, neuron name, connectors or partner neurons.
           }, {
             data: 'name',
             title: 'Remote neuron name',
+            render: CATMAID.tools.renderText,
           }, {
             data: 'skeleton_ids',
             title: 'Remote skeleton ID',
@@ -766,7 +767,7 @@ annotations, neuron name, connectors or partner neurons.
             title: 'Action',
             render: function(data, type, row, meta) {
               let remoteUrl = getRemoteUrl(row.skeleton_ids[0]);
-              return `<ul class="resultTags"><li><a href="#" data-action="preview-skeleton">Preview</a></li><li><a href="#" data-action="import-skeleton">Import</a></li><li><a href="${remoteUrl}" target="_blank">Open remotely</a></li></ul>`;
+              return `<ul class="resultTags"><li><a href="#" data-action="preview-skeleton">Preview</a></li><li><a href="#" data-action="import-skeleton">Import</a></li><li><a href="${CATMAID.tools.escapeHTML(remoteUrl)}" target="_blank">Open remotely</a></li></ul>`;
             },
           }],
         });

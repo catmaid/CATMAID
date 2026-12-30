@@ -415,15 +415,16 @@
           columns: [{
             title: 'Group',
             width: '25%',
+            render: CATMAID.tools.renderText,
           }, {
             title: 'Sub-groups',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             title: 'Sub-group annotations',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }],
         });
@@ -458,15 +459,16 @@
           columns: [{
             name: 'Group',
             width: '25%',
+            render: CATMAID.tools.renderText,
           }, {
             name: 'Sub-groups',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             name: 'Sub-group annotations',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             name: 'Action',

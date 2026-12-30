@@ -904,10 +904,10 @@ def export_volume(request, project_id, volume_id, extension) -> HttpResponse:
                 response.write(ascii_details)
                 return response
         return HttpResponse('Media types "{}" not understood. Known types for {}: {}'.format(
-            ', '.join(media_types), extension, ', '.join(acceptable[extension])), status=415)
+            ', '.join(media_types), extension, ', '.join(acceptable[extension])), content_type='text/plain', status=415)
     else:
         return HttpResponse('File type "{}" not understood. Known file types: {}'.format(
-            extension, ', '.join(chain.from_iterable(acceptable.values()))), status=415)
+            extension, ', '.join(chain.from_iterable(acceptable.values()))), content_type='text/plain', status=415)
 
 
 @api_view(['GET'])

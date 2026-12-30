@@ -470,7 +470,8 @@
               }
               tree.jstree(true).save_state();
             } else if ('delete_node' === operation) {
-              if (!confirm("Are you sure you want to remove '" + node.text.trim() +
+              if (!confirm("Are you sure you want to remove '" +
+                  (node.original.label || node.text).trim() +
                   "' and anything it contains?")) {
                 return false;
               }
@@ -504,9 +505,15 @@
                     for (var i=0, l=data.length; i<l; ++i) {
                       var d = data[i];
                       if (d.type === 'editnode') {
-                        d['text'] = "<span>(Add " + d['child_type'] + ")</span>";
+                        d['text'] = "<span>(Add " + CATMAID.tools.escapeHTML(d['child_type']) + ")</span>";
                       } else {
                         d['children'] = true;
+                        // The text of nodes with regions of interest is markup
+                        // with links to them. All other nodes have plain text.
+                        if (d.rois === '[]') {
+                          d.label = d.text;
+                          d.text = CATMAID.tools.escapeHTML(d.text);
+                        }
                       }
                       // Rename ID field of result, since jsTree expects to be
                       // unique, which we can't guarantee in our graph.
@@ -555,7 +562,7 @@
                       "separator_before": false,
                       "separator_after": false,
                       "_disabled": subchild.disabled,
-                      "label": subchild.name,
+                      "label": CATMAID.tools.escapeHTML(subchild.name),
                       // the action function has to be created wth. of a closure
                       "action": (function(cname, cid, rname, rid) {
                         return function (data) {
@@ -578,7 +585,7 @@
                   menu[menu_id] = {
                     "separator_before": false,
                     "separator_after": false,
-                    "label": 'Add ' + group_name,
+                    "label": 'Add ' + CATMAID.tools.escapeHTML(group_name),
                     "_disabled": only_disabled_items,
                     "submenu": submenu,
                   };

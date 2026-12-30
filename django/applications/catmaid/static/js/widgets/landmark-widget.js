@@ -456,7 +456,7 @@
   }
 
   function wrapInGroupEditLink(id, e) {
-    return `<a href="#" data-action="edit-group-memberships" data-landmark-id="${id}">${e || id}</a>`;
+    return `<a href="#" data-action="edit-group-memberships" data-landmark-id="${id}">${CATMAID.tools.escapeHTML(e || id)}</a>`;
   }
 
   /**
@@ -1056,7 +1056,7 @@
 
   function makeLandmarkGroupActionLink(dataGroupId, dataAction, text, title) {
     const titleText = !!title ? ` title="${title}"` : "";
-    return `<a href="#" data-group-id="${dataGroupId}" data-action="${dataAction}"${titleText}>${text}</a>`;
+    return `<a href="#" data-group-id="${dataGroupId}" data-action="${dataAction}"${titleText}>${CATMAID.tools.escapeHTML(text)}</a>`;
   }
 
   /**
@@ -1336,7 +1336,7 @@
               title: "Name",
               orderable: true,
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return makeLandmarkGroupActionLink(row.id, "edit-group-members", row.name);
                 } else {
                   return row.name;
@@ -1616,7 +1616,7 @@
               render: function(data, type, row, meta) {
                 if (type === 'display') {
                   return '<a href="#" data-action="select-landmark" data-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -2320,13 +2320,13 @@
                   if (landmarks.length === 1) {
                     let landmark = landmarks[0];
                     return '<a href="#" data-action="select-location" data-id="' +
-                        landmark.id + '" >' + landmark.name + '</a>';
+                        landmark.id + '" >' + CATMAID.tools.escapeHTML(landmark.name) + '</a>';
                   }
                   let links = new Array(landmarks.length);
                   for (let i=0, imax=links.length; i<imax; ++i) {
                     let landmark = landmarks[i];
                     links[i] = '<a href="#" data-action="select-location" data-id="' +
-                        landmark.id + '" >' + landmark.name + '</a>';
+                        landmark.id + '" >' + CATMAID.tools.escapeHTML(landmark.name) + '</a>';
                   }
                   return links.join(' ');
                 } else {
@@ -2613,7 +2613,7 @@
                 let group = widget.landmarkGroupIndex.get(row.subject_id);
                 if (type === 'display') {
                   return '<a href="#" data-action="select-landmark-group" data-id="' +
-                      group.id + '" >' + group.name + ' (' + group.id + ')</a>';
+                      group.id + '" >' + CATMAID.tools.escapeHTML(group.name) + ' (' + group.id + ')</a>';
                 } else {
                   return group.name;
                 }
@@ -2625,7 +2625,7 @@
               class: "cm-center",
               render: function(data, type, row, meta) {
                 let relationName = relationMap.get(row.relation_id);
-                return relationName;
+                return CATMAID.tools.renderText(relationName, type);
               }
             },
             {
@@ -2636,7 +2636,7 @@
                 let group = widget.landmarkGroupIndex.get(row.object_id);
                 if (type === 'display') {
                   return '<a href="#" data-action="select-landmark-group" data-id="' +
-                      group.id + '" >' + group.name + ' (' + group.id + ')</a>';
+                      group.id + '" >' + CATMAID.tools.escapeHTML(group.name) + ' (' + group.id + ')</a>';
                 } else {
                   return group.name;
                 }
@@ -3953,7 +3953,7 @@
                     return o;
                   }, new Set())).join(', ');
                   if (nRemoteSkeletons > 0) {
-                    return `<a href="#" data-action="select-all-skeletons">${data.length} skeleton${data.length > 1 ? 's' : ''} (${nRemoteSkeletons} remote from ${apis})</a> <ul class="resultTags" style="display: inline"><li><a href="#" data-action="edit-skeletons">edit</a></li></ul>`;
+                    return `<a href="#" data-action="select-all-skeletons">${data.length} skeleton${data.length > 1 ? 's' : ''} (${nRemoteSkeletons} remote from ${CATMAID.tools.escapeHTML(apis)})</a> <ul class="resultTags" style="display: inline"><li><a href="#" data-action="edit-skeletons">edit</a></li></ul>`;
                   } else {
                     return `<a href="#" data-action="select-all-skeletons">${data.length} skeleton${data.length > 1 ? 's' : ''}</a> <ul class="resultTags" style="display: inline"><li><a href="#" data-action="edit-skeletons">edit</a></li></ul>`;
                   }
@@ -3972,7 +3972,7 @@
                 if (widget.landmarkGroupIndex) {
                   let groups = data.map(srcToStr);
                   if (groups) {
-                    return groups.join(', ');
+                    return CATMAID.tools.renderText(groups.join(', '), type);
                   }
                 }
                 return data;
@@ -3987,7 +3987,7 @@
                 if (widget.landmarkGroupIndex) {
                   let groups = data.map(targetToStr);
                   if (groups) {
-                    return groups.join(', ');
+                    return CATMAID.tools.renderText(groups.join(', '), type);
                   }
                 }
                 return data;
@@ -4019,11 +4019,12 @@
 
                 let matchNames = '';
                 if (row.ignoredLandmarks.size === 0) {
-                  matchNames = matches.map(s => `(${Array.from(s).sort().map(m => m[0]).join(', ')})`).join(', ');
+                  matchNames = matches.map(s => `(${Array.from(s).sort().map(m => CATMAID.tools.escapeHTML(m[0])).join(', ')})`).join(', ');
                 } else {
                   matchNames = matches.map(s => {
                     let allLandmarks = Array.from(s).map(m => m[0]).concat(Array.from(row.ignoredLandmarks)).sort().map(l => {
-                      return row.ignoredLandmarks.has(l) ? `<span style="text-decoration: line-through">${l}</span>` : l;
+                      const name = CATMAID.tools.escapeHTML(l);
+                      return row.ignoredLandmarks.has(l) ? `<span style="text-decoration: line-through">${name}</span>` : name;
                     });
                     return `(${allLandmarks.join(', ')})`;
                   }).join(', ');

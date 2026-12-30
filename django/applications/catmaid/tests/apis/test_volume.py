@@ -230,6 +230,13 @@ class VolumeTests(CatmaidApiTestCase):
 
         self.assertStatus(response)
 
+        # Errors about unsupported types are plain text
+        response = self.client.get(
+            f"/{self.test_project_id}/volumes/{cube_id}/export.stl",
+            HTTP_ACCEPT="text/unknown")
+        self.assertStatus(response, code=415)
+        self.assertEqual(response['Content-Type'], 'text/plain')
+
     def test_import_malformed_data(self):
         self.fake_authentication()
         assign_perm('can_import', self.test_user, self.test_project)

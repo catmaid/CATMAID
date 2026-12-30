@@ -1190,11 +1190,12 @@
                     (row.selected ? 'checked' : '') + ' />';
               }
             },
-            {data: "title"},
+            {data: "title", render: CATMAID.tools.renderText},
             {data: "id"},
             {
               data: "comment",
               width: "20%",
+              render: CATMAID.tools.renderText,
             },
             {
               data: "annotations",
@@ -1754,6 +1755,7 @@
           }, {
             data: 'name',
             title: 'Remote volume name',
+            render: CATMAID.tools.renderText,
           }, {
             data: 'id',
             title: 'Remote volume ID',
@@ -2000,16 +2002,17 @@
                 return `<span class="color"><i class="fa fa-circle" style="color: ${color.getStyle()}"></i></span>`;
               }
             },
-            {data: "title"},
+            {data: "title", render: CATMAID.tools.renderText},
             {data: "id"},
             {
               data: "comment",
+              render: CATMAID.tools.renderText,
             },
             {
               data: "annotations",
               render: function (data, type, row, meta) {
                 if (type === 'display') {
-                  return data.join(', ');
+                  return CATMAID.tools.escapeHTML(data.join(', '));
                 } else {
                   return data;
                 }

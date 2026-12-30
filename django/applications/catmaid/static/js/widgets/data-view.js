@@ -649,8 +649,11 @@
       }, 500);
   };
 
+  /**
+   * Get the markup for the title of a project.
+   */
   ProjectListDataView.prototype.getProjectTitle = function(p) {
-    return p.title;
+    return CATMAID.tools.escapeHTML(p.title);
   };
 
   let ResourceSpaceDataView = class ResourceSpaceDataView extends ProjectListDataView {
@@ -676,7 +679,7 @@
     let subTitle = CATMAID.hasPermission(p.id, 'can_annotate') ?
         (CATMAID.hasPermission(p.id, 'can_administer') ? 'Space (read-write; you are the owner)' : 'Space (read-write)') :
         'Resource (read-only)';
-    return `${p.title}<span class="project-sub-title">${subTitle}</span><span class="project-description">${p.comment || ""}</span>`;
+    return `${CATMAID.tools.escapeHTML(p.title)}<span class="project-sub-title">${subTitle}</span><span class="project-description">${CATMAID.tools.escapeHTML(p.comment || "")}</span>`;
   };
 
   // Export data view

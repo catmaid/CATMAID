@@ -540,7 +540,9 @@
           table.style.border = 1;
           table.innerHTML = [
             [(1 === skeleton_ids.length) ? "Neuron name:" : "Number of skeletons:",
-             (1 === skeleton_ids.length) ? CATMAID.NeuronNameService.getInstance().getName(skeleton_ids[0]) : skeleton_ids.length],
+             (1 === skeleton_ids.length) ?
+                 CATMAID.tools.escapeHTML(CATMAID.NeuronNameService.getInstance().getName(skeleton_ids[0])) :
+                 skeleton_ids.length],
             ["Node count: ", json.n_nodes],
             ["Nodes contributed by: ", format(json.node_contributors)],
             ["Number of presynaptic sites: ", json.n_pre],

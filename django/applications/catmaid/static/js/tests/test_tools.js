@@ -301,3 +301,28 @@ QUnit.test('Neuron navigator shows names as text', function(assert) {
   assert.strictEqual(link.textContent, name);
   assert.strictEqual(link.children.length, 0);
 });
+
+QUnit.test('Titles and names from the server are shown as text', function(assert) {
+  const name = 'A <b>bold</b> & "quoted" name';
+  const asElement = html => $('<div />').html(html)[0];
+
+  // Project titles and descriptions
+  let project = {id: 1, title: name, comment: name};
+  let title = asElement(CATMAID.ProjectListDataView.prototype.getProjectTitle(project));
+  assert.strictEqual(title.textContent, name);
+  title = asElement(CATMAID.ResourceSpaceDataView.prototype.getProjectTitle(project));
+  assert.strictEqual(title.firstChild.textContent, name);
+  assert.strictEqual(title.querySelector('.project-description').textContent, name);
+  assert.strictEqual(title.querySelectorAll('b').length, 0);
+  title = asElement(CATMAID.ResourceSpaceDataView.prototype.getProjectTitle(
+      {id: 1, title: 'Test', comment: null}));
+  assert.strictEqual(title.querySelector('.project-description').textContent, '');
+
+  // Landmark names
+  let landmark = asElement(CATMAID.LandmarkWidget.prototype.groupedLandmarkToString.call({
+    landmarkIndex: new Map([[2, {id: 2, name: name, locations: []}]]),
+    landmarkGroupIndex: new Map(),
+  }, {locations: []}, 2));
+  assert.strictEqual(landmark.querySelector('a').textContent, name);
+  assert.strictEqual(landmark.querySelectorAll('b').length, 0);
+});

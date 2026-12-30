@@ -3114,7 +3114,7 @@ def import_skeleton(request:HttpRequest, project_id=None) -> Union[HttpResponse,
                         auto_id, source_id, source_url, source_project_id,
                         source_type, replace_annotations=replace_annotations)
             else:
-                return HttpResponse(f'File type "{extension}" not understood. Known file types: swc', status=415)
+                return HttpResponse(f'File type "{extension}" not understood. Known file types: swc', content_type='text/plain', status=415)
 
     return HttpResponseBadRequest('No file received.')
 

@@ -1114,9 +1114,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -1136,7 +1136,7 @@
               render: function(data, type, row, meta) {
                 let status = row.detailed_status && row.detailed_status.length > 0 ?
                     row.detailed_status : 'No details availale';
-                return `<span title="${status}">${data}</a>`;
+                return `<span title="${CATMAID.tools.escapeHTML(status)}">${data}</span>`;
               }
             }, {
               data: "config_id",
@@ -2106,9 +2106,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -2662,9 +2662,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -2675,7 +2675,7 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                return data && data.length > 0 ? data : '(none)';
+                return CATMAID.tools.renderText(data && data.length > 0 ? data : '(none)', type);
               }
             }, {
               title: "User",
@@ -2766,7 +2766,7 @@
                     for (let image of pointcloud.images) {
                       let imageSource = CATMAID.Pointcloud.getImagePath(project.id, pointcloud.id, image.id);
                       let description = image.description ? image.description : '(no description)';
-                      let imageTitle = `${image.name} (${image.id}): ${description}`;
+                      let imageTitle = CATMAID.tools.escapeHTML(`${image.name} (${image.id}): ${description}`);
                       span.append('<img src="' + imageSource + '" title="' + imageTitle + '" style="height: 150px; margin: 0 0.4em 0 0.4em;" />');
                     }
                   });
@@ -3156,10 +3156,12 @@
             data: 'name',
             title: 'Name',
             orderable: true,
+            render: CATMAID.tools.renderText,
           }, {
             data: 'file.name',
             title: 'File name',
             orderable: true,
+            render: CATMAID.tools.renderText,
           }, {
             data: 'path',
             title: 'Images',

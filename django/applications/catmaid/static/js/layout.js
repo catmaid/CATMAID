@@ -158,12 +158,12 @@
       }
 
       if (this.meta.subscriptions) {
-        var sub = this.meta.subscriptions;
-        if (sub.length > 0 && !this._a) {
+        var subs = this.meta.subscriptions;
+        if (subs.length > 0 && !this._a) {
           throw new CATMAID.ValueError("Expected created layout node A");
         }
-        for (var i=0; i<sub.length; ++i) {
-          var sub = sub[i];
+        for (var i=0; i<subs.length; ++i) {
+          var sub = subs[i];
           target.subscriptions.push({
             source: sub.source,
             target: this._a,
@@ -277,7 +277,7 @@
             var sub = subs[j];
             target.subscriptions.push({
               source: sub.source,
-              target: this._nodes[j],
+              target: this._nodes[i],
               targetMeta: c.meta,
             });
           }
@@ -1004,14 +1004,11 @@
            if (isSubscriptionSource) {
             components.push(', id: "', subscriptionInfo.idIndex.get(skeletonSource), '"');
           }
-          components.push(', subscriptions: [');
-          for (let s of subscriptionComponents) {
-            components.push('{ source: "',
-                subscriptionInfo.idIndex.get(s.source), '"');
-            components.push(', target: "',
-                subscriptionInfo.idIndex.get(s.target), '" }');
-          }
-          components.push(']');
+          components.push(', subscriptions: [',
+              subscriptionComponents.map(s =>
+                `{ source: "${subscriptionInfo.idIndex.get(s.source)}", ` +
+                `target: "${subscriptionInfo.idIndex.get(s.target)}" }`).join(', '),
+              ']');
           extraComponents.forEach(e => components.push(e));
           components.push(' }');
           return components.join('');
@@ -1075,13 +1072,10 @@
           components.push(', id: "', subscriptionInfo.idIndex.get(widgetInfo.widget), '"');
         }
         if (isSubscriptionTaget) {
-          components.push(', subscriptions: [');
-          var subscriptions = subscriptionInfo.subscriptions.get(widgetInfo.widget);
-          for (var i=0; i<subscriptions.length; ++i) {
-            components.push('{ source: "',
-                subscriptionInfo.idIndex.get(subscriptions[i].source), '" }');
-          }
-          components.push(']');
+          components.push(', subscriptions: [',
+              subscriptionInfo.subscriptions.get(widgetInfo.widget).map(s =>
+                `{ source: "${subscriptionInfo.idIndex.get(s.source)}" }`).join(', '),
+              ']');
         }
         components.push(' }');
         return components.join('');
@@ -1282,6 +1276,8 @@
       'idIndex': new Map(),
       'subscriptions': [],
     });
+    // All subscriptions of a stack viewer are set up at once.
+    const configuredStackViewers = new Set();
     for (var i=0; i<subscriptionInfo.subscriptions.length; ++i) {
       var sub = subscriptionInfo.subscriptions[i];
       var Subscription = CATMAID.SkeletonSourceSubscription;
@@ -1312,6 +1308,8 @@
           // know it should add a subscription when layers are added that
           // match the target pattern.
           if (sub.targetMeta && sub.targetMeta.subscriptions) {
+            if (configuredStackViewers.has(sub.targetMeta)) continue;
+            configuredStackViewers.add(sub.targetMeta);
             for (let layerSub of sub.targetMeta.subscriptions) {
               var layerSubSourceWindow = subscriptionInfo.idIndex.get(layerSub.source);
               var layerSubSourceWidget = CATMAID.WindowMaker.getWidgetKeyForWindow(layerSubSourceWindow);

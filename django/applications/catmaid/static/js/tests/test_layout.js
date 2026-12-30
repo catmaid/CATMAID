@@ -134,4 +134,133 @@ QUnit.module('Layout', function(hooks) {
     assert.deepEqual(root.minStackViewers(), 3);
     assert.strictEqual(root.a.b, XZ);
   });
+
+  /**
+   * Create windows with mocked widgets and run a test function with them. The
+   * mocked widgets are removed afterwards.
+   *
+   * @param {Object} widgets Maps widget keys to objects with an optional state
+   *                         and a list of widget keys to subscribe to.
+   */
+  function withWidgets(widgets, test) {
+    const stubs = [
+      [CATMAID.WindowMaker, 'getWidgetKeyForWindow'],
+      [CATMAID, 'getWidgetState'],
+      [CATMAID.skeletonListSources, 'sources'],
+      [window, 'project'],
+    ].map(([object, field]) => [object, field, object[field]]);
+
+    let windows = {};
+    let sources = {};
+    let infos = new Map();
+    for (let key in widgets) {
+      sources[key] = {
+        state: widgets[key].state,
+        subscriptions: [],
+        getSourceSubscriptions: function() { return this.subscriptions; },
+      };
+      windows[key] = new CMWWindow(key);
+      infos.set(windows[key], {key: key, widget: sources[key]});
+    }
+    for (let key in widgets) {
+      sources[key].subscriptions = (widgets[key].subscribedTo || []).map(
+          k => ({source: sources[k], target: sources[key]}));
+    }
+
+    try {
+      CATMAID.WindowMaker.getWidgetKeyForWindow = w => infos.get(w);
+      CATMAID.getWidgetState = w => w.state ? JSON.stringify(w.state) : false;
+      CATMAID.skeletonListSources.sources = sources;
+      window.project = {getStackViewers: () => []};
+      test(windows);
+    } finally {
+      stubs.forEach(([object, field, value]) => { object[field] = value; });
+    }
+  }
+
+  // Create new windows for a layout and return pairs of source and target for
+  // all subscriptions.
+  function restoreSubscriptions(layout, keys) {
+    let windows = new Map(keys.map(k => [k, [k]]));
+    // Only windows are needed, but no actual split or tab nodes
+    let setNodeType = function(node) {
+      if (!node || !node.makeNode) return;
+      node.NodeType = function() {};
+      [node.a, node.b].concat(node.children || []).forEach(setNodeType);
+    };
+    setNodeType(layout);
+    layout.makeNode(windows);
+    let info = layout.getSubscriptions({idIndex: new Map(), subscriptions: []});
+    return info.subscriptions.map(s => [info.idIndex.get(s.source), s.target]);
+  }
+
+  QUnit.test('Store and restore several subscriptions', function(assert) {
+    const widgets = {
+      'selection-table': {},
+      'neuron-search': {},
+      '3d-viewer': {subscribedTo: ['selection-table', 'neuron-search']},
+    };
+    const expected = [['selection-table', '3d-viewer'], ['neuron-search', '3d-viewer']];
+    const keys = Object.keys(widgets);
+
+    withWidgets(widgets, windows => {
+      let [table, search, viewer] = keys.map(k => windows[k]);
+
+      let split = new CMWHSplitNode(table, new CMWVSplitNode(search, viewer));
+      let spec = CATMAID.Layout.makeLayoutSpecForWindow({child: split});
+      let layout = CATMAID.Layout.parse(spec);
+      assert.strictEqual(layout.b.metaB.subscriptions.length, 2, spec);
+      assert.deepEqual(restoreSubscriptions(layout, keys), expected);
+    });
+
+    withWidgets(widgets, windows => {
+      let tabs = new CMWTabbedNode(keys.map(k => windows[k]));
+      let spec = CATMAID.Layout.makeLayoutSpecForWindow({child: tabs});
+      let layout = CATMAID.Layout.parse(spec);
+      assert.deepEqual(restoreSubscriptions(layout, keys), expected);
+    });
+
+    // A single window
+    let layout = CATMAID.Layout.parse('w({ type: "3d-viewer", id: "a", ' +
+        'subscriptions: [{ source: "a" }, { source: "a" }] })');
+    assert.deepEqual(restoreSubscriptions(layout, keys),
+        [['3d-viewer', '3d-viewer'], ['3d-viewer', '3d-viewer']]);
+  });
+
+  QUnit.test('Restore several subscriptions of a stack viewer', function(assert) {
+    withWidgets({'selection-table': {}, 'neuron-search': {}}, windows => {
+      let added = [];
+      let stackWindow = new CMWWindow('XY');
+      let stackViewer = {
+        getWindow: () => stackWindow,
+        addDefaultSubscription: (source, target) => added.push([source, target]),
+      };
+      window.project = {getStackViewers: () => [stackViewer]};
+      let widgetOf = w => CATMAID.WindowMaker.getWidgetKeyForWindow(w).widget;
+
+      let rootWindow = CATMAID.rootWindow;
+      CATMAID.rootWindow = {replaceChild: () => {}};
+      try {
+        let layout = new CATMAID.Layout('h({ type: "stackviewer", orientation: XY, ' +
+            'subscriptions: [{ source: "a", target: "tracinglayer-1" }, ' +
+            '{ source: "b", target: "tracinglayer-1" }] }, ' +
+            'v({ type: "selection-table", id: "a" }, { type: "neuron-search", id: "b" }))');
+        layout.run([stackViewer], {}, {
+          regularWindowsToCreate: 0,
+          windows: new Map([
+            [XY, [stackWindow]],
+            ['selection-table', [windows['selection-table']]],
+            ['neuron-search', [windows['neuron-search']]],
+          ]),
+        });
+      } finally {
+        CATMAID.rootWindow = rootWindow;
+      }
+
+      assert.strictEqual(added.length, 2);
+      assert.strictEqual(added[0][0], widgetOf(windows['selection-table']));
+      assert.strictEqual(added[1][0], widgetOf(windows['neuron-search']));
+      assert.strictEqual(added[1][1], 'tracinglayer-1');
+    });
+  });
 });

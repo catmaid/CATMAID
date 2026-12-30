@@ -590,7 +590,7 @@
                        <input placeholder="Filter groups" class="filterbox" type="text" />
                       </div>
                       <ul id="source-groups">
-                      ${groups.map(g => '<li><label><input type="checkbox" name="source-groups" value="' + g.id + '" id="source-user-' + g.id + '" />' + g.name + '</label></li>').join('\n')}
+                      ${groups.map(g => '<li><label><input type="checkbox" name="source-groups" value="' + g.id + '" id="source-user-' + g.id + '" />' + CATMAID.tools.escapeHTML(g.name) + '</label></li>').join('\n')}
                       </ul>
                     </div>
                   </div>
@@ -610,7 +610,7 @@
                        <input placeholder="Filter users" class="filterbox" type="text" />
                       </div>
                       <ul id="target-users">
-                      ${users.map(u => '<li><label><input type="checkbox" name="target-users" value="' + u.id + '" id="target-user-' + u.id + '" />' + u.fullName + ' <span class="help">(' + u.login + ')</span></label></li>').join('\n')}
+                      ${users.map(u => '<li><label><input type="checkbox" name="target-users" value="' + u.id + '" id="target-user-' + u.id + '" />' + CATMAID.tools.escapeHTML(u.fullName) + ' <span class="help">(' + u.login + ')</span></label></li>').join('\n')}
                       </ul>
                     </div>
                     <div id="target-tabs-groups">
@@ -622,7 +622,7 @@
                        <input placeholder="Filter groups" class="filterbox" type="text" />
                       </div>
                       <ul id="target-groups">
-                      ${groups.map(g => '<li><label><input type="checkbox" name="target-groups" value="' + g.id + '" id="target-user-' + g.id + '" />' + g.name + '</label></li>').join('\n')}
+                      ${groups.map(g => '<li><label><input type="checkbox" name="target-groups" value="' + g.id + '" id="target-user-' + g.id + '" />' + CATMAID.tools.escapeHTML(g.name) + '</label></li>').join('\n')}
                       </ul>
                     </div>
                   </div>
@@ -1522,7 +1522,7 @@
                   let skeletonLinks = skeletonIds ?
                       skeletonIds.map(skid => `<a class="neuron-selection-link" href="#" data-id="${skid}">${skid}</a>`) :
                       ['(none)'];
-                  return `<span class="neuron-link-group">${name}</span>: ${skeletonLinks.join(', ')}`;
+                  return `<span class="neuron-link-group">${CATMAID.tools.escapeHTML(name)}</span>: ${skeletonLinks.join(', ')}`;
                 });
                 let span3 = subGroupList.appendChild(document.createElement('span'));
                 span3.innerHTML = annotationNames.join(', ');

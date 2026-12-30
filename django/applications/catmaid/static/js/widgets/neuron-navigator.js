@@ -463,7 +463,7 @@
     var path_link = document.createElement('a');
     path_link.setAttribute('href', '#');
     path_link.setAttribute('class', 'navigator_navi_bar_element');
-    path_link.innerHTML = this.name;
+    path_link.textContent = this.name;
     $(path_link).click($.proxy(function() {
       this.navigator.select_node(this);
     }, this));
@@ -681,6 +681,7 @@
         "sortable": true,
         "data": 0,
         "width": "40%",
+        "render": CATMAID.tools.renderText,
       },
       { // Annotation ID
         "searchable": true,
@@ -1114,22 +1115,26 @@
         {
           "class": "center",
           "searchable": true,
-          "Sortable": true
+          "Sortable": true,
+          "render": CATMAID.tools.renderText
         },
         {
           "class": "center",
           "searchable": true,
-          "sortable": true
+          "sortable": true,
+          "render": CATMAID.tools.renderText
         },
         {
           "class": "center",
           "searchable": true,
-          "sortable": true
+          "sortable": true,
+          "render": CATMAID.tools.renderText
         },
         {
           "class": "center",
           "searchable": true,
-          "sortable": true
+          "sortable": true,
+          "render": CATMAID.tools.renderText
         },
       ]
     });
@@ -1393,8 +1398,9 @@
           "searchable": true,
           "orderable": true,
           "render": function(data, type, row, meta) {
-            return row.skeleton_ids && row.skeleton_ids.length > 0 ?
+            let name = row.skeleton_ids && row.skeleton_ids.length > 0 ?
                 nns.getName(row.skeleton_ids[0]) : row.name;
+            return CATMAID.tools.renderText(name, type);
           }
         }
       ].concat(extraColumns)
@@ -2258,7 +2264,7 @@
       CATMAID.commands.execute(new CATMAID.RenameNeuronCommand(
             project.id, this.neuron_id, new_name))
         .then(result => {
-          $('div.nodeneuronname', container).html('Name: ' + new_name);
+          $('div.nodeneuronname', container).text('Name: ' + new_name);
           this.neuron_name = new_name;
         })
         .catch(CATMAID.handleError);
@@ -2435,9 +2441,9 @@
     let neuronMetaData = content.appendChild(document.createElement('div'));
     neuronMetaData.classList.add('neuron-meta');
     $(neuronMetaData)
-      .append($('<div/>').addClass('nodeneuronname').html(`Name: ${this.neuron_name}`))
-      .append($('<div/>').html(`Initial creator: ${CATMAID.User.safe_get(this.neuron_user_id).login} (${this.neuron_user_id})`))
-      .append($('<div/>').html(`Creation time: ${this.neuron_creation_time}`));
+      .append($('<div/>').addClass('nodeneuronname').text(`Name: ${this.neuron_name}`))
+      .append($('<div/>').text(`Initial creator: ${CATMAID.User.safe_get(this.neuron_user_id).login} (${this.neuron_user_id})`))
+      .append($('<div/>').text(`Creation time: ${this.neuron_creation_time}`));
 
     // Add table to DOM
     container.append(content);

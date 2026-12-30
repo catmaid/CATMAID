@@ -303,7 +303,8 @@
                   return '-';
                 }
                 return type === 'display' ?
-                  CATMAID.NeuronNameService.getInstance().getName(row[4]) :
+                  CATMAID.tools.escapeHTML(
+                      CATMAID.NeuronNameService.getInstance().getName(row[4])) :
                   data;
               }
             },

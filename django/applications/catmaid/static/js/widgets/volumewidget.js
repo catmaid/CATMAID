@@ -1003,7 +1003,8 @@
 
   function makeSkeletonLink(skeletonId) {
     let name = CATMAID.NeuronNameService.getInstance().getName(skeletonId);
-    return '<li><a href="#" data-action="select-skeleton" data-skeleton-id="' + skeletonId + '">' + name + '</a></li>';
+    return '<li><a href="#" data-action="select-skeleton" data-skeleton-id="' + skeletonId + '">' +
+        CATMAID.tools.escapeHTML(name) + '</a></li>';
   }
 
   function scaledArea(value, oneDimFactor) {
@@ -1152,6 +1153,7 @@
         });
 
         let toAnnotationEntry = function(annotation) {
+          annotation = CATMAID.tools.escapeHTML(annotation);
           return `<li class="show_annotation" title="Show annotations in navigator" data-annotation="${annotation}">${annotation}${widget.showRemovalTools ? '<div class="remove_annotation" title="Remove annotation"></dev>' : ''}</li>`;
         };
 

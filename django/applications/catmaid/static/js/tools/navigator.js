@@ -472,13 +472,13 @@
         let stackTitle = stack.primaryStack.title;
         let stackLocation = `${stack.x.toFixed(2)}, ${stack.y.toFixed(2)}, ${stack.z.toFixed(2)}`;
         CATMAID.tools.copyToClipBoard(stackLocation);
-        CATMAID.msg('Success', `Copied stack space location for stack "${stackTitle}" (px):<br />${stackLocation}`);
+        CATMAID.msg('Success', `Copied stack space location for stack "${CATMAID.tools.escapeHTML(stackTitle)}" (px):<br />${stackLocation}`, {html: true});
         // Necessary to handle event to prevent default download link behavior.
         e.preventDefault();
       } else {
         let projectLocation = `${project.coordinates.x}, ${project.coordinates.y}, ${project.coordinates.z}`;
         CATMAID.tools.copyToClipBoard(projectLocation);
-        CATMAID.msg('Success', `Copied project space location (nm):<br />${projectLocation}`);
+        CATMAID.msg('Success', `Copied project space location (nm):<br />${projectLocation}`, {html: true});
       }
     };
 

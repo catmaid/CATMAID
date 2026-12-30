@@ -181,11 +181,10 @@
               orderable: true,
               width: '50%',
               render: function(data, type, row, meta) {
-                if (row.class_name === 'skeleton') {
-                  return CATMAID.NeuronNameService.getInstance().getName(row.id);
-                } else {
-                  return row.name || '(none)';
-                }
+                let name = row.class_name === 'skeleton' ?
+                    CATMAID.NeuronNameService.getInstance().getName(row.id) :
+                    (row.name || '(none)');
+                return CATMAID.tools.renderText(name, type);
               }
             },
             {

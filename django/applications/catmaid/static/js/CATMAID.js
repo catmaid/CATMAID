@@ -170,6 +170,14 @@
     }
 
     $.extend(settings, options);
+
+    // Messages often include names or server responses. Show them as text,
+    // unless markup is explicitly asked for.
+    if (!settings.html) {
+      settings.title = CATMAID.tools.escapeHTML(settings.title);
+      settings.message = CATMAID.tools.escapeHTML(settings.message);
+    }
+
     $.growl(settings);
   };
 

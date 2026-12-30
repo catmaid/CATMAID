@@ -336,7 +336,8 @@
 
   SkeletonMeasurementsTable.prototype._makeStringLink = function(name, skid) {
     // TODO: API support?
-    return '<a href="#" onclick="CATMAID.TracingTool.goToNearestInNeuronOrSkeleton(\'skeleton\',' + skid + ');">' + name + '</a>';
+    return '<a href="#" onclick="CATMAID.TracingTool.goToNearestInNeuronOrSkeleton(\'skeleton\',' + skid + ');">' +
+        CATMAID.tools.escapeHTML(name) + '</a>';
   };
 
   SkeletonMeasurementsTable.prototype.clear = function() {

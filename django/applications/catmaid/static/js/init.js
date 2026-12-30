@@ -2475,6 +2475,7 @@ var project;
       let duration = 5000;
       CATMAID.warn("Potential graphics performance problem: due to the graphics hardware or graphics driver installed, rendering speed might be reduced. Potential fix in case of Nvidia hardware and Linux: make sure official Nvidia drivers are in use.<br /><label><input id='no-gl-perf-warn' type='checkbox' style='position:relative; top:0.25em;' />Don't show again</label>", {
         duration: duration,
+        html: true,
       });
       // Remove the handler after three times the duration to allow users to
       // click on it. There are certainly more robust ways to do this, but for

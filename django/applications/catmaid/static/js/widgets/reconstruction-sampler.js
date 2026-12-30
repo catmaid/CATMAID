@@ -547,9 +547,9 @@
           render: function(data, type, row, meta) {
             var skeletonId = row.skeleton_id;
             var name = CATMAID.NeuronNameService.getInstance().getName(skeletonId);
-            if ("display") {
+            if (type === "display") {
               return '<a href="#" data-action="select-skeleton" data-skeleton-id="' +
-                  skeletonId + '" >' + name + '</a>';
+                  skeletonId + '" >' + CATMAID.tools.escapeHTML(name) + '</a>';
             } else {
               return name;
             }

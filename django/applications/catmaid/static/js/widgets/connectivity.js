@@ -1226,7 +1226,7 @@
         orderable: true,
         searchable: true,
         render: (data, type, row, meta) => {
-          return `<a href='#' id='a-connectivity-table-${this.widgetID}-${row}' data-role="name" data-skeleton-id='${row}'>${nns.getName(row)}</a>`;
+          return `<a href='#' id='a-connectivity-table-${this.widgetID}-${row}' data-role="name" data-skeleton-id='${row}'>${CATMAID.tools.escapeHTML(nns.getName(row))}</a>`;
         },
       }];
 
@@ -1504,7 +1504,7 @@
             var skeletonId = row.partner.id;
             var name = nns.getName(skeletonId);
             if (type === "display") {
-              return `<a href="#" id="a-connectivity-table-${widget.widgetID}-${skeletonId}" data-role="name" data-skeleton-id="${skeletonId}">${name}</a>`;
+              return `<a href="#" id="a-connectivity-table-${widget.widgetID}-${skeletonId}" data-role="name" data-skeleton-id="${skeletonId}">${CATMAID.tools.escapeHTML(name)}</a>`;
             } else {
               return name;
             }
@@ -1536,7 +1536,7 @@
         }
 
         if (count > 0) {
-          return `<a href='#' title='${count} synapses with neuron: ${nns.getName(skid)}'>${count}</a>`;
+          return `<a href='#' title='${count} synapses with neuron: ${CATMAID.tools.escapeHTML(nns.getName(skid))}'>${count}</a>`;
         } else {
           return 0;
         }
@@ -1642,7 +1642,7 @@
           )
           .append($('<span />')
             .attr('title', 'Starting with / enables regular expressions')
-            .append($(`<input type="search" placeholder="Partner name" value="${partnerSet.search || ''}" />`).on('keyup', function () {
+            .append($(`<input type="search" placeholder="Partner name" value="${CATMAID.tools.escapeHTML(partnerSet.search || '')}" />`).on('keyup', function () {
               var search = this.value;
               partnerSet.search = search;
               searchPartnerTable(search);

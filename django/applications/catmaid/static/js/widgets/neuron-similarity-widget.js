@@ -568,14 +568,16 @@
           data: 'name',
           title: 'Name',
           render: function(data, type, row, meta) {
-              return (!data || data.length === 0) ? '<em>(none)</em>' : data;
+              return (!data || data.length === 0) ? '<em>(none)</em>' :
+                  CATMAID.tools.renderText(data, type);
           },
           width: '7em',
         }, {
           data: 'members',
           title: 'Group members',
           render: function(data, type, row, meta) {
-            return data.map(e => `${getName(e[0], e[1])} (${getType(e[0])})`).join(', ');
+            let members = data.map(e => `${getName(e[0], e[1])} (${getType(e[0])})`).join(', ');
+            return CATMAID.tools.renderText(members, type);
           },
         }]
       });
@@ -3605,7 +3607,7 @@
           orderable: true,
           class: 'cm-center',
           render: function(data, type, row, meta) {
-            return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${getQueryName(row[0])}</a>`;
+            return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${CATMAID.tools.escapeHTML(getQueryName(row[0]))}</a>`;
           }
         }, {
           orderable: false,
@@ -3616,7 +3618,7 @@
               let elements = ['<span class="result-list">'];
               for (let i=0; i<nTop10Elements; ++i) {
                 let entry = row[1][i];
-                elements.push(`<span class="result-element"><span class="li">${i+1}.</span><a href="#" data-skeleton-id="${entry[0]}" data-role="select-skeleton">${entry[1]}</a> (${entry[2]})</span>`);
+                elements.push(`<span class="result-element"><span class="li">${i+1}.</span><a href="#" data-skeleton-id="${entry[0]}" data-role="select-skeleton">${CATMAID.tools.escapeHTML(entry[1])}</a> (${entry[2]})</span>`);
               }
               elements.push('</span>');
               return elements.join('');

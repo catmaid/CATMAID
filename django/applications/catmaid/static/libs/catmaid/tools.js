@@ -593,6 +593,32 @@ CATMAID.tools = CATMAID.tools || {};
   })();
 
   /**
+   * Escape a string so it can be used as text or as quoted attribute value in
+   * HTML markup. This is needed for all names users can choose (e.g. neurons,
+   * annotations and labels), if markup is created from strings.
+   *
+   * @param  {string} text   The string to escape.
+   * @return {string}        A new escaped string.
+   */
+  tools.escapeHTML = function(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  };
+
+  /**
+   * A DataTables render function for columns with plain text. Only the
+   * displayed value is escaped, sorting and searching use the original text.
+   */
+  tools.renderText = function(data, type) {
+    return type === 'display' && typeof(data) === 'string' ?
+        tools.escapeHTML(data) : data;
+  };
+
+  /**
    * Returns a new object having a field named after the parameter object's id
    * field and referencing it.
    */

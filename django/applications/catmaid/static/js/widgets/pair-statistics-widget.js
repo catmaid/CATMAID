@@ -907,7 +907,7 @@
                   let skeletonLinks = skeletonIds ?
                       skeletonIds.map(skid => `<a class="neuron-selection-link" href="#" data-id="${skid}">${skid}</a>`) :
                       ['(none)'];
-                  return `<span class="neuron-link-group">${name}</span>: ${skeletonLinks.join(', ')}`;
+                  return `<span class="neuron-link-group">${CATMAID.tools.escapeHTML(name)}</span>: ${skeletonLinks.join(', ')}`;
                 });
                 let span3 = subGroupList.appendChild(document.createElement('span'));
                 span3.innerHTML = annotationNames.join(', ');

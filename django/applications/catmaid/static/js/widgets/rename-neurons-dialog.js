@@ -133,17 +133,19 @@
         title: 'Skeleton ID'
       }, {
         data: 'displayName',
-        title: 'Display name'
+        title: 'Display name',
+        render: CATMAID.tools.renderText
       }, {
         data: 'presentName',
-        title: 'Present base name'
+        title: 'Present base name',
+        render: CATMAID.tools.renderText
       }, {
         data: 'newName',
         title: 'New base name',
         render: (data, type, row, meta) => {
           return newNameIndex.has(row.skeletonId) ?
-              `<span class='highlight-change'>${newNameIndex.get(row.skeletonId)}</span>` :
-              `<span class='highlight-default'>${row.presentName}</span>`;
+              `<span class='highlight-change'>${CATMAID.tools.escapeHTML(newNameIndex.get(row.skeletonId))}</span>` :
+              `<span class='highlight-default'>${CATMAID.tools.escapeHTML(row.presentName)}</span>`;
         },
       }]
     });

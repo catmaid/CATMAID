@@ -1514,7 +1514,7 @@
                   '<i class="fa fa-check fa-fw clickable action-unsee" ' +
                   'title="Seen, click to remove mark"></i>' : '';
               return seen + '<a href="#" class="neuron-selection-link action-select">' +
-                (name ? name : "undefined") + '</a>';
+                (name ? CATMAID.tools.escapeHTML(name) : "undefined") + '</a>';
             },
             "_": function(data, type, row, meta) {
               var name = CATMAID.NeuronNameService.getInstance(row.skeleton.api).getName(row.skeleton.id);

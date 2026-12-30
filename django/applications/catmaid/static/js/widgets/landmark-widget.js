@@ -3233,7 +3233,7 @@
           const matchInfo = getMatchInfo();
           if (matchInfo) {
             const nameLabelShortStr = matchInfo.byName.length === 0 ? '<em>None</em>' : '';
-            const nameListStr = matchInfo.nameMatches.map((m, i) => `<div>${i+1}. ${m[0]} (${m[1]})</div>`).join('');
+            const nameListStr = matchInfo.nameMatches.map((m, i) => `<div>${i+1}. ${CATMAID.tools.escapeHTML(m[0])} (${m[1]})</div>`).join('');
             const matchStr = matchInfo.pointMatches.length === 0 ? '<em>None</em>' :
                 matchInfo.pointMatches.map((m, i) => `<div>${i+1}. ${m.toString()}</div>`).join('');
 

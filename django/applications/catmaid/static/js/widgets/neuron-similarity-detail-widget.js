@@ -480,7 +480,7 @@
         orderable: true,
         class: 'cm-center cm-top',
         render: function(data, type, row, meta) {
-          return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${getQueryName(row[0])}</a>`;
+          return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${CATMAID.tools.escapeHTML(getQueryName(row[0]))}</a>`;
         }
       }, {
         orderable: false,
@@ -493,7 +493,7 @@
               for (let i=0; i<topNElements; ++i) {
                 let color = lut.getColor(i);
                 let entry = row[1][i];
-                let name =  getTargetName(entry[0]);
+                let name = CATMAID.tools.escapeHTML(getTargetName(entry[0]));
                 elements.push(`<span class="result-element"><span class="li">${i+1}.</span><span class="li-body"><span class="result-info"><a href="#" data-color="${color.getStyle()}"  data-pointcloud-id="${entry[0]}" data-role="select-pointcloud">${name}</a><span class="score">Score: ${entry[2]}</span><span class="color"><i class="fa fa-circle" style="color: ${color.getStyle()}"></i></span><span class="actions" data-pointcloud-id="${entry[0]}"><a href="#" data-role="show-single-3d" data-target-index="${i}">3D Viewer</a><a href="#" data-role="show-images">Images</a></span></span>`);
                 elements.push('<span class="result-images">');
                 let pointcloud = pointClouds.get(entry[0]);
@@ -501,7 +501,7 @@
                   for (let image of pointcloud.images) {
                     let imageSource = CATMAID.Pointcloud.getImagePath(project.id, pointcloud.id, image.id);
                     let description = image.description ? image.description : '(no description)';
-                    let imageTitle = `${image.name} (${image.id}): ${description}`;
+                    let imageTitle = CATMAID.tools.escapeHTML(`${image.name} (${image.id}): ${description}`);
                     elements.push('<img src="' + imageSource + '" title="' + imageTitle + '" style="height: 200px;" />');
                   }
                 }
@@ -514,7 +514,7 @@
               for (let i=0; i<topNElements; ++i) {
                 let color = lut.getColor(i);
                 let entry = row[1][i];
-                let name =  getTargetName(entry[0]);
+                let name = CATMAID.tools.escapeHTML(getTargetName(entry[0]));
                 elements.push(`<span class="result-element"><span class="li">${i+1}.</span><a href="#" data-skeleton-id="${entry[0]}" data-role="select-skeleton">${name}</a><span class="score">Score: ${entry[2]}</span><span class="color"><i class="fa fa-circle" style="color: ${color.getStyle()}"></i></span></span>`);
               }
               elements.push('</span>');
@@ -524,7 +524,7 @@
               for (let i=0; i<topNElements; ++i) {
                 let color = lut.getColor(i);
                 let entry = row[1][i];
-                let name =  getTargetName(entry[0]);
+                let name = CATMAID.tools.escapeHTML(getTargetName(entry[0]));
                 elements.push(`<span class="result-element"><span class="li">${i+1}.</span>${name}<span class="score">Score: ${entry[2]}</span><span class="color"><i class="fa fa-circle" style="color: ${color.getStyle()}"></i></span></span>`);
               }
               elements.push('</span>');

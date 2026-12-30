@@ -364,7 +364,7 @@
               render: function(data, type, row, meta) {
                 if (data) {
                   let name = CATMAID.NeuronNameService.getInstance().getName(data);
-                  return '<a href="#" class="neuron-selection-link" data-role="select-skeleton">' + (name || data) + '</a>';
+                  return '<a href="#" class="neuron-selection-link" data-role="select-skeleton">' + CATMAID.tools.escapeHTML(name || data) + '</a>';
                 }
                 return '-';
               }

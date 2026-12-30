@@ -558,40 +558,171 @@
 
 
   /**
-   * Functions allowed for layout specification. They are run through evil eval
-   * when "executing" a layout. Since these functions are only used in layouts,
-   * we would normally get JSHint's "defined but never used" error. To avoid
-   * this we suppress this particular error for these functions.
-   *
+   * The functions that can be used in a layout specification.
    */
+  const layoutFunctions = new Map([
+    ['v', (a, b, ratio) => new VNode(a, b, ratio)],
+    ['h', (a, b, ratio) => new HNode(a, b, ratio)],
+    ['t', (children, activeIndex) => new TNode(children, activeIndex)],
+    ['o', a => new ONode(a)],
+    ['w', a => new WNode(a)],
+    // The pattern is either a nested layout or a string with a layout.
+    ['layout', (alias, pattern) => typeof(pattern) === 'string' ?
+        parseLayoutSpec(pattern) : pattern],
+  ]);
 
-  /*jshint -W098 */
+  /**
+   * The names that can be used as values in a layout specification.
+   */
+  const layoutConstants = new Map([
+    ['XY', XY],
+    ['XZ', XZ],
+    ['ZY', ZY],
+    ['F1', F1],
+    ['X3D', X3D],
+    ['true', true],
+    ['false', false],
+    ['null', null],
+    ['undefined', undefined],
+  ]);
 
-  function v(a, b, ratio) {
-    return new VNode(a, b, ratio);
+  const stringEscapes = new Map([
+    ['b', '\b'],
+    ['f', '\f'],
+    ['n', '\n'],
+    ['r', '\r'],
+    ['t', '\t'],
+    ['v', '\v'],
+    ['0', '\0'],
+  ]);
+
+  /**
+   * Parse a layout specification like "h(v(XY, XZ), v(ZY, o(F1)), 0.7)".
+   *
+   * A value in a layout is either one of the constants above, a number, a
+   * quoted string, a list, an object (with or without quotes around its keys)
+   * or a call of one of the layout functions above. Everything else is an
+   * error.
+   *
+   * @param {String} spec The layout specification to parse.
+   * @returns The value the specification represents.
+   */
+  function parseLayoutSpec(spec) {
+    if (typeof(spec) !== 'string') {
+      throw new CATMAID.ValueError('Need layout as string');
+    }
+
+    let pos = 0;
+
+    // Match a sticky regular expression at the current position and move
+    // behind it. Returns null if there is no match.
+    const read = function(pattern) {
+      pattern.lastIndex = pos;
+      let match = pattern.exec(spec);
+      if (!match) return null;
+      pos = pattern.lastIndex;
+      return match[0];
+    };
+
+    const fail = function(expected) {
+      throw new CATMAID.ValueError(`Expected ${expected} at position ${pos} of layout`);
+    };
+
+    // Read the passed in character, if it comes next, ignoring whitespace.
+    const accept = function(character) {
+      read(/\s*/y);
+      if (spec[pos] !== character) return false;
+      ++pos;
+      return true;
+    };
+
+    const expect = function(character) {
+      if (!accept(character)) fail(`"${character}"`);
+    };
+
+    // Read comma separated items up to the passed in closing character. Like in
+    // JavaScript, a comma after the last item is okay.
+    const readItems = function(end, readItem) {
+      while (!accept(end)) {
+        readItem();
+        if (!accept(',')) {
+          expect(end);
+          break;
+        }
+      }
+    };
+
+    const readString = function() {
+      let quote = spec[pos++];
+      let result = '';
+      while (pos < spec.length) {
+        let c = spec[pos++];
+        if (c === quote) return result;
+        if (c === '\\') {
+          let code = read(/u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}/y);
+          if (code) {
+            c = String.fromCharCode(parseInt(code.slice(1), 16));
+          } else if (pos < spec.length) {
+            c = spec[pos++];
+            c = stringEscapes.has(c) ? stringEscapes.get(c) : c;
+          }
+        }
+        result += c;
+      }
+      return fail('end of string');
+    };
+
+    const readList = function() {
+      let result = [];
+      expect('[');
+      readItems(']', () => result.push(readValue()));
+      return result;
+    };
+
+    const readObject = function() {
+      let result = {};
+      expect('{');
+      readItems('}', () => {
+        read(/\s*/y);
+        let key = /["']/.test(spec[pos]) ? readString() : read(/[\w$]+/y);
+        if (key === null || key === '__proto__') fail('object key');
+        expect(':');
+        result[key] = readValue();
+      });
+      return result;
+    };
+
+    const readValue = function() {
+      read(/\s*/y);
+      let c = spec[pos];
+      if (c === '"' || c === "'") return readString();
+      if (c === '[') return readList();
+      if (c === '{') return readObject();
+
+      // The 3D viewer can be referred to as "3D", too.
+      if (read(/3D\b/y)) return X3D;
+
+      let number = read(/[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?(?![\w$.])/y);
+      if (number !== null) return Number(number);
+
+      let start = pos;
+      let name = read(/[a-zA-Z_$][\w$]*/y);
+      if (layoutConstants.has(name)) return layoutConstants.get(name);
+      if (layoutFunctions.has(name)) {
+        let args = [];
+        expect('(');
+        readItems(')', () => args.push(readValue()));
+        return layoutFunctions.get(name)(...args);
+      }
+      pos = start;
+      return fail('layout element');
+    };
+
+    let result = readValue();
+    read(/\s*/y);
+    if (pos < spec.length) fail('end');
+    return result;
   }
-
-  function h(a, b, ratio) {
-    return new HNode(a, b, ratio);
-  }
-
-  function t(children, activeIndex=0) {
-    return new TNode(children, activeIndex);
-  }
-
-  function o(a) {
-    return new ONode(a);
-  }
-
-  function w(a) {
-    return new WNode(a);
-  }
-
-  function layout(alias, pattern) {
-    return eval(pattern);
-  }
-
-  /*jshint +W098 */
 
   function getViewIndex(stackViewers) {
     return stackViewers.reduce(function(o, s) {
@@ -674,24 +805,35 @@
 
   var Layout = function(spec) {
     try {
-      // Replace special case "3D" token with X3D. This allow to specify the 3D
-      // viewer more easily. This is needed because we run eval() below.
-      spec = spec.replace(/([^X])3D/g, '$1X3D');
-      this._layout = eval(spec);
+      this._layout = Layout.parse(spec);
     } catch (error) {
       CATMAID.warn("Can't parse layout: " + spec + ", using default");
       var defaultLayouts = CATMAID.Layout.Settings.schema.entries['default_layouts'].default;
       if (!defaultLayouts || !defaultLayouts.length) {
-        this._layout = eval("h(v(XY, XZ), v(ZY, o(F1)))");
+        this._layout = Layout.parse("h(v(XY, XZ), v(ZY, o(F1)))");
       } else {
-        this._layout = eval(defaultLayouts[0]);
+        this._layout = Layout.parse(defaultLayouts[0]);
       }
     }
+  };
 
+  /**
+   * Create the layout nodes for a layout specification.
+   *
+   * @param {String} spec The layout specification, e.g. "h(XY, XZ)".
+   * @returns The root node of the layout. An error is thrown if the
+   *          specification isn't a valid layout.
+   */
+  Layout.parse = function(spec) {
+    let layout = parseLayoutSpec(spec);
     // Special case: only a singly orientation is passed in as spec, e.g. "XY"
-    if (this._layout === XY || this._layout === XZ || this._layout === ZY) {
-      this._layout = w(this._layout);
+    if (validOrientations.has(layout)) {
+      layout = new WNode(layout);
     }
+    if (!(layout instanceof LayaoutNode)) {
+      throw new CATMAID.ValueError('Expected a layout');
+    }
+    return layout;
   };
 
   /**
@@ -836,11 +978,10 @@
         // include this information.
         let layers = stackViewer.getLayers();
         let subscriptionComponents = [];
-        for (let [key, l] of layers) {
+        for (let l of layers.values()) {
           if (l instanceof CATMAID.TracingLayer) {
             let skeletonSource = l.tracingOverlay._skeletonDisplaySource;
             if (skeletonSource) {
-              let subs = skeletonSource.getSourceSubscriptions();
               // If this widget contains any subscriptions, add them to the output.
               var isSubscriptionTaget = subscriptionInfo.subscriptions.has(skeletonSource) &&
                   subscriptionInfo.subscriptions.get(skeletonSource).length > 0;
@@ -982,7 +1123,7 @@
         let stackViewerWindowMapping = new Map(project.getStackViewers().map(toWindowMapping));
         let stackViewer = stackViewerWindowMapping.get(node);
         if (stackViewer) {
-          for (let [key, l] of stackViewer.getLayers()) {
+          for (let l of stackViewer.getLayers().values()) {
             if (l instanceof CATMAID.TracingLayer) {
               let source = l.tracingOverlay._skeletonDisplaySource;
               const key = 'tracinglayer';

@@ -2249,7 +2249,7 @@ def connector_polyadicity(request:HttpRequest, project_id=None) -> JsonResponse:
                 SELECT id
                 FROM relation
                 WHERE project_id = %(project_id)s
-                    AND relation_name = '%(self_relation_name)s
+                    AND relation_name = %(self_relation_name)s
             )
         ''')
     if partner_relation_name:
@@ -2258,7 +2258,7 @@ def connector_polyadicity(request:HttpRequest, project_id=None) -> JsonResponse:
                 SELECT id
                 FROM relation
                 WHERE project_id = %(project_id)s
-                    AND relation_name = '%(partner_relation_name)s
+                    AND relation_name = %(partner_relation_name)s
             )
         ''')
 

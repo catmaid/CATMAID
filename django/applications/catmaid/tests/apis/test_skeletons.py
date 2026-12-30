@@ -1255,6 +1255,46 @@ class SkeletonsApiTests(CatmaidApiTestCase):
         self.assertEqual(expected_result, parsed_response)
 
 
+    def test_connector_polyadicity(self):
+        self.fake_authentication()
+
+        def get_polyadicity(**kwargs):
+            response = self.client.post(
+                    f'/{self.test_project_id}/skeletons/connector-polyadicity',
+                    {'skeleton_ids[0]': 235, 'skeleton_ids[1]': 373, **kwargs})
+            self.assertStatus(response)
+            return json.loads(response.content.decode('utf-8'))
+
+        # Skeleton 235 is presynaptic to connectors 356 and 421. Skeleton 373 is
+        # postsynaptic to both of them and skeleton 361 only to connector 356.
+        pre_235 = {'235': {'presynaptic_to': {'356': 2, '421': 1}}}
+        post_373 = {'373': {'postsynaptic_to': {'356': 2, '421': 1}}}
+
+        self.assertEqual({**pre_235, **post_373}, get_polyadicity())
+
+        # Limit the relation of the passed in skeletons
+        self.assertEqual(pre_235,
+                get_polyadicity(self_relation_name='presynaptic_to'))
+        self.assertEqual(post_373,
+                get_polyadicity(self_relation_name='postsynaptic_to'))
+
+        # Limit the relation of the partners
+        self.assertEqual({'373': {'postsynaptic_to': {'356': 1, '421': 1}}},
+                get_polyadicity(partner_relation_name='presynaptic_to'))
+
+        # Limit both
+        self.assertEqual({'373': {'postsynaptic_to': {'356': 1}}},
+                get_polyadicity(self_relation_name='postsynaptic_to',
+                        partner_relation_name='postsynaptic_to'))
+        self.assertEqual({'235': {'presynaptic_to': {'356': 2}}},
+                get_polyadicity(self_relation_name='presynaptic_to',
+                        **{'connector_ids[0]': 356}))
+
+        # Relations that don't exist have no links
+        self.assertEqual({}, get_polyadicity(self_relation_name='unknown'))
+        self.assertEqual({}, get_polyadicity(partner_relation_name="partner's"))
+
+
     def test_export_skeleton_reviews(self):
         self.fake_authentication()
 

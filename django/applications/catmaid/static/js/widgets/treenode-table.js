@@ -490,7 +490,8 @@
       {
         "searchable": true,
         "orderable": true,
-        "sWidth": "150px"
+        "sWidth": "150px",
+        "render": CATMAID.tools.renderText
       }, // labels
       {
         "className": "center",

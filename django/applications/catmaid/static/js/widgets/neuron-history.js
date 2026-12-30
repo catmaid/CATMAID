@@ -258,7 +258,7 @@
               render: function(data, type, row, meta) {
                 var name = CATMAID.NeuronNameService.getInstance().getName(data);
                 return '<a href="#" class="neuron-selection-link action-select">' +
-                  (name ? name : "(undefined)") + '</a>';
+                  (name ? CATMAID.tools.escapeHTML(name) : "(undefined)") + '</a>';
               }
             },
             {className: "cm-center", title: "Tracing time", data: "tracingTime"},

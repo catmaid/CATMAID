@@ -236,3 +236,93 @@ QUnit.test('Utilities test', function( assert ) {
     assert.strictEqual(CATMAID.tools.urlJoin('a/', '/b'), 'a/b', 'CATMAID.tools.urlJoin() works');
   })();
 });
+
+QUnit.test('Names as text in markup', function(assert) {
+  const name = `A <b>bold</b> & "quoted" neuron's name`;
+
+  let escaped = CATMAID.tools.escapeHTML(name);
+  assert.strictEqual(escaped,
+      'A &lt;b&gt;bold&lt;/b&gt; &amp; &quot;quoted&quot; neuron&#39;s name');
+  assert.strictEqual(CATMAID.tools.escapeHTML('Plain name µ'), 'Plain name µ');
+  assert.strictEqual(CATMAID.tools.escapeHTML(42), '42');
+
+  // Both text and attributes show the original name
+  for (let quote of ['"', "'"]) {
+    let link = $(`<a title=${quote}${escaped}${quote}>${escaped}</a>`)[0];
+    assert.strictEqual(link.textContent, name);
+    assert.strictEqual(link.title, name);
+    assert.strictEqual(link.children.length, 0);
+  }
+
+  // Tables only escape what is displayed
+  assert.strictEqual(CATMAID.tools.renderText(name, 'display'), escaped);
+  assert.strictEqual(CATMAID.tools.renderText(name, 'sort'), name);
+  assert.strictEqual(CATMAID.tools.renderText(name, 'filter'), name);
+  assert.strictEqual(CATMAID.tools.renderText(12, 'display'), 12);
+  assert.strictEqual(CATMAID.tools.renderText(null, 'display'), null);
+
+  let table = document.createElement('table');
+  let datatable = $(table).DataTable({
+    data: [[name], ['Other']],
+    columns: [{title: 'Name', render: CATMAID.tools.renderText}],
+  });
+  datatable.search('quoted').draw();
+  let cells = table.querySelectorAll('tbody td');
+  assert.strictEqual(cells.length, 1);
+  assert.strictEqual(cells[0].textContent, name);
+  assert.strictEqual(cells[0].children.length, 0);
+  datatable.destroy();
+});
+
+QUnit.test('Messages are shown as text', function(assert) {
+  let originalGrowl = $.growl;
+  let settings;
+  $.growl = s => { settings = s; };
+  try {
+    CATMAID.msg('Success', 'Renamed to <b>a</b> & "b"');
+    assert.strictEqual(settings.title, 'Success');
+    assert.strictEqual(settings.style, 'notice');
+    assert.strictEqual(settings.message,
+        'Renamed to &lt;b&gt;a&lt;/b&gt; &amp; &quot;b&quot;');
+
+    // Markup has to be asked for
+    CATMAID.warn('First line<br />second line', {html: true, duration: 10});
+    assert.strictEqual(settings.message, 'First line<br />second line');
+    assert.strictEqual(settings.duration, 10);
+  } finally {
+    $.growl = originalGrowl;
+  }
+});
+
+QUnit.test('Neuron navigator shows names as text', function(assert) {
+  const name = 'A <b>bold</b> name';
+  let node = new CATMAID.NeuronNavigator.Node(name);
+  let link = node.create_path()[0];
+  assert.strictEqual(link.textContent, name);
+  assert.strictEqual(link.children.length, 0);
+});
+
+QUnit.test('Titles and names from the server are shown as text', function(assert) {
+  const name = 'A <b>bold</b> & "quoted" name';
+  const asElement = html => $('<div />').html(html)[0];
+
+  // Project titles and descriptions
+  let project = {id: 1, title: name, comment: name};
+  let title = asElement(CATMAID.ProjectListDataView.prototype.getProjectTitle(project));
+  assert.strictEqual(title.textContent, name);
+  title = asElement(CATMAID.ResourceSpaceDataView.prototype.getProjectTitle(project));
+  assert.strictEqual(title.firstChild.textContent, name);
+  assert.strictEqual(title.querySelector('.project-description').textContent, name);
+  assert.strictEqual(title.querySelectorAll('b').length, 0);
+  title = asElement(CATMAID.ResourceSpaceDataView.prototype.getProjectTitle(
+      {id: 1, title: 'Test', comment: null}));
+  assert.strictEqual(title.querySelector('.project-description').textContent, '');
+
+  // Landmark names
+  let landmark = asElement(CATMAID.LandmarkWidget.prototype.groupedLandmarkToString.call({
+    landmarkIndex: new Map([[2, {id: 2, name: name, locations: []}]]),
+    landmarkGroupIndex: new Map(),
+  }, {locations: []}, 2));
+  assert.strictEqual(landmark.querySelector('a').textContent, name);
+  assert.strictEqual(landmark.querySelectorAll('b').length, 0);
+});

@@ -45,10 +45,10 @@ django/applications/catmaid/static/js/widgets/bookmark.js: line 175, col 13, 'di
 django/applications/catmaid/static/js/widgets/circuit-graph-plot.js: line 676, col 15, 'n_inputs' is defined but never used.
 django/applications/catmaid/static/js/widgets/circuit-graph-plot.js: line 677, col 15, 'n_outputs' is defined but never used.
 
-django/applications/catmaid/static/js/widgets/classification_editor.js: line 534, col 17, 'node_id' is defined but never used.
-django/applications/catmaid/static/js/widgets/classification_editor.js: line 735, col 13, 'mynode' is defined but never used.
-django/applications/catmaid/static/js/widgets/classification_editor.js: line 777, col 13, 'friendly_name' is defined but never used.
-django/applications/catmaid/static/js/widgets/classification_editor.js: line 828, col 15, 'jqMenu' is defined but never used.
+django/applications/catmaid/static/js/widgets/classification_editor.js: line 541, col 17, 'node_id' is defined but never used.
+django/applications/catmaid/static/js/widgets/classification_editor.js: line 742, col 13, 'mynode' is defined but never used.
+django/applications/catmaid/static/js/widgets/classification_editor.js: line 784, col 13, 'friendly_name' is defined but never used.
+django/applications/catmaid/static/js/widgets/classification_editor.js: line 835, col 15, 'jqMenu' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 93, col 11, 'datatable' is defined but never used.
 django/applications/catmaid/static/js/widgets/clustering_widget.js: line 130, col 11, 'datatable' is defined but never used.
@@ -66,9 +66,9 @@ django/applications/catmaid/static/js/widgets/neuron-history.js: line 241, col 1
 django/applications/catmaid/static/js/widgets/neuron-history.js: line 319, col 12, 'compareCompactTreenodes' is defined but never used.
 django/applications/catmaid/static/js/widgets/neuron-history.js: line 323, col 12, 'compareCompactConnectors' is defined but never used.
 
-django/applications/catmaid/static/js/widgets/notification-table.js: line 161, col 20, 'id' is defined but never used.
-django/applications/catmaid/static/js/widgets/notification-table.js: line 211, col 9, 'self' is defined but never used.
-django/applications/catmaid/static/js/widgets/notification-table.js: line 220, col 9, 'self' is defined but never used.
+django/applications/catmaid/static/js/widgets/notification-table.js: line 162, col 20, 'id' is defined but never used.
+django/applications/catmaid/static/js/widgets/notification-table.js: line 212, col 9, 'self' is defined but never used.
+django/applications/catmaid/static/js/widgets/notification-table.js: line 221, col 9, 'self' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/ontology_editor.js: line 289, col 13, 'mynode' is defined but never used.
 django/applications/catmaid/static/js/widgets/ontology_editor.js: line 290, col 13, 'myparent' is defined but never used.
@@ -76,11 +76,11 @@ django/applications/catmaid/static/js/widgets/ontology_editor.js: line 432, col 
 django/applications/catmaid/static/js/widgets/ontology_editor.js: line 433, col 13, 'myparent' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 386, col 13, 'groupDataTable' is defined but never used.
-django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 440, col 13, 'extraGroupDataTable' is defined but never used.
-django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 705, col 19, 'sg' is defined but never used.
-django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 803, col 19, 'batches' is defined but never used.
-django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 814, col 19, 'batches' is defined but never used.
-django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 848, col 25, 'k' is defined but never used.
+django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 441, col 13, 'extraGroupDataTable' is defined but never used.
+django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 707, col 19, 'sg' is defined but never used.
+django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 805, col 19, 'batches' is defined but never used.
+django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 816, col 19, 'batches' is defined but never used.
+django/applications/catmaid/static/js/widgets/pair-statistics-widget.js: line 850, col 25, 'k' is defined but never used.
 
 django/applications/catmaid/static/js/widgets/reconstruction-sampler.js: line 152, col 13, 'state' is defined but never used.
 django/applications/catmaid/static/js/widgets/reconstruction-sampler.js: line 198, col 9, 'month' is defined but never used.

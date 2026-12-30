@@ -255,7 +255,7 @@
         "aLengthMenu": [CATMAID.pageLengthOptions, CATMAID.pageLengthLabels],
         //"aLengthChange": false,
         "bJQueryUI": true,
-        "aoColumns": [{bSearchable: true, bSortable: true}].concat((function() {
+        "aoColumns": [{bSearchable: true, bSortable: true, mRender: CATMAID.tools.renderText}].concat((function() {
           var a = [];
           for (var i=0; i<20; ++i) a.push({bSearchable: true, bSortable: true});
           return a;

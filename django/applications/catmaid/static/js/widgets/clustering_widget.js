@@ -379,7 +379,7 @@
 
       tree.jstree({
         "core": {
-        "html_titles": false
+        "force_text": true
         },
         "plugins": ["themes", "json_data", "ui", "crrm", "types", "dnd", "contextmenu"],
         "json_data": {
@@ -407,7 +407,7 @@
           },
           "success": function (e) {
             if (e.warning) {
-              $("#ontology_warnings").html("Warning: " + e.warning);
+              $("#ontology_warnings").text("Warning: " + e.warning);
             } else {
               $("#ontology_warnings").html("");
             }

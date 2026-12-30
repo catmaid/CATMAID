@@ -147,6 +147,7 @@
       { // Skeleton 1
         searchable: true,
         sortable: true,
+        render: CATMAID.tools.renderText
       },
       { // Confidence 1
         searchable: true,
@@ -163,6 +164,7 @@
       { // Skeleton 2
         searchable: true,
         sortable: true,
+        render: CATMAID.tools.renderText
       },
       { // Confidence 2
         searchable: true,

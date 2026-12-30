@@ -226,7 +226,7 @@
               title: "Tags",
               render: function(data, type, row, meta) {
                 var tags = self.connectorTags[data];
-                return tags || '';
+                return CATMAID.tools.renderText(tags ? String(tags) : '', type);
               },
             },
             {

@@ -58,7 +58,7 @@
 
       tree.jstree({
         "core": {
-          "html_titles": false,
+          "force_text": true,
           "data": {
             "url": CATMAID.makeURL(pid + '/ontology/list'),
             "data": function (n) {
@@ -81,7 +81,7 @@
               if (e.error) {
                 CATMAID.handleError(e.error);
               } else if (e.warning) {
-                $("#ontology_warnings").html("Warning: " + e.warning);
+                $("#ontology_warnings").text("Warning: " + e.warning);
               } else {
                 $("#ontology_warnings").html("");
                 // Mark all elements in this result as "no children"
@@ -193,7 +193,7 @@
                 rem_restriction_submenu['rem_restriction_' + restriction.id] = {
                   "separator_before": false,
                   "separator_after": false,
-                  "label": r_name,
+                  "label": CATMAID.tools.escapeHTML(r_name),
                   "action": function(rid) {
                     return function (data) {
                       return self.remove_restriction(pid, node.original, rid);
@@ -323,7 +323,7 @@
 
       tree.jstree({
         "core": {
-          "html_titles": false,
+          "force_text": true,
           "data": {
             "url": CATMAID.makeURL(pid + '/ontology/relations/list'),
             "data": function (node) {
@@ -466,7 +466,7 @@
 
       tree.jstree({
         "core": {
-          "html_titles": false,
+          "force_text": true,
           "data": {
             "url": CATMAID.makeURL(pid + '/ontology/classes/list'),
             "data": function (n) {
@@ -919,7 +919,7 @@
           if (is_relation) {
             $('#ontology_add_dialog #select_rel').css("display", "none");
             $('#ontology_add_dialog #target_rel').css("display", "block");
-            $('#ontology_add_dialog #target_rel #name').html(node.name);
+            $('#ontology_add_dialog #target_rel #name').text(node.name);
             // show dialog
             $.blockUI({ message: $('#ontology_add_dialog') });
           } else {
@@ -944,7 +944,7 @@
 
       // fill target object
       $('#ontology_add_dialog #target_object').css("display", "block");
-      $('#ontology_add_dialog #target_object #name').html(classbname);
+      $('#ontology_add_dialog #target_object #name').text(classbname);
     };
 
     /**

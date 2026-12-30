@@ -306,13 +306,13 @@ CoordinatesTable.prototype.GUI.prototype.init = function() {
   // ...already have a title row
   if (this.table.titleRow) {
     columnProps = columnProps.concat(this.table.titleRow.map(function(name) {
-      return {"title": name};
+      return {"title": CATMAID.tools.escapeHTML(name), "render": CATMAID.tools.renderText};
     }));
   }
   // ...or build the title row
   else {
     let names = Array.from({length: this.table.rows[0].length}, function() {
-      return {"title": "", "type": "text"};
+      return {"title": "", "type": "text", "render": CATMAID.tools.renderText};
     });
     let e = names[this.table.xField];
     e.title = "X";
@@ -326,7 +326,7 @@ CoordinatesTable.prototype.GUI.prototype.init = function() {
     columnProps = columnProps.concat(names);
   }
   // Add notes column
-  columnProps.push({title: "Notes"});
+  columnProps.push({title: "Notes", render: CATMAID.tools.renderText});
 
   // Prepare row data for display: prepend index, add notes
   var self = this;
@@ -352,7 +352,7 @@ CoordinatesTable.prototype.GUI.prototype.init = function() {
   $("table#coordinates-table" + widgetID + " tbody tr").each(function(i) {
     var $notesCell = $(this).find("td").last();
     var noteVal = self.table.notes[i] || "";
-    $notesCell.html('<input type="text" class="ct-note" style="width:90%" value="' + noteVal.replace(/"/g,'&quot;') + '">');
+    $notesCell.html('<input type="text" class="ct-note" style="width:90%" value="' + CATMAID.tools.escapeHTML(noteVal) + '">');
     var $row = $(this);
 
     // Highlight if there's a note

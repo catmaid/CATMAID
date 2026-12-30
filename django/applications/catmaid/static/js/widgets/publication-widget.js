@@ -270,9 +270,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }

@@ -415,15 +415,16 @@
           columns: [{
             title: 'Group',
             width: '25%',
+            render: CATMAID.tools.renderText,
           }, {
             title: 'Sub-groups',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             title: 'Sub-group annotations',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }],
         });
@@ -458,15 +459,16 @@
           columns: [{
             name: 'Group',
             width: '25%',
+            render: CATMAID.tools.renderText,
           }, {
             name: 'Sub-groups',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             name: 'Sub-group annotations',
             render: function(data, type, row, meta) {
-              return data.join(', ');
+              return CATMAID.tools.renderText(data.join(', '), type);
             },
           }, {
             name: 'Action',
@@ -907,7 +909,7 @@
                   let skeletonLinks = skeletonIds ?
                       skeletonIds.map(skid => `<a class="neuron-selection-link" href="#" data-id="${skid}">${skid}</a>`) :
                       ['(none)'];
-                  return `<span class="neuron-link-group">${name}</span>: ${skeletonLinks.join(', ')}`;
+                  return `<span class="neuron-link-group">${CATMAID.tools.escapeHTML(name)}</span>: ${skeletonLinks.join(', ')}`;
                 });
                 let span3 = subGroupList.appendChild(document.createElement('span'));
                 span3.innerHTML = annotationNames.join(', ');

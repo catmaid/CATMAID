@@ -568,14 +568,16 @@
           data: 'name',
           title: 'Name',
           render: function(data, type, row, meta) {
-              return (!data || data.length === 0) ? '<em>(none)</em>' : data;
+              return (!data || data.length === 0) ? '<em>(none)</em>' :
+                  CATMAID.tools.renderText(data, type);
           },
           width: '7em',
         }, {
           data: 'members',
           title: 'Group members',
           render: function(data, type, row, meta) {
-            return data.map(e => `${getName(e[0], e[1])} (${getType(e[0])})`).join(', ');
+            let members = data.map(e => `${getName(e[0], e[1])} (${getType(e[0])})`).join(', ');
+            return CATMAID.tools.renderText(members, type);
           },
         }]
       });
@@ -1112,9 +1114,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -1134,7 +1136,7 @@
               render: function(data, type, row, meta) {
                 let status = row.detailed_status && row.detailed_status.length > 0 ?
                     row.detailed_status : 'No details availale';
-                return `<span title="${status}">${data}</a>`;
+                return `<span title="${CATMAID.tools.escapeHTML(status)}">${data}</span>`;
               }
             }, {
               data: "config_id",
@@ -2104,9 +2106,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -2660,9 +2662,9 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                if ("display") {
+                if (type === "display") {
                   return '<a href="#" data-action="select-group" data-group-id="' +
-                      row.id + '" >' + row.name + '</a>';
+                      row.id + '" >' + CATMAID.tools.escapeHTML(row.name) + '</a>';
                 } else {
                   return row.name;
                 }
@@ -2673,7 +2675,7 @@
               orderable: true,
               class: 'cm-center',
               render: function(data, type, row, meta) {
-                return data && data.length > 0 ? data : '(none)';
+                return CATMAID.tools.renderText(data && data.length > 0 ? data : '(none)', type);
               }
             }, {
               title: "User",
@@ -2764,7 +2766,7 @@
                     for (let image of pointcloud.images) {
                       let imageSource = CATMAID.Pointcloud.getImagePath(project.id, pointcloud.id, image.id);
                       let description = image.description ? image.description : '(no description)';
-                      let imageTitle = `${image.name} (${image.id}): ${description}`;
+                      let imageTitle = CATMAID.tools.escapeHTML(`${image.name} (${image.id}): ${description}`);
                       span.append('<img src="' + imageSource + '" title="' + imageTitle + '" style="height: 150px; margin: 0 0.4em 0 0.4em;" />');
                     }
                   });
@@ -3154,10 +3156,12 @@
             data: 'name',
             title: 'Name',
             orderable: true,
+            render: CATMAID.tools.renderText,
           }, {
             data: 'file.name',
             title: 'File name',
             orderable: true,
+            render: CATMAID.tools.renderText,
           }, {
             data: 'path',
             title: 'Images',
@@ -3605,7 +3609,7 @@
           orderable: true,
           class: 'cm-center',
           render: function(data, type, row, meta) {
-            return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${getQueryName(row[0])}</a>`;
+            return `<a href="#" data-skeleton-id="${row[0]}" data-role="select-skeleton">${CATMAID.tools.escapeHTML(getQueryName(row[0]))}</a>`;
           }
         }, {
           orderable: false,
@@ -3616,7 +3620,7 @@
               let elements = ['<span class="result-list">'];
               for (let i=0; i<nTop10Elements; ++i) {
                 let entry = row[1][i];
-                elements.push(`<span class="result-element"><span class="li">${i+1}.</span><a href="#" data-skeleton-id="${entry[0]}" data-role="select-skeleton">${entry[1]}</a> (${entry[2]})</span>`);
+                elements.push(`<span class="result-element"><span class="li">${i+1}.</span><a href="#" data-skeleton-id="${entry[0]}" data-role="select-skeleton">${CATMAID.tools.escapeHTML(entry[1])}</a> (${entry[2]})</span>`);
               }
               elements.push('</span>');
               return elements.join('');

@@ -318,7 +318,7 @@
               data: 'alias',
               render: function(data, type, row, meta) {
                 let url = window.location.origin + CATMAID.tools.urlJoin(window.location.pathname, CATMAID.tools.urlJoin(`${project.id}/links`, data));
-                return `<a href="${url}" class="neuron-selection-link" data-role="select-alias" target="_blank">${data}</a>`;
+                return `<a href="${CATMAID.tools.escapeHTML(url)}" class="neuron-selection-link" data-role="select-alias" target="_blank">${CATMAID.tools.escapeHTML(data)}</a>`;
               }
             }, {
               title: 'Private',
@@ -364,7 +364,7 @@
               render: function(data, type, row, meta) {
                 if (data) {
                   let name = CATMAID.NeuronNameService.getInstance().getName(data);
-                  return '<a href="#" class="neuron-selection-link" data-role="select-skeleton">' + (name || data) + '</a>';
+                  return '<a href="#" class="neuron-selection-link" data-role="select-skeleton">' + CATMAID.tools.escapeHTML(name || data) + '</a>';
                 }
                 return '-';
               }
@@ -384,7 +384,7 @@
               class: "cm-center",
               render: function(data, type, row, meta) {
                 if (data) {
-                  return `<a href="#" class="neuron-selection-link" data-role="view-layout" title="${data}">View</a>`;
+                  return `<a href="#" class="neuron-selection-link" data-role="view-layout" title="${CATMAID.tools.escapeHTML(data)}">View</a>`;
                 }
                 return '-';
               }

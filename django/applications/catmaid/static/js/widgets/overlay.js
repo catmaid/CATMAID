@@ -6624,7 +6624,7 @@ var SkeletonAnnotations = {};
           this.tagbox.append(this.recentLabels
               .sort(CATMAID.tools.compareStrings)
               .map(function (label) {
-                  return $("<button>" + label + "</button>").on('pointerdown', function () {
+                  return $("<button />").text(label).on('pointerdown', function () {
                     input.tagEditorAddTag(label);
                     return false;
                   });

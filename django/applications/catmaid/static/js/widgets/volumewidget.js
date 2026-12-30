@@ -1003,7 +1003,8 @@
 
   function makeSkeletonLink(skeletonId) {
     let name = CATMAID.NeuronNameService.getInstance().getName(skeletonId);
-    return '<li><a href="#" data-action="select-skeleton" data-skeleton-id="' + skeletonId + '">' + name + '</a></li>';
+    return '<li><a href="#" data-action="select-skeleton" data-skeleton-id="' + skeletonId + '">' +
+        CATMAID.tools.escapeHTML(name) + '</a></li>';
   }
 
   function scaledArea(value, oneDimFactor) {
@@ -1152,6 +1153,7 @@
         });
 
         let toAnnotationEntry = function(annotation) {
+          annotation = CATMAID.tools.escapeHTML(annotation);
           return `<li class="show_annotation" title="Show annotations in navigator" data-annotation="${annotation}">${annotation}${widget.showRemovalTools ? '<div class="remove_annotation" title="Remove annotation"></dev>' : ''}</li>`;
         };
 
@@ -1188,11 +1190,12 @@
                     (row.selected ? 'checked' : '') + ' />';
               }
             },
-            {data: "title"},
+            {data: "title", render: CATMAID.tools.renderText},
             {data: "id"},
             {
               data: "comment",
               width: "20%",
+              render: CATMAID.tools.renderText,
             },
             {
               data: "annotations",
@@ -1752,6 +1755,7 @@
           }, {
             data: 'name',
             title: 'Remote volume name',
+            render: CATMAID.tools.renderText,
           }, {
             data: 'id',
             title: 'Remote volume ID',
@@ -1998,16 +2002,17 @@
                 return `<span class="color"><i class="fa fa-circle" style="color: ${color.getStyle()}"></i></span>`;
               }
             },
-            {data: "title"},
+            {data: "title", render: CATMAID.tools.renderText},
             {data: "id"},
             {
               data: "comment",
+              render: CATMAID.tools.renderText,
             },
             {
               data: "annotations",
               render: function (data, type, row, meta) {
                 if (type === 'display') {
-                  return data.join(', ');
+                  return CATMAID.tools.escapeHTML(data.join(', '));
                 } else {
                   return data;
                 }

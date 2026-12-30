@@ -371,7 +371,8 @@
           "data": 'labelName',
           "orderable": true,
           "searchable": true,
-          "className": "center"
+          "className": "center",
+          "render": CATMAID.tools.renderText
         },
         {
           "data": 'skelCount',

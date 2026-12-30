@@ -263,4 +263,60 @@ QUnit.module('Layout', function(hooks) {
       assert.strictEqual(added[1][1], 'tracinglayer-1');
     });
   });
+
+  QUnit.test('Store and restore quotes and parentheses', function(assert) {
+    const state = {
+      name: `Neuron's "best" name (part 1`,
+      "key's": ['\\', "\\'", '\\"', "'", '"', '', 'a\nb', ')', ',', 'µ'],
+      value: 1.5,
+      nothing: null,
+    };
+    withWidgets({
+      'selection-table': {state: state},
+      'neuron-search': {},
+    }, windows => {
+      let split = new CMWHSplitNode(windows['selection-table'], windows['neuron-search']);
+      let spec = CATMAID.Layout.makeLayoutSpecForWindow({child: split});
+      assert.deepEqual(CATMAID.Layout.parse(spec).metaA.state, state, spec);
+
+      // User layouts are stored with a name and can be edited as list
+      const name = `Albert's "main" layout (new)`;
+      let originalSet = CATMAID.Layout.Settings.set;
+      let userLayouts;
+      CATMAID.Layout.Settings.set = (key, value) => {
+        userLayouts = value;
+        return Promise.resolve();
+      };
+      try {
+        CATMAID.Layout.addUserLayout(name, {child: split});
+      } finally {
+        CATMAID.Layout.Settings.set = originalSet;
+      }
+      let userLayout = userLayouts[userLayouts.length - 1];
+      let list = [userLayout, 'layout("Second", h(XY, XZ))', userLayout];
+      assert.deepEqual(CATMAID.Layout.parseLayoutSpecList(list.join(',\n')), list);
+
+      let info = CATMAID.Layout.parseAliasedLayout(userLayout);
+      assert.strictEqual(info.name, name);
+      assert.strictEqual(info.spec, spec);
+    });
+  });
+
+  QUnit.test('Lists of layouts', function(assert) {
+    let parseList = CATMAID.Layout.parseLayoutSpecList;
+    assert.deepEqual(parseList('h(v(XY, XZ), v(ZY, o(F1)))'), ['h(v(XY, XZ), v(ZY, o(F1)))']);
+    assert.deepEqual(parseList('h(XY, XZ), XY,v(XY, ZY, 0.3)'),
+        ['h(XY, XZ)', 'XY', 'v(XY, ZY, 0.3)']);
+    assert.deepEqual(parseList(''), []);
+    assert.deepEqual(parseList('XY, '), ['XY']);
+    assert.deepEqual(parseList(`XY, 'a, b'`), ['XY', `'a, b'`]);
+    // Strings with quotes that aren't escaped don't affect other layouts
+    assert.deepEqual(parseList(`layout('A', w({ a: 'b's' })), layout('B', XY)`),
+        [`layout('A', w({ a: 'b's' }))`, `layout('B', XY)`]);
+    // Text that can't be split is kept
+    assert.deepEqual(parseList('h(XY, XZ'), ['h(XY, XZ']);
+
+    let info = CATMAID.Layout.parseAliasedLayout("layout('My layout', h(XY, X3D, 0.3))");
+    assert.deepEqual(info, {name: 'My layout', spec: 'h(XY, X3D, 0.3)'});
+  });
 });

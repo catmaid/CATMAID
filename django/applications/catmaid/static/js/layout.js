@@ -837,29 +837,50 @@
   };
 
   /**
-   * Parse comma separated lists of layout specs into a list of strings.
+   * Split a comma separated list of layout specs at all commas outside of
+   * parentheses and, optionally, strings. Returns null if there are strings or
+   * parentheses that aren't closed.
    */
-  Layout.parseLayoutSpecList = function(spec) {
-    let defaultLayouts = [];
-    let pCount = 0, start = 0;
-    for (var i=0, max=spec.length; i<max; ++i) {
-      var c = spec[i];
-      if (c === '(') {
+  function splitLayoutSpecList(spec, respectStrings) {
+    let layouts = [];
+    let pCount = 0, start = 0, quote = null;
+    for (let i=0; i<spec.length; ++i) {
+      let c = spec[i];
+      if (quote) {
+        if (c === '\\') {
+          ++i;
+        } else if (c === quote) {
+          quote = null;
+        }
+      } else if (respectStrings && (c === '"' || c === "'")) {
+        quote = c;
+      } else if (c === '(') {
         ++pCount;
       } else if (c === ')') {
         --pCount;
-      }
-      var lastCharacter = i === max - 1;
-      if (pCount === 0 && (c === ',' || lastCharacter)) {
-        var layout = spec.slice(start, lastCharacter ? (i + 1) : i).trim();
-        defaultLayouts.push(layout);
+      } else if (c === ',' && pCount === 0) {
+        layouts.push(spec.slice(start, i).trim());
         start = i + 1;
       }
     }
-    return defaultLayouts;
+    if (quote || pCount !== 0) return null;
+    // A comma after the last layout is okay
+    let last = spec.slice(start).trim();
+    if (last) layouts.push(last);
+    return layouts;
+  }
+
+  /**
+   * Parse comma separated lists of layout specs into a list of strings.
+   */
+  Layout.parseLayoutSpecList = function(spec) {
+    // Layouts stored by older versions can include strings with quotes that
+    // aren't escaped. Ignore strings in this case to not lose other layouts.
+    return splitLayoutSpecList(spec, true) || splitLayoutSpecList(spec, false) ||
+        [spec.trim()];
   };
 
-  var aliasedLayout = /layout\(['"]([^'"]+)['"],\s*(.+)\)/;
+  var aliasedLayout = /layout\(\s*("(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+')\s*,\s*(.+)\)/;
 
   /**
    * Return an object of form { name: <name>, spec: <layout-spec> } from an
@@ -874,7 +895,7 @@
       throw new CATMAID.ValueError('Couldn\'t parse layout: ' + aliasedLayoutSpec);
     }
     return {
-      name: match[1],
+      name: parseLayoutSpec(match[1]),
       spec: match[2]
     };
   };
@@ -892,7 +913,8 @@
       return Promise.reject(new CATMAID.ValueError(
           'Could not create layout for passed in CATMAID window'));
     }
-    layoutSpec = 'layout(\'' + layoutName + '\', ' + layoutSpec + ')';
+    layoutSpec = 'layout(' + jsonToLayoutSpec(JSON.stringify(layoutName)) +
+        ', ' + layoutSpec + ')';
     let newUserLayouts = CATMAID.Layout.Settings.session.user_layouts.concat([layoutSpec]);
     return CATMAID.Layout.Settings
         .set( 'user_layouts', newUserLayouts, 'session')
@@ -912,6 +934,21 @@
       throw new CATMAID.ValueError("Unknown orientation " + orientation +
           " of node " + stackViewer);
     }
+  }
+
+  /**
+   * Use single quotes for all strings in JSON data. Layouts are often part of
+   * URLs, where double quotes need to be encoded and use more space.
+   *
+   * @param {String} json Valid JSON.
+   * @returns {String} The same data as part of a layout specification.
+   */
+  function jsonToLayoutSpec(json) {
+    return json.replace(/"((?:[^"\\]|\\.)*)"/g, (match, content) =>
+      "'" + content.replace(/\\.|'/g, c => {
+        if (c === "'") return "\\'";
+        return c === '\\"' ? '"' : c;
+      }) + "'");
   }
 
   /**
@@ -1051,8 +1088,7 @@
       if (withWidgetSettings && widgetInfo.widget) {
         let state = CATMAID.getWidgetState(widgetInfo.widget, true);
         if (state) {
-          state = state.replace(/"/g, "'");
-          widgetSettings = `"state": ${state}`;
+          widgetSettings = `"state": ${jsonToLayoutSpec(state)}`;
         }
       }
 
